@@ -116,7 +116,7 @@ class EnergyHistory:
 
     def _trim(self) -> None:
         """Apply the configured retention window to samples and intervals."""
-        cutoff = datetime.now(timezone.utc) - timedelta(days=HISTORY_RETENTION_DAYS)
+        cutoff = datetime.now(UTC) - timedelta(days=HISTORY_RETENTION_DAYS)
         cutoff_ts = cutoff.timestamp()
         kept_samples: list[dict[str, Any]] = []
         for sample in self.samples:
@@ -139,7 +139,7 @@ class EnergyHistory:
 
     async def async_save(self, *, force: bool = False) -> None:
         """Persist the compact store at most once per minute unless forced."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if (
             not force
             and self._last_save is not None

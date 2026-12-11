@@ -37,7 +37,7 @@ def test_import_sign_conventions() -> None:
 def test_quarter_hour_bucket_is_utc_aligned() -> None:
     stamp = datetime(2026, 12, 11, 12, 14, 59, tzinfo=UTC)
     assert quarter_hour_start(stamp) == int(
-        datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc).timestamp()
+        datetime(2026, 12, 11, 12, 0, tzinfo=UTC).timestamp()
     )
 
 
