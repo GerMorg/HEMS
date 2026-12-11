@@ -1,0 +1,122 @@
+"""Pure energy calculations. This module intentionally has no Home Assistant dependency."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from datetime import datetime
+from math import isfinite
+
+
+def to_watts(value: float | int | None, unit: str | None) -> float | None:
+    """Convert supported power units to watts; preserve values with unknown units."""
+    if value is None:
+        return None
+    numeric = float(value)
+    normalized = (unit or "").strip().lower()
+    if normalized == "kw":
+        numeric *= 1000
+    elif normalized == "mw":
+        numeric *= 1_000_000
+    return numeric if isfinite(numeric) else None
+
+
+def to_percent(value: float | int | None, unit: str | None) -> float | None:
+    """Normalize state-of-charge values to percent where the unit is recognizable."""
+    if value is None:
+        return None
+    numeric = float(value)
+    normalized = (unit or "").strip().lower()
+    if normalized in {"1", "ratio", "fraction"} or (not normalized and 0 <= numeric <= 1):
+        numeric *= 100
+    if not isfinite(numeric):
+        return None
+    return min(100.0, max(0.0, numeric))
+
+
+def import_power_w(raw_grid_power_w: float | None, sign: int = 1) -> float | None:
+    """Return import-only power as a non-negative value."""
+    if raw_grid_power_w is None:
+        return None
+    if sign not in (-1, 1):
+        raise ValueError("sign must be either -1 or 1")
+    return max(0.0, raw_grid_power_w * sign)
+
+
+def quarter_hour_start(timestamp: datetime) -> int:
+    """Return the UTC epoch of the containing 15-minute interval."""
+    return int(timestamp.timestamp() // 900) * 900
+
+
+def average_power_kw(sum_w: float, samples: int) -> float | None:
+    """Calculate an average power from accumulated watt samples."""
+    if samples <= 0:
+        return None
+    result = sum_w / samples / 1000
+    return result if isfinite(result) else None
+
+
+def monthly_peak_kw(
+    intervals: Iterable[dict[str, float | int]], month_key: str
+) -> float | None:
+    """Return the highest sufficiently sampled quarter-hour value for YYYY-MM."""
+    values = [
+        float(item["average_import_kw"])
+        for item in intervals
+        if str(item.get("month_key", "")) == month_key
+        and int(item.get("sample_count", 0)) > 0
+        and isfinite(float(item["average_import_kw"]))
+    ]
+    return max(values) if values else None
+
+
+def shadow_peak_recommendation(
+    *,
+    grid_import_power_w: float | None,
+    ev_charging_power_w: float | None,
+    grid_limit_kw: float,
+    safety_margin_pct: float = 10.0,
+    battery_soc_pct: float | None = None,
+    backup_reserve_pct: float = 20.0,
+) -> dict[str, str | float | None]:
+    """Describe a conservative peak-shaving suggestion; never controls hardware."""
+    if grid_import_power_w is None:
+        return {
+            "action": "insufficient_data",
+            "reason": "No valid grid-import power measurement is mapped.",
+            "headroom_kw": None,
+        }
+    if grid_limit_kw <= 0:
+        return {
+            "action": "not_configured",
+            "reason": "The grid import reference limit must be greater than zero.",
+            "headroom_kw": None,
+        }
+
+    import_kw = max(0.0, grid_import_power_w) / 1000
+    headroom_kw = grid_limit_kw - import_kw
+    warning_limit_kw = grid_limit_kw * (1 - max(0.0, min(50.0, safety_margin_pct)) / 100)
+    ev_is_charging = ev_charging_power_w is not None and ev_charging_power_w > 200
+
+    if import_kw >= grid_limit_kw and ev_is_charging:
+        action = "pause_ev_candidate"
+        reason = "Measured grid import is at or above the configured reference limit."
+    elif import_kw >= warning_limit_kw and ev_is_charging:
+        action = "reduce_ev_candidate"
+        reason = "Grid import is inside the configured safety margin while the EV is charging."
+    elif import_kw >= grid_limit_kw:
+        action = "battery_support_candidate"
+        if battery_soc_pct is None:
+            reason = "Grid limit is reached; battery state of charge is not available."
+        elif battery_soc_pct <= backup_reserve_pct:
+            reason = "Grid limit is reached, but the battery is at or below its backup reserve."
+        else:
+            reason = "Grid limit is reached; battery support may be evaluated above the backup reserve."
+    else:
+        action = "no_action"
+        reason = "No immediate peak-shaving action is indicated by the current measurement."
+
+    return {
+        "action": action,
+        "reason": reason,
+        "headroom_kw": round(headroom_kw, 3),
+    }

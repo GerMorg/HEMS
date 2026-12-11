@@ -1,0 +1,10 @@
+{
+  "domain": "home_energy_manager",
+  "name": "Home Energy Manager",
+  "codeowners": ["@GerMorg"],
+  "config_flow": true,
+  "documentation": "https://github.com/GerMorg/HEMS",
+  "issue_tracker": "https://github.com/GerMorg/HEMS/issues",
+  "iot_class": "calculated",
+  "version": "0.1.0"
+}

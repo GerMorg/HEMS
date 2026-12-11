@@ -1,0 +1,57 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add Home Energy Manager",
+        "description": "The quick start configures HEMS in safe read-only mode. Sensor mapping and tariffs can be completed in the options after setup.",
+        "data": {
+          "name": "Installation name"
+        },
+        "data_description": {
+          "name": "Name of this HEMS instance, for example Home."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Home Energy Manager is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "entities": {
+        "title": "Map devices and sensors",
+        "description": "HEMS detected and preselected {discovered_count} likely sensors. Check the grid power sensor and its sign convention in particular. Leave unavailable sensors empty and add them later.",
+        "data": {
+          "grid_power_entity": "Grid power at the point of connection",
+          "pv_power_entity": "PV power",
+          "house_load_power_entity": "House load excluding the EV charger",
+          "battery_soc_entity": "Home battery state of charge",
+          "battery_power_entity": "Home battery power",
+          "ev_soc_entity": "ID.4 state of charge",
+          "ev_charging_power_entity": "go-e charging power",
+          "pv_forecast_today_entity": "PV forecast today (kWh)",
+          "pv_forecast_tomorrow_entity": "PV forecast tomorrow (kWh)"
+        }
+      },
+      "tariffs": {
+        "title": "Grid limit and tariffs",
+        "description": "The 10 kW value is only an initial planning reference. Enter the confirmed value for your connection and the prices that actually apply. Zero means not configured yet.",
+        "data": {
+          "grid_limit_kw": "Effective grid import capacity (kW)",
+          "safety_margin_pct": "Safety margin below the import limit (%)",
+          "import_price_eur_kwh": "Variable total import price (EUR/kWh)",
+          "export_price_eur_kwh": "Feed-in remuneration (EUR/kWh)",
+          "capacity_price_eur_kw_month": "Capacity price (EUR/kW per month)"
+        }
+      },
+      "behavior": {
+        "title": "Operating mode and measurement direction",
+        "description": "Monitor displays measurements. Shadow also calculates non-binding recommendations. This version does not control devices.",
+        "data": {
+          "grid_power_sign": "Grid power sensor sign convention",
+          "mode": "Operating mode"
+        }
+      }
+    }
+  }
+}
