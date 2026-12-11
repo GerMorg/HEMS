@@ -13,10 +13,14 @@ def to_watts(value: float | int | None, unit: str | None) -> float | None:
         return None
     numeric = float(value)
     normalized = (unit or "").strip().lower()
-    if normalized == "kw":
+    if normalized in {"w", "watt", "watts"}:
+        pass
+    elif normalized in {"kw", "kilowatt", "kilowatts"}:
         numeric *= 1000
-    elif normalized == "mw":
+    elif normalized in {"mw", "megawatt", "megawatts"}:
         numeric *= 1_000_000
+    else:
+        return None
     return numeric if isfinite(numeric) else None
 
 

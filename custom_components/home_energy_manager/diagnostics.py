@@ -11,24 +11,61 @@ from .const import DOMAIN
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant, entry: ConfigEntry
 ) -> dict:
-    """Return non-sensitive diagnostics useful for setup troubleshooting."""
+    """Return non-sensitive diagnostics without leaking home coordinates."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
     data = coordinator.data
+    excluded = {"latitude", "longitude", "pv_array_1_kwp", "pv_array_2_kwp"}
+    safe_options = {
+        key: value
+        for key, value in coordinator.options.items()
+        if key.lower() not in excluded
+        and not any(
+            part in key.lower()
+            for part in ("password", "secret", "token", "api_key")
+        )
+    }
     return {
-        "integration_version": "0.1.0",
-        "configured_options": {
-            key: value
-            for key, value in coordinator.options.items()
-            if key not in {"password", "token", "api_key"}
-        },
+        "integration_version": "0.2.0",
+        "configured_options": safe_options,
         "entity_map": data.get("entity_map", {}),
         "discovered_entities": data.get("discovered", {}),
         "available_roles": data.get("available", {}),
+        "sensor_age_seconds": data.get("sensor_age_seconds", {}),
+        "installation_status": data.get("installation_status", {}),
         "setup_status": data.get("setup_status"),
         "updated_at": data.get("updated_at"),
+        "forecast": {
+            "source": data.get("pv_forecast_source"),
+            "status": data.get("pv_forecast_status"),
+            "points": data.get("pv_forecast_points"),
+            "next_hour_coverage_pct": data.get("pv_forecast_next_hour_coverage_pct"),
+            "today_coverage_pct": data.get("pv_forecast_today_coverage_pct"),
+            "tomorrow_coverage_pct": data.get("pv_forecast_tomorrow_coverage_pct"),
+            "has_probability_band": data.get("pv_forecast_has_confidence_band"),
+            "verified_samples": data.get("pv_forecast_verified_samples"),
+            "mae_w": data.get("pv_forecast_mae_w"),
+            "rmse_w": data.get("pv_forecast_rmse_w"),
+            "bias_w": data.get("pv_forecast_bias_w"),
+            "wape_pct": data.get("pv_forecast_wape_pct"),
+            "accuracy_by_source_and_lead": data.get("pv_forecast_accuracy", []),
+            "attribution": data.get("pv_forecast_attribution"),
+            "error": data.get("pv_forecast_error"),
+        },
+        "house_load_model": {
+            "status": data.get("house_load_forecast_status"),
+            "confidence_pct": data.get("house_load_forecast_confidence_pct"),
+            "horizon_hours": data.get("house_load_forecast_horizon_hours"),
+            "training_samples": data.get("learned_samples"),
+        },
         "history": {
             "learning_samples": len(coordinator.history.samples),
             "completed_quarter_hours": len(coordinator.history.intervals),
+            "stored_pv_forecast_snapshots": len(coordinator.history.pv_forecasts),
+            "verified_pv_forecast_snapshots": sum(
+                1
+                for item in coordinator.history.pv_forecasts
+                if item.get("actual_w") is not None
+            ),
             "current_interval_samples": (
                 coordinator.history.current_interval or {}
             ).get("sample_count", 0),
@@ -36,7 +73,9 @@ async def async_get_config_entry_diagnostics(
         "snapshot_values": {
             "grid_import_power_w": data.get("grid_import_power_w"),
             "pv_power_w": data.get("pv_power_w"),
+            "pv_energy_total_kwh": data.get("pv_energy_total_kwh"),
             "house_load_power_w": data.get("house_load_power_w"),
+            "house_base_load_power_w": data.get("house_base_load_power_w"),
             "battery_soc_pct": data.get("battery_soc_pct"),
             "ev_soc_pct": data.get("ev_soc_pct"),
             "ev_charging_power_w": data.get("ev_charging_power_w"),

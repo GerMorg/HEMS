@@ -1,4 +1,4 @@
-"""Local persistence for learned samples and quarter-hour demand intervals."""
+"""Local persistence for learned samples and forecast verification."""
 
 from __future__ import annotations
 
@@ -9,6 +9,10 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from hem_core.energy import average_power_kw, quarter_hour_start
+from hem_core.forecast_metrics import (
+    calculate_pv_forecast_metrics,
+    verify_pv_forecast_snapshots,
+)
 
 from .const import (
     DOMAIN,
@@ -22,23 +26,29 @@ MAX_SAMPLE_GAP_SECONDS = 120
 
 
 class EnergyHistory:
-    """Keep only the compact measurements needed for learning and peak tracking."""
+    """Keep compact measurement data and forecast verification locally."""
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
         self._store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{entry_id}_history")
         self.samples: list[dict[str, Any]] = []
         self.intervals: list[dict[str, Any]] = []
+        self.pv_forecasts: list[dict[str, Any]] = []
         self.current_interval: dict[str, Any] | None = None
         self._last_save: datetime | None = None
 
     async def async_load(self) -> None:
-        """Load stored history, tolerating an empty or outdated storage file."""
+        """Load stored history, tolerating absent or older storage files."""
         stored = await self._store.async_load()
         if not isinstance(stored, dict):
             return
         self.samples = stored.get("samples", []) if isinstance(stored.get("samples"), list) else []
         self.intervals = (
             stored.get("intervals", []) if isinstance(stored.get("intervals"), list) else []
+        )
+        self.pv_forecasts = (
+            stored.get("pv_forecasts", [])
+            if isinstance(stored.get("pv_forecasts"), list)
+            else []
         )
         current = stored.get("current_interval")
         self.current_interval = current if isinstance(current, dict) else None
@@ -110,14 +120,51 @@ class EnergyHistory:
         )
 
     def add_learning_sample(self, sample: dict[str, Any]) -> None:
-        """Add a compact sample for the load learner."""
+        """Add a compact sample for the local load learner."""
         self.samples.append(sample)
         self._trim()
 
+    def record_pv_forecast_snapshots(self, snapshots: list[dict[str, Any]]) -> None:
+        """Store fixed-lead forecast samples, replacing unverified older forecasts."""
+        for snapshot in snapshots:
+            identity = (
+                snapshot.get("source"),
+                snapshot.get("lead_hours"),
+                snapshot.get("valid_at"),
+            )
+            existing = next(
+                (
+                    item
+                    for item in self.pv_forecasts
+                    if (
+                        item.get("source"),
+                        item.get("lead_hours"),
+                        item.get("valid_at"),
+                    )
+                    == identity
+                ),
+                None,
+            )
+            if existing is None:
+                self.pv_forecasts.append(dict(snapshot))
+            elif existing.get("actual_w") is None:
+                if str(snapshot.get("issued_at", "")) > str(existing.get("issued_at", "")):
+                    existing.update(snapshot)
+        self._trim()
+
+    def verify_pv_forecasts(self, now: datetime) -> int:
+        """Settle due forecasts against retained five-minute PV measurements."""
+        return verify_pv_forecast_snapshots(self.pv_forecasts, self.samples, now=now)
+
+    def pv_forecast_metrics(self) -> list[dict[str, Any]]:
+        """Return verified source and lead-time accuracy metrics."""
+        return calculate_pv_forecast_metrics(self.pv_forecasts)
+
     def _trim(self) -> None:
-        """Apply the configured retention window to samples and intervals."""
+        """Apply the configured retention window to samples, intervals and forecasts."""
         cutoff = datetime.now(UTC) - timedelta(days=HISTORY_RETENTION_DAYS)
         cutoff_ts = cutoff.timestamp()
+
         kept_samples: list[dict[str, Any]] = []
         for sample in self.samples:
             try:
@@ -127,6 +174,7 @@ class EnergyHistory:
             if stamp >= cutoff_ts:
                 kept_samples.append(sample)
         self.samples = kept_samples
+
         kept_intervals: list[dict[str, Any]] = []
         for interval in self.intervals:
             try:
@@ -136,6 +184,16 @@ class EnergyHistory:
             if stamp >= cutoff_ts:
                 kept_intervals.append(interval)
         self.intervals = kept_intervals[-5000:]
+
+        kept_forecasts: list[dict[str, Any]] = []
+        for forecast in self.pv_forecasts:
+            try:
+                stamp = datetime.fromisoformat(forecast["issued_at"]).timestamp()
+            except (KeyError, TypeError, ValueError):
+                continue
+            if stamp >= cutoff_ts:
+                kept_forecasts.append(forecast)
+        self.pv_forecasts = kept_forecasts[-5000:]
 
     async def async_save(self, *, force: bool = False) -> None:
         """Persist the compact store at most once per minute unless forced."""
@@ -150,6 +208,7 @@ class EnergyHistory:
             {
                 "samples": self.samples,
                 "intervals": self.intervals,
+                "pv_forecasts": self.pv_forecasts,
                 "current_interval": self.current_interval,
             }
         )

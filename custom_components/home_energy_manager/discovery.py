@@ -14,6 +14,7 @@ from .const import (
     ROLE_EV_SOC,
     ROLE_GRID_POWER,
     ROLE_HOUSE_LOAD_POWER,
+    ROLE_PV_ENERGY_TOTAL,
     ROLE_PV_FORECAST_TODAY,
     ROLE_PV_FORECAST_TOMORROW,
     ROLE_PV_POWER,
@@ -30,9 +31,15 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"(power|leistung).*(pv|solar|photovoltaik)"),
         re.compile(r"power_photovoltaics"),
     ),
+    ROLE_PV_ENERGY_TOTAL: (
+        re.compile(r"(pv|solar|photovoltaik).*(energy|energie).*(total|gesamt|yield|produced)"),
+        re.compile(r"(energy|energie).*(pv|solar|photovoltaik).*(total|gesamt|yield)"),
+        re.compile(r"(fronius|inverter).*(energy|energie).*(total|gesamt|yield|produced)"),
+    ),
     ROLE_HOUSE_LOAD_POWER: (
         re.compile(r"(house|home|haus|verbrauch).*(load|last|power|leistung)"),
         re.compile(r"(load|last).*(power|leistung)"),
+        re.compile(r"power_load"),
     ),
     ROLE_BATTERY_SOC: (
         re.compile(r"(battery|batterie|akku).*(soc|state.?of.?charge|charge.?level)"),
@@ -43,8 +50,8 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"(power|leistung).*(battery|batterie|akku)"),
     ),
     ROLE_EV_SOC: (
-        re.compile(r"(id.?4|volkswagen|vehicle|fahrzeug).*(soc|state.?of.?charge|battery.?level)"),
-        re.compile(r"(soc|state.?of.?charge).*(id.?4|volkswagen|vehicle|fahrzeug)"),
+        re.compile(r"(id.?4|volkswagen|vehicle|fahrzeug|vag).*(soc|state.?of.?charge|battery.?level)"),
+        re.compile(r"(soc|state.?of.?charge).*(id.?4|volkswagen|vehicle|fahrzeug|vag)"),
     ),
     ROLE_EV_CHARGING_POWER: (
         re.compile(r"(go.?e|wallbox|charger|ladestation).*(power|leistung|charging)"),
@@ -67,8 +74,20 @@ def _score(role: str, state: State) -> int:
     haystack = f"{entity_id} {friendly_name}".replace("-", "_")
     if role == ROLE_GRID_POWER and re.search(r"(export|feed.?in|einspeisung)", haystack):
         return 0
-    if role == ROLE_EV_SOC and not re.search(r"(id.?4|volkswagen|vehicle|fahrzeug)", haystack):
+    if role == ROLE_EV_SOC and not re.search(
+        r"(id.?4|volkswagen|vehicle|fahrzeug|vag)", haystack
+    ):
         return 0
+    if role == ROLE_PV_ENERGY_TOTAL:
+        unit = str(state.attributes.get("unit_of_measurement", "")).lower()
+        device_class = state.attributes.get("device_class")
+        state_class = state.attributes.get("state_class")
+        if (
+            unit not in {"kwh", "wh", "mwh"}
+            or device_class != "energy"
+            or state_class not in {"total", "total_increasing"}
+        ):
+            return 0
     for index, pattern in enumerate(_PATTERNS[role]):
         if pattern.search(haystack):
             return 100 - index * 10
@@ -81,7 +100,6 @@ def discover_entities(hass: HomeAssistant) -> dict[str, str]:
     sensors = [state for state in states if state.domain == "sensor"]
     discovered: dict[str, str] = {}
     used: set[str] = set()
-
     for role in _PATTERNS:
         ranked = sorted(
             ((_score(role, state), state.entity_id) for state in sensors),
