@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import voluptuous as vol
 from typing import Any
+
+import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from hem_core.learning import predict_hourly_load
 
@@ -10,7 +10,7 @@ def test_weekday_hour_median_is_used_after_three_observations() -> None:
         {"timestamp": "2026-12-20T12:05:00+00:00", "house_load_w": 600},
         {"timestamp": "2026-12-27T12:05:00+00:00", "house_load_w": 900},
     ]
-    now = datetime(2027, 1, 3, 11, 30, tzinfo=timezone.utc)
+    now = datetime(2027, 1, 3, 11, 30, tzinfo=UTC)
     prediction = predict_hourly_load(samples, now, hours=1, timezone_name="UTC")
     assert prediction[0]["power_w"] == 650
     assert prediction[0]["source"] == "weekday_hour_median"

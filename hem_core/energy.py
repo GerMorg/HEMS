@@ -108,9 +108,15 @@ def shadow_peak_recommendation(
         if battery_soc_pct is None:
             reason = "Grid limit is reached; battery state of charge is not available."
         elif backup_reserve_pct is None:
-            reason = "Grid limit is reached; confirm the native Fronius backup reserve before considering battery support."
+            reason = (
+                "Grid limit is reached; confirm the native Fronius backup reserve "
+                "before considering battery support."
+            )
         elif battery_soc_pct <= backup_reserve_pct:
-            reason = "Grid limit is reached, but the battery is at or below its configured backup reserve."
+            reason = (
+                "Grid limit is reached, but the battery is at or below its "
+                "configured backup reserve."
+            )
         else:
             action = "battery_support_candidate"
             reason = "Battery support may be evaluated above the confirmed backup reserve."

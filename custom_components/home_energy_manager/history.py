@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -88,7 +88,7 @@ class EnergyHistory:
         ):
             average = average_power_kw(float(current.get("sum_w", 0.0)), count)
             if average is not None:
-                start = datetime.fromtimestamp(int(current["start"]), timezone.utc)
+                start = datetime.fromtimestamp(int(current["start"]), UTC)
                 self.intervals.append(
                     {
                         "timestamp": start.isoformat(),

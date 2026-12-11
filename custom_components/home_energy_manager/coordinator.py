@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from homeassistant.core import HomeAssistant
@@ -95,7 +95,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.refresh_entity_map()
 
     async def _async_update_data(self) -> dict:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         raw: dict[str, float | None] = {}
         units: dict[str, str | None] = {}
         for role, entity_id in self.entity_map.items():
