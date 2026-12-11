@@ -106,14 +106,14 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
     ),
     HEMSSensorDescription(
         key="current_quarter_import_kw",
-        name="Current quarter-hour average grid import",
+        name="HEMS estimated quarter-hour average grid import",
         icon="mdi:chart-line",
         native_unit_of_measurement="kW",
         suggested_display_precision=3,
     ),
     HEMSSensorDescription(
         key="monthly_peak_import_kw",
-        name="Monthly peak grid import",
+        name="HEMS observed monthly peak grid import",
         icon="mdi:chart-bell-curve",
         native_unit_of_measurement="kW",
         suggested_display_precision=3,
@@ -209,11 +209,17 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                     self.coordinator.history.current_interval or {}
                 ).get("sample_count", 0),
                 "interval_minutes": 15,
+                "measurement_scope": (
+                    "Estimated from HEMS sensor samples; not an official utility interval."
+                ),
             }
         if key == "monthly_peak_import_kw":
             return {
                 "month": data.get("updated_at", "")[:7],
                 "reference_limit_kw": data.get("grid_limit_kw"),
+                "measurement_scope": (
+                    "HEMS-observed intervals since setup; not the DSO billing record."
+                ),
             }
         if key == "mode":
             return {

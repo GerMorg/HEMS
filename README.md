@@ -65,7 +65,7 @@ The initial 10 kW grid reference is a configurable planning placeholder, not a s
 - **Shadow:** additionally calculate non-binding peak-shaving recommendations.
 - **Automatic control:** intentionally unavailable in v0.1.x.
 
-The current quarter-hour figure is a live partial average. A completed interval is retained for monthly-peak tracking only when sample coverage is sufficient and there is no material sampling gap. This avoids treating a partial interval after a restart as a valid monthly peak.
+The current quarter-hour figure is a live estimate based on HEMS sensor samples. Completed intervals are retained for HEMS-observed peak tracking only when sample coverage is sufficient and there is no material sampling gap. This avoids treating a partial interval after a restart as a valid HEMS interval. It is not an official DSO billing value: the monthly maximum may have occurred before HEMS was installed, and legally relevant settlement values must come from the network operator's smart-meter data.
 
 ## Entities
 

@@ -15,7 +15,7 @@
 3. The coordinator reads all mapped entities every 15 seconds. It never writes to those entities.
 4. Grid power is normalized to import-only watts using the configured sign convention.
 5. Live readings are accumulated into UTC-aligned 15-minute buckets.
-6. Completed buckets are retained only with at least 12 minutes of coverage, at least 15 samples and no sampling gap above 120 seconds.
+6. Completed HEMS-observed buckets are retained only with at least 12 minutes of coverage, at least 15 samples and no sampling gap above 120 seconds. These sample-derived figures are estimates, not official DSO settlement values; monthly peak tracking begins when HEMS starts collecting data.
 7. Every five minutes, a compact sample is retained for household-load learning.
 8. The learner estimates the next 24 hourly house-load values using weekday/hour medians, with transparent fallbacks.
 9. Shadow mode emits a recommendation only. No action is sent to Fronius, go-e or the vehicle.

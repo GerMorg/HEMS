@@ -28,6 +28,7 @@ from .const import (
     ENTITY_ROLES,
     GRID_SIGN_NEGATIVE_IMPORT,
     LEARNING_SAMPLE_SECONDS,
+    MODE_SHADOW,
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
@@ -169,12 +170,21 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         margin = float(
             self.options.get(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
         )
-        recommendation = shadow_peak_recommendation(
-            grid_import_power_w=grid_import_w,
-            ev_charging_power_w=normalized[ROLE_EV_CHARGING_POWER],
-            grid_limit_kw=grid_limit,
-            safety_margin_pct=margin,
-            battery_soc_pct=battery_soc,
+        mode = self.options.get(CONF_MODE, DEFAULTS[CONF_MODE])
+        recommendation = (
+            shadow_peak_recommendation(
+                grid_import_power_w=grid_import_w,
+                ev_charging_power_w=normalized[ROLE_EV_CHARGING_POWER],
+                grid_limit_kw=grid_limit,
+                safety_margin_pct=margin,
+                battery_soc_pct=battery_soc,
+            )
+            if mode == MODE_SHADOW
+            else {
+                "action": "monitor_only",
+                "reason": "Switch to Shadow mode to calculate non-binding recommendations.",
+                "headroom_kw": None,
+            }
         )
 
         available = {}
@@ -208,7 +218,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "completed_quarter_hours": len(self.history.intervals),
             "grid_limit_kw": grid_limit,
             "safety_margin_pct": margin,
-            "mode": self.options.get(CONF_MODE, DEFAULTS[CONF_MODE]),
+            "mode": mode,
             "shadow_recommendation": recommendation,
             "setup_status": (
                 "ready_for_monitoring"
