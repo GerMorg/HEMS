@@ -1,0 +1,13 @@
+{
+  "domain": "home_energy_manager",
+  "name": "Home Energy Manager",
+  "codeowners": [
+    "@GerMorg"
+  ],
+  "config_flow": true,
+  "single_config_entry": true,
+  "documentation": "https://github.com/GerMorg/HEMS",
+  "issue_tracker": "https://github.com/GerMorg/HEMS/issues",
+  "iot_class": "cloud_polling",
+  "version": "0.2.0"
+}

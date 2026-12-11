@@ -1,0 +1,57 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Home Energy Manager hinzufügen",
+        "description": "Der Schnellstart richtet HEMS im sicheren Nur-Lese-Modus ein. Sensoren und Tarife können anschließend im Konfigurationsdialog zugeordnet werden.",
+        "data": {
+          "name": "Anlagenname"
+        },
+        "data_description": {
+          "name": "Name dieser HEMS-Instanz, zum Beispiel Zuhause."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Home Energy Manager ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "entities": {
+        "title": "Geräte und Sensoren zuordnen",
+        "description": "HEMS hat {discovered_count} passende Sensoren automatisch erkannt und vorausgewählt. Prüfe insbesondere den Netzleistungssensor und die Vorzeichenrichtung. Nicht verfügbare Sensoren können leer bleiben und später ergänzt werden.",
+        "data": {
+          "grid_power_entity": "Netzleistung am Netzanschlusspunkt",
+          "pv_power_entity": "PV-Leistung",
+          "house_load_power_entity": "Hausverbrauch ohne Wallbox",
+          "battery_soc_entity": "Speicher-Ladezustand",
+          "battery_power_entity": "Speicherleistung",
+          "ev_soc_entity": "ID.4 Ladezustand",
+          "ev_charging_power_entity": "go-e Ladeleistung",
+          "pv_forecast_today_entity": "PV-Prognose heute (kWh)",
+          "pv_forecast_tomorrow_entity": "PV-Prognose morgen (kWh)"
+        }
+      },
+      "tariffs": {
+        "title": "Netzgrenze und Tarife",
+        "description": "Die 10-kW-Vorgabe ist nur ein anfänglicher Planungswert. Trage hier den für deinen Netzanschluss bestätigten Wert und die tatsächlich geltenden Preise ein. Null bedeutet: noch nicht hinterlegt.",
+        "data": {
+          "grid_limit_kw": "Netzwirksame Bezugsleistung (kW)",
+          "safety_margin_pct": "Sicherheitsabstand zur Bezugsgrenze (%)",
+          "import_price_eur_kwh": "Variabler Bezugspreis gesamt (EUR/kWh)",
+          "export_price_eur_kwh": "Einspeisevergütung (EUR/kWh)",
+          "capacity_price_eur_kw_month": "Leistungspreis (EUR/kW und Monat)"
+        }
+      },
+      "behavior": {
+        "title": "Betriebsart und Messrichtung",
+        "description": "Monitor zeigt Messwerte. Shadow berechnet zusätzlich unverbindliche Empfehlungen. In dieser Version werden keine Geräte geschaltet.",
+        "data": {
+          "grid_power_sign": "Vorzeichen des Netzleistungssensors",
+          "mode": "Betriebsart"
+        }
+      }
+    }
+  }
+}
