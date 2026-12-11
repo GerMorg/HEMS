@@ -42,8 +42,8 @@ def test_quarter_hour_bucket_is_utc_aligned() -> None:
 
 
 def test_average_power_requires_samples() -> None:
-    assert average_power_kw(900_000, 3) == 0.3
-    assert average_power_kw(900_000, 0) is None
+    assert average_power_kw(900, 3) == 0.3
+    assert average_power_kw(900, 0) is None
 
 
 def test_monthly_peak_uses_only_requested_month() -> None:
@@ -72,3 +72,13 @@ def test_shadow_mode_never_treats_missing_meter_as_zero() -> None:
         grid_limit_kw=10,
     )
     assert result["action"] == "insufficient_data"
+
+
+def test_battery_support_requires_confirmed_backup_reserve() -> None:
+    result = shadow_peak_recommendation(
+        grid_import_power_w=10500,
+        ev_charging_power_w=0,
+        grid_limit_kw=10,
+        battery_soc_pct=90,
+    )
+    assert result["action"] == "battery_support_review"

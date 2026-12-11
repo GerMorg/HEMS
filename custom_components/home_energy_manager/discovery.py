@@ -82,8 +82,7 @@ def discover_entities(hass: HomeAssistant) -> dict[str, str]:
     discovered: dict[str, str] = {}
     used: set[str] = set()
 
-    for role, patterns in _PATTERNS.items():
-        del patterns  # The scoring function owns pattern ordering.
+    for role in _PATTERNS:
         ranked = sorted(
             ((_score(role, state), state.entity_id) for state in sensors),
             reverse=True,

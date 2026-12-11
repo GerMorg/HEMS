@@ -76,7 +76,7 @@ def shadow_peak_recommendation(
     grid_limit_kw: float,
     safety_margin_pct: float = 10.0,
     battery_soc_pct: float | None = None,
-    backup_reserve_pct: float = 20.0,
+    backup_reserve_pct: float | None = None,
 ) -> dict[str, str | float | None]:
     """Describe a conservative peak-shaving suggestion; never controls hardware."""
     if grid_import_power_w is None:
@@ -104,13 +104,16 @@ def shadow_peak_recommendation(
         action = "reduce_ev_candidate"
         reason = "Grid import is inside the configured safety margin while the EV is charging."
     elif import_kw >= grid_limit_kw:
-        action = "battery_support_candidate"
+        action = "battery_support_review"
         if battery_soc_pct is None:
             reason = "Grid limit is reached; battery state of charge is not available."
+        elif backup_reserve_pct is None:
+            reason = "Grid limit is reached; confirm the native Fronius backup reserve before considering battery support."
         elif battery_soc_pct <= backup_reserve_pct:
-            reason = "Grid limit is reached, but the battery is at or below its backup reserve."
+            reason = "Grid limit is reached, but the battery is at or below its configured backup reserve."
         else:
-            reason = "Grid limit is reached; battery support may be evaluated above the backup reserve."
+            action = "battery_support_candidate"
+            reason = "Battery support may be evaluated above the confirmed backup reserve."
     else:
         action = "no_action"
         reason = "No immediate peak-shaving action is indicated by the current measurement."
