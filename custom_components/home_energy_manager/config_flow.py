@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import voluptuous as vol
+import probatio
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
@@ -49,9 +49,9 @@ class HEMSConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 options=dict(DEFAULTS),
             )
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Optional(CONF_NAME, default="Home Energy Manager"): str,
+                probatio.Optional(CONF_NAME, default="Home Energy Manager"): str,
             }
         )
         return self.async_show_form(step_id="user", data_schema=schema)
@@ -91,9 +91,9 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             f"{role}_entity": self._options.get(f"{role}_entity") or discovered.get(role)
             for role in ENTITY_ROLES
         }
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Optional(f"{role}_entity"): selector.EntitySelector(
+                probatio.Optional(f"{role}_entity"): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="sensor")
                 )
                 for role in ENTITY_ROLES
@@ -115,9 +115,9 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             self._options.update(user_input)
             return await self.async_step_behavior()
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     CONF_GRID_LIMIT_KW,
                     default=self._options.get(
                         CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW]
@@ -125,7 +125,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=1, max=100, step=0.1, mode="box")
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_SAFETY_MARGIN_PCT,
                     default=self._options.get(
                         CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT]
@@ -133,19 +133,19 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=0, max=50, step=1, mode="slider")
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_IMPORT_PRICE,
                     default=self._options.get(CONF_IMPORT_PRICE, 0.0),
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=0, max=5, step=0.001, mode="box")
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_EXPORT_PRICE,
                     default=self._options.get(CONF_EXPORT_PRICE, 0.0),
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=0, max=5, step=0.001, mode="box")
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_CAPACITY_PRICE,
                     default=self._options.get(CONF_CAPACITY_PRICE, 0.0),
                 ): selector.NumberSelector(
@@ -163,9 +163,9 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             self._options.update(user_input)
             return self.async_create_entry(title="", data=self._options)
 
-        schema = vol.Schema(
+        schema = probatio.Schema(
             {
-                vol.Required(
+                probatio.Required(
                     CONF_GRID_POWER_SIGN,
                     default=self._options.get(
                         CONF_GRID_POWER_SIGN, DEFAULTS[CONF_GRID_POWER_SIGN]
@@ -176,7 +176,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
-                vol.Required(
+                probatio.Required(
                     CONF_MODE,
                     default=self._options.get(CONF_MODE, MODE_MONITOR),
                 ): selector.SelectSelector(
