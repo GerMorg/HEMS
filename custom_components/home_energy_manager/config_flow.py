@@ -190,6 +190,11 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     for key, values in allowed_values.items():
         if cleaned.get(key) not in values:
             cleaned[key] = DEFAULTS[key]
+    # The project's configured home is in Wartmannstetten, Lower Austria.
+    # Treat the former default "unknown" as unconfigured so existing entries
+    # begin using the correct regional learner without changing user choices.
+    if cleaned.get(CONF_AUSTRIAN_STATE) == "unknown":
+        cleaned[CONF_AUSTRIAN_STATE] = DEFAULTS[CONF_AUSTRIAN_STATE]
 
     for key in entity_keys:
         entity_id = cleaned.get(key)
@@ -651,7 +656,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                         else defaults[CONF_AUSTRIAN_STATE]
                     ),
                 ): selector.SelectSelector(
-
                     selector.SelectSelectorConfig(
                         options=["unknown", *AUSTRIAN_STATES],
                         translation_key="austrian_state",
