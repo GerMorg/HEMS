@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.4.2 alpha / read-only**
+> **Current status — v0.4.3 alpha / read-only**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus inverter AC production power; household demand is derived from the energy balance. A legacy signed grid sensor remains a fallback.
