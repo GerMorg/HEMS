@@ -1,11 +1,11 @@
 from datetime import UTC, datetime, timedelta
 
-from custom_components.home_energy_manager.history import EnergyHistory
 from custom_components.home_energy_manager.hem_core.forecast_metrics import (
     build_pv_verification_snapshots,
     calculate_pv_forecast_metrics,
     verify_pv_forecast_snapshots,
 )
+from custom_components.home_energy_manager.history import EnergyHistory
 
 
 def test_fixed_lead_forecasts_are_verified_and_scored_by_source_and_horizon() -> None:
