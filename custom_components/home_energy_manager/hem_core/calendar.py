@@ -69,10 +69,12 @@ def _academic_year_holidays(
             current += timedelta(days=1)
 
     early_summer = region_code in {"AT-11", "AT-12", "AT-13"}
-    summer_start = _first_weekday_on_or_after(
-        date(start_year, 6, 28 if early_summer else 7, 1 if early_summer else 5),
-        5,
+    summer_start_anchor = (
+        date(start_year, 6, 28)
+        if early_summer
+        else date(start_year, 7, 5)
     )
+    summer_start = _first_weekday_on_or_after(summer_start_anchor, 5)
     school_start_week = 1 if early_summer else 2
     next_school_year = _nth_weekday_of_month(
         start_year + 1, 9, 0, school_start_week
@@ -108,12 +110,10 @@ def _academic_year_holidays(
 
     semester_offset = (
         0
-        if region_code in {"AT-11", "AT-12", "AT-13"}
+        if region_code in {"AT-12", "AT-13"}
         else 7
-        if region_code in {"AT-21"}
+        if region_code in {"AT-11", "AT-21"}
         else 14
-        if region_code in {"AT-22", "AT-31", "AT-32", "AT-33", "AT-34"}
-        else 0
     )
     semester_start = _nth_weekday_of_month(
         start_year + 1, 2, 0, 1
