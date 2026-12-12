@@ -19,6 +19,7 @@ from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
     BATTERY_SIGN_POSITIVE_CHARGING,
     CONF_AUTO_DISCOVERY,
+    CONF_AUSTRIAN_STATE,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_CHARGE,
     CONF_BATTERY_MAX_DISCHARGE,
@@ -59,6 +60,7 @@ from .const import (
     CONF_SAFETY_MARGIN_PCT,
     CONF_SHADOW_ECONOMICS_ENABLED,
     CONF_SOC_SENSOR_MAX_AGE_SECONDS,
+    CONF_SPECIAL_DAY_CALENDAR,
     CONF_VARIABLE_GRID_FEE,
     DEFAULTS,
     DOMAIN,
@@ -83,6 +85,7 @@ from .const import (
     ROLE_GRID_POWER,
 )
 from .discovery import discover_entities
+from .hem_core.calendar_features import AUSTRIAN_STATES
 from .installation import get_installation_status, installation_summary
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,7 +93,9 @@ _LOGGER = logging.getLogger(__name__)
 
 def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     """Return a serialisable, range-checked options dictionary for the entry."""
-    entity_keys = {f"{role}_entity" for role in ENTITY_ROLES}
+    entity_keys = {f"{role}_entity" for role in ENTITY_ROLES} | {
+        CONF_SPECIAL_DAY_CALENDAR
+    }
     allowed_keys = set(DEFAULTS) | entity_keys
     cleaned = {key: value for key, value in options.items() if key in allowed_keys}
     cleaned = {**DEFAULTS, **cleaned}
@@ -151,6 +156,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
 
     allowed_values = {
         CONF_MODE: {MODE_MONITOR, MODE_SHADOW},
+        CONF_AUSTRIAN_STATE: {"unknown", *AUSTRIAN_STATES},
         CONF_FORECAST_SOURCE: {
             FORECAST_SOURCE_AUTO,
             FORECAST_SOURCE_HELIOS_ONLY,
@@ -585,6 +591,9 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         """Configure the physical PV model and local forecast coordinates."""
         if user_input is not None:
             self._options.update(user_input)
+            self._options[CONF_SPECIAL_DAY_CALENDAR] = (
+                user_input.get(CONF_SPECIAL_DAY_CALENDAR) or None
+            )
             return await self.async_step_economics()
         defaults = DEFAULTS
         try:
@@ -633,6 +642,21 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
                 probatio.Required(CONF_LONGITUDE, default=longitude): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=-180, max=180, step="any", mode="box")
+                ),
+                probatio.Required(
+                    CONF_AUSTRIAN_STATE,
+                    default=self._options.get(
+                        CONF_AUSTRIAN_STATE, defaults[CONF_AUSTRIAN_STATE]
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=["unknown", *AUSTRIAN_STATES],
+                        translation_key="austrian_state",
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                probatio.Optional(CONF_SPECIAL_DAY_CALENDAR): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="calendar")
                 ),
                 probatio.Required(
                     CONF_PV_ARRAY_1_KWP,
@@ -720,7 +744,13 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
             }
         )
-        return self.async_show_form(step_id="forecast", data_schema=schema)
+        return self.async_show_form(
+            step_id="forecast",
+            data_schema=self.add_suggested_values_to_schema(
+                schema,
+                {CONF_SPECIAL_DAY_CALENDAR: self._options.get(CONF_SPECIAL_DAY_CALENDAR)},
+            ),
+        )
 
     async def async_step_economics(
         self, user_input: dict[str, Any] | None = None

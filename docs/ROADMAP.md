@@ -1,5 +1,21 @@
 # Development roadmap
 
+## v0.4.6 — Calendar-aware load learning and forecast reliability
+
+- [x] Keep five-minute raw telemetry for short-term PV verification and current freshness checks.
+- [x] Build validated UTC-aligned quarter-hour household-load profiles and retain them for up to 730 days.
+- [x] Preserve base household load and total household load including EV charging as separate profile channels.
+- [x] Learn Austrian statutory public holidays, weekend, bridge-day and selected state patron/school-free-day profiles.
+- [x] Add an optional read-only Home Assistant calendar for school holidays and household absences.
+- [x] Generate 24-hour 15-minute, 72-hour hourly and seven-day daily household-demand forecasts.
+- [x] Expose profile history span, profile count, calendar status, forecast support and aggregate horizon energy.
+- [x] Preserve the last successful GeoSphere model response after transient failures for a bounded nine-hour stale-cache window.
+- [x] Expose specific GeoSphere request/parser/coverage/cache/PV-conversion errors rather than one generic unavailable reason.
+- [x] Add regression coverage for holiday selection, calendar events, two-year learner inputs, quarter-hour aggregation, DST and stale weather cache behavior.
+- [ ] Validate long-horizon demand estimates against at least one full year of actual household measurements.
+- [ ] Add official multi-week school-holiday data automatically, rather than relying on an optional user calendar.
+- [ ] Validate forecast quality against the actual installation and tune confidence thresholds based on chronological replay.
+
 ## v0.4.5 — 24-hour economic planning in Shadow
 
 - [x] Add an opt-in, read-only 24-hour battery dispatch planner with 96 quarter-hour steps.
@@ -84,7 +100,7 @@
 ## v0.3.0 — Consumption and mobility
 
 - [ ] Separate household base load from EV charging in all supported sensor configurations.
-- [ ] Add holiday and seasonal load profiles with DST regression tests.
+- [x] Add Austrian statutory holiday, regional school-free day, bridge-day and seasonal load profiles with DST regression tests.
 - [ ] Track Volkswagen telemetry freshness and vehicle availability.
 - [ ] Add ID.4 consumption-per-kilometre learner.
 - [ ] Add manual trip entry with distance, departure time and target SoC.

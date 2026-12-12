@@ -101,8 +101,8 @@
         }
       },
       "forecast": {
-        "title": "PV-Prognose und Anlagendaten",
-        "description": "Wähle die Prognosequelle und beschreibe die tatsächliche PV-Anlage. Der Standort wird für die GeoSphere-Wetterdaten verwendet. Dachfläche 2 bei nur einer Ausrichtung auf 0 kWp belassen.",
+        "title": "PV-Prognose, österreichischer Kalender und Anlagendaten",
+        "description": "Wähle die Prognosequelle, das österreichische Bundesland und optional einen Ferienkalender; beschreibe anschließend die tatsächliche PV-Anlage. Der Standort wird für die GeoSphere-Wetterdaten verwendet.",
         "data": {
           "pv_forecast_source": "PV-Prognosequelle",
           "geosphere_model": "GeoSphere-Wettermodell",
@@ -118,7 +118,9 @@
           "pv_temperature_coefficient_pct_per_c": "Temperaturkoeffizient des Moduls (%/°C)",
           "pv_inverter_max_ac_kw": "Maximale AC-Leistung des Wechselrichters (kW; 0 = unbegrenzt)",
           "pv_noct_c": "NOCT-Modultemperatur (°C)",
-          "pv_ground_albedo": "Bodenreflexion / Albedo"
+          "pv_ground_albedo": "Bodenreflexion / Albedo",
+          "austrian_state": "Österreichisches Bundesland",
+          "special_day_calendar_entity": "Ferien- / Abwesenheitskalender"
         },
         "data_description": {
           "pv_forecast_source": "Auto bevorzugt die lokale Helios-Forecast-Integration, wenn sie verfügbar ist, und verwendet sonst GeoSphere. Die anderen Optionen erzwingen eine bestimmte Quelle.",
@@ -135,7 +137,9 @@
           "pv_temperature_coefficient_pct_per_c": "Temperaturkoeffizient der Modulleistung. Den Wert aus dem Moduldatenblatt verwenden; er ist normalerweise negativ.",
           "pv_inverter_max_ac_kw": "Maximale AC-Ausgangsleistung des Wechselrichters in kW. 0 verwenden, wenn keine Begrenzung berücksichtigt werden soll.",
           "pv_noct_c": "NOCT-Modultemperatur (Nominal Operating Cell Temperature) aus dem Moduldatenblatt in °C.",
-          "pv_ground_albedo": "Bodenreflexion: 0 für dunkle Flächen, etwa 0,2 für normalen Untergrund und höhere Werte für helle Flächen wie Schnee."
+          "pv_ground_albedo": "Bodenreflexion: 0 für dunkle Flächen, etwa 0,2 für normalen Untergrund und höhere Werte für helle Flächen wie Schnee.",
+          "austrian_state": "Wird für regionale Landespatronats- bzw. schulfreie Tage verwendet. Österreichweite gesetzliche Feiertage werden immer erkannt.",
+          "special_day_calendar_entity": "Optionaler Home-Assistant-Kalender, der ausschließlich ganztägige Schulferien, Haushaltsurlaube oder Abwesenheiten enthält. Das Enddatum ganztägiger Kalenderereignisse ist exklusiv. Der Kalender wird nur gelesen."
         }
       },
       "economics": {
@@ -201,6 +205,18 @@
     "geosphere_model": {
       "ensemble-v2-1h-1km": "Ensemble-Median",
       "nwp-v2-1h-1km": "Deterministisches Modell"
+    },
+    "austrian_state": {
+      "unknown": "Nicht festgelegt – nur österreichweite Feiertage",
+      "burgenland": "Burgenland",
+      "kaernten": "Kärnten",
+      "niederoesterreich": "Niederösterreich",
+      "oberoesterreich": "Oberösterreich",
+      "salzburg": "Salzburg",
+      "steiermark": "Steiermark",
+      "tirol": "Tirol",
+      "vorarlberg": "Vorarlberg",
+      "wien": "Wien"
     }
   }
 }

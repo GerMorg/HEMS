@@ -101,8 +101,8 @@
         }
       },
       "forecast": {
-        "title": "PV forecast and installation data",
-        "description": "Choose the forecast source and describe the actual PV installation. The location is used for GeoSphere weather data. Leave roof plane 2 at 0 kWp when the installation has only one orientation.",
+        "title": "PV forecast, Austrian calendar and installation data",
+        "description": "Choose the forecast source, Austrian region and optional school-holiday calendar; describe the actual PV installation. The location is used for GeoSphere weather data. Leave roof plane 2 at 0 kWp when the installation has only one orientation.",
         "data": {
           "pv_forecast_source": "PV forecast source",
           "geosphere_model": "GeoSphere weather model",
@@ -118,7 +118,9 @@
           "pv_temperature_coefficient_pct_per_c": "Module temperature coefficient (%/°C)",
           "pv_inverter_max_ac_kw": "Maximum inverter AC output (kW; 0 = no clipping limit)",
           "pv_noct_c": "Module NOCT (°C)",
-          "pv_ground_albedo": "Ground reflectance / albedo"
+          "pv_ground_albedo": "Ground reflectance / albedo",
+          "austrian_state": "Austrian federal state",
+          "special_day_calendar_entity": "School holiday / household absence calendar"
         },
         "data_description": {
           "pv_forecast_source": "Auto prefers the local Helios Forecast integration when available and otherwise uses GeoSphere. The other options force one source.",
@@ -135,7 +137,9 @@
           "pv_temperature_coefficient_pct_per_c": "Module power temperature coefficient. Use the value from the PV module data sheet; it is usually negative.",
           "pv_inverter_max_ac_kw": "Maximum inverter AC output in kW. Set to 0 when no clipping limit is to be applied.",
           "pv_noct_c": "Nominal Operating Cell Temperature from the module data sheet, in °C.",
-          "pv_ground_albedo": "Ground reflectance: 0 for a dark surface, around 0.2 for ordinary ground and higher for bright surfaces such as snow."
+          "pv_ground_albedo": "Ground reflectance: 0 for a dark surface, around 0.2 for ordinary ground and higher for bright surfaces such as snow.",
+          "austrian_state": "Used for regional patron/school-free days. Nationwide statutory public holidays are always recognized.",
+          "special_day_calendar_entity": "Optional Home Assistant calendar containing only full-day school-holiday, household-holiday or absence events. The end date of all-day calendar events is exclusive. This calendar is read-only."
         }
       },
       "economics": {
@@ -201,6 +205,18 @@
     "geosphere_model": {
       "ensemble-v2-1h-1km": "Ensemble median",
       "nwp-v2-1h-1km": "Deterministic model"
+    },
+    "austrian_state": {
+      "unknown": "Not set — nationwide public holidays only",
+      "burgenland": "Burgenland",
+      "kaernten": "Carinthia",
+      "niederoesterreich": "Lower Austria",
+      "oberoesterreich": "Upper Austria",
+      "salzburg": "Salzburg",
+      "steiermark": "Styria",
+      "tirol": "Tyrol",
+      "vorarlberg": "Vorarlberg",
+      "wien": "Vienna"
     }
   }
 }
