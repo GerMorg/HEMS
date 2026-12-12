@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-import probatio
+try:
+    import probatio
+except ImportError:  # Home Assistant before 2026.10 uses voluptuous.Schema
+    import voluptuous as probatio
+
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
