@@ -4,7 +4,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.4.5"
+VERSION = "0.4.6"
 PLATFORMS = (Platform.SENSOR, Platform.SELECT, Platform.BUTTON)
 
 CONF_NAME = "name"
@@ -26,6 +26,7 @@ CONF_GRID_LIMIT_KW = "grid_limit_kw"
 CONF_SAFETY_MARGIN_PCT = "safety_margin_pct"
 CONF_FORECAST_SOURCE = "pv_forecast_source"
 CONF_GEOSPHERE_MODEL = "geosphere_model"
+CONF_CALENDAR_REGION = "calendar_region"
 CONF_LATITUDE = "latitude"
 CONF_LONGITUDE = "longitude"
 CONF_PV_ARRAY_1_KWP = "pv_array_1_kwp"
@@ -122,6 +123,7 @@ DEFAULTS = {
     CONF_SAFETY_MARGIN_PCT: 10.0,
     CONF_FORECAST_SOURCE: FORECAST_SOURCE_AUTO,
     CONF_GEOSPHERE_MODEL: GEOSPHERE_MODEL_ENSEMBLE_MEDIAN,
+    CONF_CALENDAR_REGION: "AT-12",
     CONF_PV_ARRAY_1_KWP: 0.0,
     CONF_PV_ARRAY_1_TILT: 30.0,
     CONF_PV_ARRAY_1_AZIMUTH: 180.0,
