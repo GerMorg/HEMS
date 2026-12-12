@@ -271,6 +271,28 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 self._options[CONF_MAX_POWER_SANITY_KW] = DEFAULTS[CONF_MAX_POWER_SANITY_KW]
             return await self.async_step_forecast()
 
+        # Clamp retained v0.3.x options to the new selector ranges before
+        # rendering the combined page. This also handles users who previously
+        # saved the former seven-day SoC freshness maximum.
+        bounds = (
+            (CONF_POWER_SENSOR_MAX_AGE_SECONDS, 15, 3600),
+            (CONF_SOC_SENSOR_MAX_AGE_SECONDS, 60, 86400),
+            (CONF_FORECAST_SENSOR_MAX_AGE_SECONDS, 60, 86400),
+            (CONF_MAX_POWER_SANITY_KW, 5, 500),
+        )
+        for key, lower, upper in bounds:
+            default = DEFAULTS[key]
+            try:
+                value = float(self._options.get(key, default))
+            except (TypeError, ValueError, OverflowError):
+                value = float(default)
+            if value != value or value in (float("inf"), float("-inf")):
+                value = float(default)
+            value = min(float(upper), max(float(lower), value))
+            self._options[key] = (
+                float(value) if key == CONF_MAX_POWER_SANITY_KW else int(value)
+            )
+
         schema = probatio.Schema(
             {
                 probatio.Required(
