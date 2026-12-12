@@ -554,7 +554,6 @@ class PVForecastProvider:
             geosphere_model = GEOSPHERE_MODEL_ENSEMBLE_MEDIAN
             self._last_error = "Unknown GeoSphere model option; using ensemble median."
 
-        used_deterministic_fallback = False
         ensemble_error: str | None = None
         weather = await self._async_geosphere_weather(
             latitude, longitude, now_ts, geosphere_model
@@ -579,7 +578,6 @@ class PVForecastProvider:
                 f"{GEOSPHERE_MAX_STALE_SECONDS / 3600:.0f} hours."
             )
             geosphere_model = GEOSPHERE_MODEL_DETERMINISTIC
-            used_deterministic_fallback = True
             weather = await self._async_geosphere_weather(
                 latitude, longitude, now_ts, geosphere_model
             )

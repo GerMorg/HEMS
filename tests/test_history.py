@@ -134,7 +134,9 @@ def test_month_partitioned_profiles_survive_restart_without_rewriting_raw_store(
         )
         assert profile_store_key in persisted
         assert "load_profiles" not in persisted["home_energy_manager_partition-test_history"]
-        assert month_key in persisted["home_energy_manager_partition-test_history"]["profile_months"]
+        assert month_key in persisted[
+            "home_energy_manager_partition-test_history"
+        ]["profile_months"]
 
         restored = EnergyHistory(object(), "partition-test")
         await restored.async_load()

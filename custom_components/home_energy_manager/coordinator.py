@@ -14,8 +14,8 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
-    CONF_AUTO_DISCOVERY,
     CONF_AUSTRIAN_STATE,
+    CONF_AUTO_DISCOVERY,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_CHARGE,
     CONF_BATTERY_MAX_DISCHARGE,
