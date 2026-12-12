@@ -9,6 +9,7 @@ from custom_components.home_energy_manager.hem_core.calendar import (
 from custom_components.home_energy_manager.hem_core.learning import (
     predict_quarter_hour_load,
     summarise_daily_forecast,
+    summarise_hourly_forecast,
 )
 
 
@@ -73,3 +74,24 @@ def test_daily_summary_respects_23_hour_dst_day() -> None:
     spring_day = next(item for item in summary if item["date"] == "2026-03-29")
     assert spring_day["forecast_hours"] == 23
     assert spring_day["energy_kwh"] == 23
+
+
+
+def test_hourly_forecast_has_72_complete_hourly_slots() -> None:
+    quarter_hour = [
+        {
+            "datetime": (datetime(2026, 12, 12, 0, 0, tzinfo=UTC)
+            + timedelta(minutes=15 * index)).isoformat(),
+            "power_w": 1000,
+            "p10_w": 800,
+            "p90_w": 1200,
+            "confidence_pct": 75,
+            "support_days": 6,
+            "source": "weekday_quarter_hour",
+        }
+        for index in range(672)
+    ]
+    hourly = summarise_hourly_forecast(quarter_hour)
+    assert len(hourly) == 72
+    assert hourly[0]["power_w"] == 1000
+    assert hourly[-1]["p10_w"] == 800
