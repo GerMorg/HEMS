@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -737,7 +738,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 }
                 for item in planning_load_forecasts
             ]
-            self._shadow_dispatch_plan = optimize_battery_dispatch(
+            dispatch_job = partial(
+                optimize_battery_dispatch,
                 load_profile,
                 pv_forecast.get("pv_forecast_profile_24h", []),
                 battery_soc_pct=battery_soc,
@@ -760,6 +762,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     CONF_BATTERY_WEAR_COST, DEFAULTS[CONF_BATTERY_WEAR_COST]
                 ),
             )
+            try:
+                self._shadow_dispatch_plan = await self.hass.async_add_executor_job(
+                    dispatch_job
+                )
+            except Exception:  # noqa: BLE001 - keep planner failure away from telemetry
+                _LOGGER.exception("HEMS Shadow economic planning failed")
+                self._shadow_dispatch_plan = {
+                    "status": "optimizer_error",
+                    "reason": "The economic planner failed; no plan was published.",
+                }
             self._last_shadow_dispatch_calculation = now.timestamp()
         recommendation = (
             shadow_peak_recommendation(
