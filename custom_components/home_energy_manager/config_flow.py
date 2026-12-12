@@ -79,6 +79,7 @@ from .const import (
     ROLE_GRID_EXPORT_POWER,
     ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
+)
 from .discovery import discover_entities
 from .installation import get_installation_status, installation_summary
 
