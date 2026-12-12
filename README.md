@@ -75,7 +75,7 @@ HEMS stores compact measurement and forecast-verification history locally in Hom
 
 ## Development
 
-- Pure calculation, solar modelling and forecast verification live in **hem_core/** so they can be tested independently of Home Assistant.
+- Pure calculation, solar modelling and forecast verification live in **custom_components/home_energy_manager/hem_core/** so they can be tested independently of Home Assistant.
 - Home Assistant-specific code lives in **custom_components/home_energy_manager/**.
 - Run **pip install -r requirements-test.txt**, then **ruff check .** and **pytest**.
 - See **docs/ARCHITECTURE.md** and **docs/ROADMAP.md**.

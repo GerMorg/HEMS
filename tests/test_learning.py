@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from hem_core.learning import predict_hourly_load
+from custom_components.home_energy_manager.hem_core.learning import predict_hourly_load
 
 
 def test_weekday_quarter_hour_analogues_use_recency_weighted_median() -> None:
