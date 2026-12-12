@@ -213,6 +213,15 @@ def optimize_battery_dispatch(
     )
     max_charge_bins = max(0, max_charge_bins)
     max_discharge_bins = max(0, max_discharge_bins)
+    if max_charge_bins == 0 or max_discharge_bins == 0:
+        return {
+            "status": "battery_power_below_state_resolution",
+            "reason": (
+                "The configured battery power limits are smaller than the "
+                "optimizer's 15-minute state resolution can represent."
+            ),
+            "state_step_kwh": round(state_step_kwh, 4),
+        }
 
     all_in_import_price = import_price + grid_fee
     baseline_cost = 0.0
@@ -381,6 +390,8 @@ def optimize_battery_dispatch(
         "reason": "24-hour Shadow schedule calculated; no device commands were sent.",
         "horizon_hours": 24,
         "slot_minutes": 15,
+        "battery_state_bins": state_bins,
+        "battery_state_step_kwh": round(state_step_kwh, 4),
         "load_forecast_confidence_min_pct": round(min_confidence, 1),
         "battery_soc_start_pct": round(soc, 1),
         "battery_soc_end_pct": round(
