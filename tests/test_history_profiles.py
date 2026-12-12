@@ -31,6 +31,6 @@ def test_learning_samples_are_folded_into_compact_daily_profile() -> None:
 
     profile = history.daily_profiles[0]
     assert profile["date"] == "2026-12-12"
-    slot = profile["slots"][45]  # 11:15 local? UTC 10:xx = Vienna 11:xx
+    slot = profile["slots"][44]  # 11:00–11:15 local; UTC 10:xx = Vienna 11:xx
     assert slot == [1800.0, 2, 2700.0, 2, 900.0, 2]
     assert len(profile["slots"]) == 96
