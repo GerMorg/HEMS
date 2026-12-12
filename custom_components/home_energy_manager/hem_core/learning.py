@@ -341,6 +341,38 @@ def summarise_daily_forecast(
     return result
 
 
+def summarise_hourly_forecast(
+    predictions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Aggregate a quarter-hour horizon into complete, consecutive hourly blocks."""
+    result: list[dict[str, Any]] = []
+    for index in range(0, min(len(predictions), 288), 4):
+        rows = predictions[index : index + 4]
+        if len(rows) < 4:
+            break
+        try:
+            powers = [float(row["power_w"]) for row in rows]
+            p10 = [float(row["p10_w"]) for row in rows]
+            p90 = [float(row["p90_w"]) for row in rows]
+        except (KeyError, TypeError, ValueError):
+            continue
+        sources = {str(row.get("source")) for row in rows}
+        result.append(
+            {
+                "datetime": rows[0].get("datetime"),
+                "power_w": round(sum(powers) / 4, 1),
+                "p10_w": round(sum(p10) / 4, 1),
+                "p90_w": round(sum(p90) / 4, 1),
+                "confidence_pct": round(
+                    min(float(row.get("confidence_pct", 0.0)) for row in rows), 1
+                ),
+                "support_days": min(int(row.get("support_days", 0)) for row in rows),
+                "source": next(iter(sources)) if len(sources) == 1 else "mixed_sources",
+            }
+        )
+    return result
+
+
 def predict_hourly_load(
     samples: list[dict],
     now: datetime,
