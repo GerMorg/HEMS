@@ -1,13 +1,20 @@
-"""Data-driven household load forecasting with explicit warm-up and confidence."""
+"""Calendar-aware, multi-season household load forecasting."""
 
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, time
 from math import exp, log
 from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo
+
+from .calendar import classify_austrian_day, season_for_date
+
+RECENT_SAMPLE_RETENTION_DAYS = 45
+ARCHIVE_PROFILE_RETENTION_DAYS = 400
+RECENT_HALF_LIFE_DAYS = 21
+ARCHIVE_HALF_LIFE_DAYS = 365
 
 
 def _parse_timestamp(value: Any) -> datetime | None:
@@ -15,7 +22,7 @@ def _parse_timestamp(value: Any) -> datetime | None:
         parsed = value
     elif isinstance(value, str):
         try:
-            parsed = datetime.fromisoformat(value)
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
         except (TypeError, ValueError):
             return None
     else:
@@ -32,9 +39,9 @@ def _clamp(value: float, lower: float, upper: float) -> float:
 def _weighted_quantile(values: list[tuple[float, float]], quantile: float) -> float:
     """Compute a deterministic weighted quantile."""
     ordered = sorted(values, key=lambda item: item[0])
-    total_weight = sum(weight for _, weight in ordered)
     if not ordered:
         return 0.0
+    total_weight = sum(weight for _, weight in ordered)
     if total_weight <= 0:
         return median(value for value, _ in ordered)
     threshold = _clamp(quantile, 0.0, 1.0) * total_weight
@@ -46,39 +53,82 @@ def _weighted_quantile(values: list[tuple[float, float]], quantile: float) -> fl
     return ordered[-1][0]
 
 
+def _archive_training_rows(
+    daily_profiles: list[dict[str, Any]],
+    *,
+    now: datetime,
+    zone: ZoneInfo,
+    retention_days: int,
+    recent_days: set[str],
+) -> list[tuple[datetime, float, str, bool]]:
+    """Expand compact daily averages into one weighted observation per day/slot."""
+    cutoff = now.timestamp() - max(1, retention_days) * 86400
+    rows: list[tuple[datetime, float, str, bool]] = []
+    for profile in daily_profiles:
+        day_key = str(profile.get("date", ""))
+        if not day_key or day_key in recent_days:
+            continue
+        try:
+            local_day = date.fromisoformat(day_key)
+        except ValueError:
+            continue
+        slots = profile.get("slots")
+        if not isinstance(slots, list):
+            continue
+        for slot_index, values in enumerate(slots[:96]):
+            if not isinstance(values, (list, tuple)) or len(values) < 2:
+                continue
+            try:
+                total_w = float(values[0])
+                count = int(values[1])
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if count <= 0 or not 0 <= total_w <= 100_000 * count:
+                continue
+            hour, quarter = divmod(slot_index, 4)
+            local_stamp = datetime.combine(
+                local_day, time(hour=hour, minute=quarter * 15), tzinfo=zone
+            )
+            if local_stamp.timestamp() < cutoff:
+                continue
+            rows.append((local_stamp, total_w / count, day_key, True))
+    return rows
+
+
 def predict_quarter_hour_load(
     samples: list[dict[str, Any]],
     now: datetime,
     *,
     slots: int = 288,
     timezone_name: str = "Europe/Vienna",
-    retention_days: int = 45,
+    retention_days: int = RECENT_SAMPLE_RETENTION_DAYS,
+    daily_profiles: list[dict[str, Any]] | None = None,
+    region_code: str = "AT-12",
 ) -> list[dict[str, Any]]:
-    """Forecast 15-minute household base load from measured historical analogues.
+    """Forecast 15-minute base load from detailed recent samples and compact history.
 
-    Preference order:
-      1. Same weekday and quarter-hour.
-      2. Weekday/weekend class and quarter-hour.
-      3. All days at the same quarter-hour.
-      4. Global fallback, only if no same-time observations exist.
+    Analogue hierarchy:
+      1. Same special calendar class (public holiday, school-free day or bridge day).
+      2. Same meteorological season and weekday.
+      3. Same weekday.
+      4. Weekday/weekend class.
+      5. All observations for the same quarter-hour, then global fallback.
 
-    Samples receive a 21-day exponential recency half-life. The optional
-    seven-day level correction is capped to ±20%. Quantile ranges remain
-    empirical sample ranges, not probability guarantees.
+    Recent samples use a 21-day half-life. Compact archived daily profiles use
+    a 365-day half-life, preserving seasonal analogues without retaining a
+    year of five-minute records. Confidence is evidence coverage, not a
+    probability guarantee.
     """
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)
     try:
         zone = ZoneInfo(timezone_name)
-    except Exception:  # noqa: BLE001 - malformed or missing system timezone
+    except Exception:  # noqa: BLE001 - malformed/missing Home Assistant timezone
         zone = ZoneInfo("UTC")
 
     cutoff = now.timestamp() - max(1, retention_days) * 86400
-    by_weekday_slot: dict[tuple[int, int], list[tuple[float, float, str]]] = defaultdict(list)
-    by_daytype_slot: dict[tuple[int, int], list[tuple[float, float, str]]] = defaultdict(list)
-    by_slot: dict[int, list[tuple[float, float, str]]] = defaultdict(list)
-    all_rows: list[tuple[float, float, str]] = []
-
+    recent_rows: list[tuple[datetime, float, str, bool]] = []
+    recent_days: set[str] = set()
     for sample in samples:
         timestamp = _parse_timestamp(sample.get("timestamp"))
         raw = sample.get("house_load_w")
@@ -86,7 +136,7 @@ def predict_quarter_hour_load(
             continue
         try:
             value = float(raw)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
         if not (0 <= value <= 100_000):
             continue
@@ -94,39 +144,85 @@ def predict_quarter_hour_load(
         age_seconds = now.timestamp() - sample_ts
         if age_seconds < -300 or sample_ts < cutoff:
             continue
+        day_key = timestamp.astimezone(zone).date().isoformat()
+        recent_days.add(day_key)
+        recent_rows.append((timestamp, value, day_key, False))
 
+    archived_rows = _archive_training_rows(
+        daily_profiles or [],
+        now=now,
+        zone=zone,
+        retention_days=ARCHIVE_PROFILE_RETENTION_DAYS,
+        recent_days=recent_days,
+    )
+    if not recent_rows and not archived_rows:
+        return []
+
+    by_weekday_slot: dict[tuple[int, int], list[tuple[float, float, str]]] = defaultdict(list)
+    by_daytype_slot: dict[tuple[int, int], list[tuple[float, float, str]]] = defaultdict(list)
+    by_season_weekday_slot: dict[
+        tuple[str, int, int], list[tuple[float, float, str]]
+    ] = defaultdict(list)
+    by_special_day_slot: dict[
+        tuple[str, int], list[tuple[float, float, str]]
+    ] = defaultdict(list)
+    by_slot: dict[int, list[tuple[float, float, str]]] = defaultdict(list)
+    all_rows: list[tuple[float, float, str]] = []
+
+    for timestamp, value, day_key, is_archive in [*recent_rows, *archived_rows]:
+        age_seconds = max(0.0, now.timestamp() - timestamp.timestamp())
+        half_life = ARCHIVE_HALF_LIFE_DAYS if is_archive else RECENT_HALF_LIFE_DAYS
+        weight = exp(-log(2) * age_seconds / (half_life * 86400))
+        weight = max(weight, 0.01) * (0.65 if is_archive else 1.0)
         local = timestamp.astimezone(zone)
         slot = local.hour * 4 + local.minute // 15
+        day_class = classify_austrian_day(local.date(), region_code)
+        season = season_for_date(local.date())
         daytype = 1 if local.weekday() >= 5 else 0
-        day_key = local.date().isoformat()
-        weight = exp(-log(2) * max(0.0, age_seconds) / (21 * 86400))
-        row = (value, max(weight, 0.01), day_key)
+        row = (value, weight, day_key)
         by_weekday_slot[(local.weekday(), slot)].append(row)
         by_daytype_slot[(daytype, slot)].append(row)
+        by_season_weekday_slot[(season, local.weekday(), slot)].append(row)
+        if day_class in {"public_holiday", "regional_school_holiday", "bridge_day"}:
+            by_special_day_slot[(day_class, slot)].append(row)
         by_slot[slot].append(row)
         all_rows.append(row)
-
-    if not all_rows:
-        return []
 
     unique_days = len({row[2] for row in all_rows})
     start_epoch = int(now.timestamp() // 900) * 900 + 900
     predictions: list[dict[str, Any]] = []
 
     for index in range(max(1, min(slots, 672))):
-        timestamp = datetime.fromtimestamp(
-            start_epoch + index * 900, UTC
-        ).astimezone(zone)
+        timestamp = datetime.fromtimestamp(start_epoch + index * 900, UTC).astimezone(zone)
         slot = timestamp.hour * 4 + timestamp.minute // 15
         weekday = timestamp.weekday()
         daytype = 1 if weekday >= 5 else 0
+        day_class = classify_austrian_day(timestamp.date(), region_code)
+        season = season_for_date(timestamp.date())
 
-        candidates = by_weekday_slot[(weekday, slot)]
-        source = "weekday_quarter_hour"
-        if len({row[2] for row in candidates}) < 3:
-            candidates = by_daytype_slot[(daytype, slot)]
-            source = "weekday_weekend_quarter_hour"
-        if len({row[2] for row in candidates}) < 3:
+        candidates: list[tuple[float, float, str]] = []
+        source = "all_days_quarter_hour"
+        if day_class in {"public_holiday", "regional_school_holiday", "bridge_day"}:
+            special = by_special_day_slot[(day_class, slot)]
+            if len({row[2] for row in special}) >= 2:
+                candidates = special
+                source = f"{day_class}_analogue"
+        if not candidates:
+            seasonal = by_season_weekday_slot[(season, weekday, slot)]
+            if len({row[2] for row in seasonal}) >= 3:
+                candidates = seasonal
+                source = "season_weekday_quarter_hour"
+        if not candidates:
+            weekday_rows = by_weekday_slot[(weekday, slot)]
+            if len({row[2] for row in weekday_rows}) >= 3:
+                candidates = weekday_rows
+                source = "weekday_quarter_hour"
+        if not candidates:
+            daytype_rows = by_daytype_slot[(daytype, slot)]
+            if len({row[2] for row in daytype_rows}) >= 3:
+                candidates = daytype_rows
+                source = "weekday_weekend_quarter_hour"
+        if not candidates:
             candidates = by_slot[slot]
             source = "all_days_quarter_hour"
         if not candidates:
@@ -138,9 +234,8 @@ def predict_quarter_hour_load(
         base_p50 = _weighted_quantile(weighted_values, 0.50)
         base_p90 = _weighted_quantile(weighted_values, 0.90)
 
-        # A capped 7-day level correction adapts to changed occupancy/season.
         recent_cutoff = now.timestamp() - 7 * 86400
-        recent: list[tuple[float, float]] = []
+        recent = []
         for value, weight, day_key in candidates:
             try:
                 sample_day = datetime.fromisoformat(day_key).replace(
@@ -159,18 +254,12 @@ def predict_quarter_hour_load(
         p10 = max(0.0, base_p10 * correction)
         p50 = max(0.0, base_p50 * correction)
         p90 = max(p50, base_p90 * correction)
-
         support_days = len({row[2] for row in candidates})
         support_factor = min(1.0, support_days / 8.0)
-        # HEMS samples every five minutes: approximately three records/day
-        # can fall into each quarter-hour slot. Scale evidence accordingly.
-        expected_samples = max(3, support_days * 2)
-        sample_factor = min(1.0, len(candidates) / expected_samples)
+        sample_factor = min(1.0, len(candidates) / max(1, support_days))
         spread_factor = 1.0
         if p50 > 50:
-            spread_ratio = (p90 - p10) / p50
-            spread_factor = _clamp(1.0 - spread_ratio * 0.7, 0.2, 1.0)
-
+            spread_factor = _clamp(1.0 - ((p90 - p10) / p50) * 0.7, 0.2, 1.0)
         confidence = round(100 * support_factor * sample_factor * spread_factor, 1)
         status = (
             "warming_up"
@@ -191,9 +280,57 @@ def predict_quarter_hour_load(
                 "confidence_pct": confidence,
                 "source": source,
                 "status": status,
+                "calendar_class": day_class,
+                "season": season,
             }
         )
     return predictions
+
+
+def summarise_daily_forecast(
+    predictions: list[dict[str, Any]],
+    *,
+    timezone_name: str = "Europe/Vienna",
+) -> list[dict[str, Any]]:
+    """Aggregate quarter-hour forecast points into DST-aware local-day summaries."""
+    try:
+        zone = ZoneInfo(timezone_name)
+    except Exception:  # noqa: BLE001
+        zone = ZoneInfo("UTC")
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for item in predictions:
+        timestamp = _parse_timestamp(item.get("datetime"))
+        if timestamp is None:
+            continue
+        grouped[timestamp.astimezone(zone).date().isoformat()].append(item)
+
+    result = []
+    for day_key, rows in sorted(grouped.items()):
+        hours = len(rows) * 0.25
+        if hours <= 0:
+            continue
+        energy_kwh = sum(float(row["power_w"]) for row in rows) * 0.25 / 1000
+        result.append(
+            {
+                "date": day_key,
+                "energy_kwh": round(energy_kwh, 3),
+                "average_power_w": round(energy_kwh * 1000 / hours, 1),
+                "p10_energy_kwh": round(
+                    sum(float(row["p10_w"]) for row in rows) * 0.25 / 1000, 3
+                ),
+                "p90_energy_kwh": round(
+                    sum(float(row["p90_w"]) for row in rows) * 0.25 / 1000, 3
+                ),
+                "confidence_pct": round(
+                    min(float(row["confidence_pct"]) for row in rows), 1
+                ),
+                "calendar_class": rows[0].get("calendar_class"),
+                "season": rows[0].get("season"),
+                "forecast_slots": len(rows),
+                "forecast_hours": round(hours, 2),
+            }
+        )
+    return result
 
 
 def predict_hourly_load(
@@ -202,6 +339,8 @@ def predict_hourly_load(
     *,
     hours: int = 24,
     timezone_name: str = "Europe/Vienna",
+    daily_profiles: list[dict[str, Any]] | None = None,
+    region_code: str = "AT-12",
 ) -> list[dict[str, int | float | str | None]]:
     """Compatibility wrapper using the quarter-hour model and hourly averaging."""
     quarter_hour = predict_quarter_hour_load(
@@ -209,6 +348,8 @@ def predict_hourly_load(
         now,
         slots=max(4, min(hours, 168)) * 4,
         timezone_name=timezone_name,
+        daily_profiles=daily_profiles,
+        region_code=region_code,
     )
     result: list[dict[str, int | float | str | None]] = []
     for index in range(0, len(quarter_hour), 4):
