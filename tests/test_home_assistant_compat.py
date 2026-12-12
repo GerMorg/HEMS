@@ -88,4 +88,4 @@ def test_manifest_and_translations_are_valid_json() -> None:
         assert required_forecast_fields <= options["forecast"]["data"].keys()
         assert "pv_energy_total_entity" in options["entities"]["data"]
         assert "house_load_power_sign" in options["behavior"]["data"]
-        assert "house_load_includes_ev" in options["behavior"]["data"]
+        assert "house_load_includes_ev_charger" in options["behavior"]["data"]

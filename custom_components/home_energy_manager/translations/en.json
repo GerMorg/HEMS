@@ -55,7 +55,7 @@
         "data": {
           "grid_power_sign": "Grid power sensor sign convention",
           "house_load_power_sign": "Household-load sensor sign convention",
-          "house_load_includes_ev": "Does the household-load sensor already include go-e charging power?",
+          "house_load_includes_ev_charger": "Does the household-load sensor already include go-e charging power?",
           "mode": "Operating mode"
         }
       },

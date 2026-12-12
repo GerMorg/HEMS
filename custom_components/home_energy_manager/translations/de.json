@@ -55,7 +55,7 @@
         "data": {
           "grid_power_sign": "Vorzeichen des Netzleistungssensors",
           "house_load_power_sign": "Vorzeichen des Hausverbrauchssensors",
-          "house_load_includes_ev": "Enthält der Hausverbrauchssensor bereits die go-e Ladeleistung?",
+          "house_load_includes_ev_charger": "Enthält der Hausverbrauchssensor bereits die go-e Ladeleistung?",
           "mode": "Betriebsart"
         }
       },
