@@ -162,6 +162,80 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         suggested_display_precision=2,
     ),
     HEMSSensorDescription(
+        key="pv_model_forecast_today_kwh",
+        name="HEMS calculated PV forecast remaining today",
+        icon="mdi:solar-power",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="pv_model_forecast_tomorrow_kwh",
+        name="HEMS calculated PV forecast tomorrow",
+        icon="mdi:weather-partly-cloudy",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="pv_model_forecast_today_p10_kwh",
+        name="HEMS PV forecast today P10",
+        icon="mdi:chart-bell-curve",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="pv_model_forecast_today_p90_kwh",
+        name="HEMS PV forecast today P90",
+        icon="mdi:chart-bell-curve",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="pv_model_forecast_tomorrow_p10_kwh",
+        name="HEMS PV forecast tomorrow P10",
+        icon="mdi:chart-bell-curve",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="pv_model_forecast_tomorrow_p90_kwh",
+        name="HEMS PV forecast tomorrow P90",
+        icon="mdi:chart-bell-curve",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="pv_forecast_next_hour_w",
+        name="HEMS PV forecast next-hour average power",
+        icon="mdi:solar-power",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    HEMSSensorDescription(
+        key="pv_forecast_today_coverage_pct",
+        name="HEMS PV forecast coverage today",
+        icon="mdi:chart-donut",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=1,
+    ),
+    HEMSSensorDescription(
+        key="pv_forecast_tomorrow_coverage_pct",
+        name="HEMS PV forecast coverage tomorrow",
+        icon="mdi:chart-donut",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=1,
+    ),
+    HEMSSensorDescription(
+        key="pv_forecast_status",
+        name="HEMS PV forecast status",
+        icon="mdi:cloud-check",
+    ),
+    HEMSSensorDescription(
+        key="pv_forecast_verified_count",
+        name="HEMS verified PV forecast samples",
+        icon="mdi:check-decagram",
+    ),
+    HEMSSensorDescription(
         key="current_quarter_import_kw",
         name="HEMS estimated quarter-hour average grid import",
         icon="mdi:chart-line",
@@ -182,6 +256,39 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
+    ),
+    HEMSSensorDescription(
+        key="learned_house_load_next_hour_p10_w",
+        name="Learned house load next hour P10",
+        icon="mdi:chart-bell-curve",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    HEMSSensorDescription(
+        key="learned_house_load_next_hour_p90_w",
+        name="Learned house load next hour P90",
+        icon="mdi:chart-bell-curve",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    HEMSSensorDescription(
+        key="learning_confidence_pct",
+        name="House load learning confidence",
+        icon="mdi:chart-areaspline",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=1,
+    ),
+    HEMSSensorDescription(
+        key="learning_status",
+        name="House load learning status",
+        icon="mdi:brain",
+    ),
+    HEMSSensorDescription(
+        key="learning_support_days",
+        name="House load learning support days",
+        icon="mdi:calendar-check",
     ),
     HEMSSensorDescription(
         key="learned_samples",
@@ -313,6 +420,70 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
         data = self.coordinator.data
         key = self.entity_description.key
         role = _ROLE_BY_KEY.get(key)
+        if key in {
+            "pv_model_forecast_today_kwh",
+            "pv_model_forecast_tomorrow_kwh",
+            "pv_model_forecast_today_p10_kwh",
+            "pv_model_forecast_today_p90_kwh",
+            "pv_model_forecast_tomorrow_p10_kwh",
+            "pv_model_forecast_tomorrow_p90_kwh",
+            "pv_forecast_next_hour_w",
+            "pv_forecast_today_coverage_pct",
+            "pv_forecast_tomorrow_coverage_pct",
+            "pv_forecast_status",
+        }:
+            return {
+                "forecast_source": data.get("pv_forecast_source"),
+                "forecast_status": data.get("pv_forecast_status"),
+                "forecast_attribution": data.get("pv_forecast_attribution"),
+                "forecast_provider_error": data.get("pv_forecast_error"),
+                "forecast_points": data.get("pv_forecast_points"),
+                "forecast_retrieved_at": data.get("pv_forecast_retrieved_at"),
+                "forecast_evaluated_at": data.get("pv_forecast_evaluated_at"),
+                "today_coverage_pct": data.get("pv_forecast_today_coverage_pct"),
+                "tomorrow_coverage_pct": data.get("pv_forecast_tomorrow_coverage_pct"),
+                "next_hour_coverage_pct": data.get("pv_forecast_next_hour_coverage_pct"),
+                "confidence_band_available": data.get("pv_forecast_has_confidence_band"),
+                "verification_metrics_by_source_and_lead": data.get(
+                    "pv_forecast_verification_metrics", []
+                ),
+                "note": (
+                    "Calculated by HEMS from the selected forecast source and the "
+                    "configured PV geometry. Missing coverage remains unknown."
+                ),
+            }
+        if key == "pv_forecast_verified_count":
+            return {
+                "newly_verified_in_last_update": data.get(
+                    "pv_forecast_newly_verified_count", 0
+                ),
+                "verification_metrics_by_source_and_lead": data.get(
+                    "pv_forecast_verification_metrics", []
+                ),
+                "retention_days": 45,
+                "verification_source": "Locally measured inverter AC PV power",
+            }
+        if key in {
+            "learned_house_load_next_hour_w",
+            "learned_house_load_next_hour_p10_w",
+            "learned_house_load_next_hour_p90_w",
+            "learning_confidence_pct",
+            "learning_status",
+            "learning_support_days",
+            "learned_samples",
+        }:
+            return {
+                "learning_status": data.get("learning_status"),
+                "learning_source": data.get("learning_source"),
+                "confidence_pct": data.get("learning_confidence_pct"),
+                "support_days": data.get("learning_support_days"),
+                "valid_house_load_samples": data.get("learned_samples"),
+                "method": "Recency-weighted historical quarter-hour analogues",
+                "note": (
+                    "P10/P90 are empirical historical ranges, not guaranteed "
+                    "probability bounds."
+                ),
+            }
         if key == "grid_power_w":
             return {
                 "grid_power_source": data.get("grid_power_source"),
