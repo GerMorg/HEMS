@@ -23,6 +23,7 @@ from custom_components.home_energy_manager.const import (
     VERSION,
 )
 from custom_components.home_energy_manager.coordinator import (
+    HEMSCoordinator,
     _max_age_for_role,
     _normalise_value,
     _read_numeric_state,
@@ -397,3 +398,28 @@ def test_active_pv_forecast_and_learning_sensors_are_registered() -> None:
         "learning_status",
         "learning_support_days",
     } <= keys
+
+
+def test_forecast_refresh_is_scheduled_without_waiting_for_provider() -> None:
+    """The 15-second metering loop only schedules one background provider task."""
+    async def exercise() -> None:
+        coordinator = HEMSCoordinator.__new__(HEMSCoordinator)
+        coordinator.hass = SimpleNamespace(async_create_task=asyncio.create_task)
+        coordinator._pv_forecast_task = None
+        coordinator._pv_forecast_generation = 0
+        coordinator._last_pv_forecast_poll = 0.0
+        coordinator._async_refresh_pv_forecast = AsyncMock()
+        now = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+
+        coordinator._schedule_pv_forecast_refresh(now, "UTC")
+        first_task = coordinator._pv_forecast_task
+        assert first_task is not None
+        coordinator._schedule_pv_forecast_refresh(
+            now + timedelta(seconds=15), "UTC"
+        )
+        assert coordinator._pv_forecast_task is first_task
+
+        await first_task
+        await coordinator.async_shutdown()
+
+    asyncio.run(exercise())
