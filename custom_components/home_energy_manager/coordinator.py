@@ -274,7 +274,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             update_interval=timedelta(seconds=UPDATE_INTERVAL_SECONDS),
         )
         self.entry = entry
-        self.options = dict(entry.options)
+        self.options = {**DEFAULTS, **dict(entry.options)}
+        if self.options.get(CONF_AUSTRIAN_STATE) == "unknown":
+            self.options[CONF_AUSTRIAN_STATE] = DEFAULTS[CONF_AUSTRIAN_STATE]
         self.history = EnergyHistory(hass, entry.entry_id)
         self.forecast_provider = PVForecastProvider(hass)
         self._pv_forecast_result = self.forecast_provider._empty_result()
@@ -1135,6 +1137,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "pv_forecast_status": pv_forecast.get("pv_forecast_status", "unavailable"),
             "pv_forecast_attribution": pv_forecast.get("pv_forecast_attribution"),
             "pv_forecast_error": pv_forecast.get("pv_forecast_error"),
+            "pv_forecast_weather_diagnostics": pv_forecast.get(
+                "pv_forecast_weather_diagnostics", {}
+            ),
             "pv_forecast_points": pv_forecast.get("pv_forecast_points", 0),
             "pv_forecast_has_confidence_band": pv_forecast.get(
                 "pv_forecast_has_confidence_band", False

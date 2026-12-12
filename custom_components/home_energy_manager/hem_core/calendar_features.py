@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from typing import Any
 
 AUSTRIAN_STATES = (
@@ -130,6 +131,104 @@ def calendar_event_day_map(
     return result
 
 
+def _first_weekday_on_or_after(day: date, weekday: int) -> date:
+    """Return the first requested weekday on or after a date (Monday=0)."""
+    return day + timedelta(days=(weekday - day.weekday()) % 7)
+
+
+def _nth_weekday_of_month(year: int, month: int, weekday: int, occurrence: int) -> date:
+    """Return the nth weekday in a month (Monday=0)."""
+    return _first_weekday_on_or_after(date(year, month, 1), weekday) + timedelta(
+        weeks=occurrence - 1
+    )
+
+
+@lru_cache(maxsize=64)
+def _standard_school_holidays(year: int, state: str) -> dict[date, str]:
+    """Return standard school-free dates for a calendar year and Austrian state.
+
+    These are the published regular school-calendar periods. Individual school
+    types, vocational schools and one-off regional closures can differ; a
+    configured Home Assistant calendar remains the source for such exceptions.
+    """
+    dates: dict[date, str] = {}
+
+    def add_range(first: date, last: date, label: str = "school_holiday") -> None:
+        current = first
+        while current <= last:
+            dates[current] = label
+            current += timedelta(days=1)
+
+    early_summer = state in {"burgenland", "niederoesterreich", "wien"}
+    summer_start_anchor = (
+        date(year, 6, 28) if early_summer else date(year, 7, 5)
+    )
+    summer_start = _first_weekday_on_or_after(summer_start_anchor, 5)
+    september_monday = _nth_weekday_of_month(
+        year, 9, 0, 1 if early_summer else 2
+    )
+    add_range(summer_start, september_monday - timedelta(days=1))
+
+    # Autumn, Christmas and the All Souls' school-free day.
+    add_range(date(year, 10, 27), date(year, 10, 31))
+    dates[date(year, 11, 2)] = "school_free_day"
+    if state == "niederoesterreich" and date(year, 12, 23).weekday() == 0:
+        dates[date(year, 12, 23)] = "school_free_day"
+    add_range(date(year, 12, 24), date(year, 12, 31))
+    add_range(date(year + 1, 1, 1), date(year + 1, 1, 6))
+
+    # Semester holidays are grouped by federal state.
+    semester_week = (
+        1
+        if state in {"niederoesterreich", "wien"}
+        else 2
+        if state in {"burgenland", "kaernten"}
+        else 3
+    )
+    semester_start = _nth_weekday_of_month(year, 2, 0, semester_week)
+    add_range(semester_start, semester_start + timedelta(days=5))
+
+    # Easter break: Saturday before Palm Sunday through Easter Monday.
+    # Pentecost break: Saturday before Pentecost through Whit Monday.
+    easter = easter_sunday(year)
+    add_range(easter - timedelta(days=8), easter + timedelta(days=1))
+    add_range(easter + timedelta(days=48), easter + timedelta(days=50))
+
+    # Keep January dates from the following Christmas break; the public
+    # wrapper selects the requested calendar year across adjacent school years.
+    return dates
+
+
+def austrian_school_holidays(year: int, state: str) -> dict[date, str]:
+    """Return standard school holiday dates for the requested Austrian state."""
+    state_key = (state or "").strip().lower()
+    if state_key not in AUSTRIAN_STATES:
+        return {}
+    # Adjacent academic year contributes its Christmas break into January.
+    result = _standard_school_holidays(year, state_key)
+    previous = _standard_school_holidays(year - 1, state_key)
+    return {
+        **{
+            day: label
+            for day, label in previous.items()
+            if day.year == year
+        },
+        **{day: label for day, label in result.items() if day.year == year},
+    }
+
+
+def _regional_patron_day(day: date, state: str) -> str | None:
+    """Return the state patron day name for a specific local date."""
+    return next(
+        (
+            name
+            for month, day_of_month, name in _STATE_PATRON_DAYS.get(state, ())
+            if day.month == month and day.day == day_of_month
+        ),
+        None,
+    )
+
+
 def austrian_day_context(
     day: date,
     state: str | None = None,
@@ -138,24 +237,30 @@ def austrian_day_context(
     """Classify a day without assuming that special days have lower demand."""
     state_key = (state or "").strip().lower()
     public_holiday = austrian_public_holidays(day.year).get(day)
-    regional_name = next(
-        (
-            name
-            for month, day_of_month, name in _STATE_PATRON_DAYS.get(state_key, ())
-            if day.month == month and day.day == day_of_month
-        ),
-        None,
-    )
+    regional_name = _regional_patron_day(day, state_key)
     calendar_name = (calendar_days_off or {}).get(day)
+    school_holiday_name = (
+        austrian_school_holidays(day.year, state_key).get(day)
+        if state_key in AUSTRIAN_STATES
+        else None
+    )
 
     next_day = day + timedelta(days=1)
     previous_day = day - timedelta(days=1)
+    next_is_day_off = (
+        next_day in austrian_public_holidays(next_day.year)
+        or _regional_patron_day(next_day, state_key) is not None
+        or next_day in (calendar_days_off or {})
+    )
+    previous_is_day_off = (
+        previous_day in austrian_public_holidays(previous_day.year)
+        or _regional_patron_day(previous_day, state_key) is not None
+        or previous_day in (calendar_days_off or {})
+    )
     bridge_day = (
-        day.weekday() == 0
-        and next_day in austrian_public_holidays(next_day.year)
+        day.weekday() == 0 and next_is_day_off
     ) or (
-        day.weekday() == 4
-        and previous_day in austrian_public_holidays(previous_day.year)
+        day.weekday() == 4 and previous_is_day_off
     )
 
     if public_holiday:
@@ -167,6 +272,13 @@ def austrian_day_context(
     elif regional_name:
         day_class = "regional_school_free"
         holiday_name = regional_name
+    elif school_holiday_name and day.weekday() < 5:
+        day_class = (
+            "school_free_day"
+            if school_holiday_name == "school_free_day"
+            else "school_holiday"
+        )
+        holiday_name = "All Souls' Day" if school_holiday_name == "school_free_day" else None
     elif bridge_day:
         day_class = "bridge_day"
         holiday_name = None
@@ -189,17 +301,25 @@ def austrian_day_context(
     else:
         season = "autumn"
 
-    is_day_off = day_class in {
-        "public_holiday",
-        "calendar_day_off",
-        "regional_school_free",
-    }
+    is_day_off = (
+        day_class
+        in {
+            "public_holiday",
+            "calendar_day_off",
+            "regional_school_free",
+            "school_holiday",
+            "school_free_day",
+        }
+        or school_holiday_name is not None
+    )
     return {
         "day_class": day_class,
         "season": season,
         "holiday_name": holiday_name,
         "is_public_holiday": public_holiday is not None,
         "is_regional_school_free": regional_name is not None,
+        "is_school_holiday": school_holiday_name == "school_holiday",
+        "is_school_free_day": school_holiday_name == "school_free_day",
         "is_calendar_day_off": calendar_name is not None,
         "is_weekend": day.weekday() >= 5,
         "is_bridge_day": bridge_day,

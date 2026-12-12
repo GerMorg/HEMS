@@ -102,7 +102,7 @@
       },
       "forecast": {
         "title": "PV-Prognose, österreichischer Kalender und Anlagendaten",
-        "description": "Wähle die Prognosequelle, das österreichische Bundesland und optional einen Ferienkalender; beschreibe anschließend die tatsächliche PV-Anlage. Der Standort wird für die GeoSphere-Wetterdaten verwendet.",
+        "description": "Wähle die Prognosequelle, das österreichische Bundesland und optional einen Ferien-/Abwesenheitskalender. HEMS berücksichtigt die regulären österreichischen Schulferien automatisch. Beschreibe anschließend die tatsächliche PV-Anlage. Der Standort wird für die GeoSphere-Wetterdaten verwendet.",
         "data": {
           "pv_forecast_source": "PV-Prognosequelle",
           "geosphere_model": "GeoSphere-Wettermodell",
@@ -119,7 +119,7 @@
           "pv_inverter_max_ac_kw": "Maximale AC-Leistung des Wechselrichters (kW; 0 = unbegrenzt)",
           "pv_noct_c": "NOCT-Modultemperatur (°C)",
           "pv_ground_albedo": "Bodenreflexion / Albedo",
-          "austrian_state": "Österreichisches Bundesland",
+          "austrian_state": "Bundesland für Schulferien und regionale Feiertage",
           "special_day_calendar_entity": "Ferien- / Abwesenheitskalender"
         },
         "data_description": {
@@ -138,7 +138,7 @@
           "pv_inverter_max_ac_kw": "Maximale AC-Ausgangsleistung des Wechselrichters in kW. 0 verwenden, wenn keine Begrenzung berücksichtigt werden soll.",
           "pv_noct_c": "NOCT-Modultemperatur (Nominal Operating Cell Temperature) aus dem Moduldatenblatt in °C.",
           "pv_ground_albedo": "Bodenreflexion: 0 für dunkle Flächen, etwa 0,2 für normalen Untergrund und höhere Werte für helle Flächen wie Schnee.",
-          "austrian_state": "Wird für regionale Landespatronats- bzw. schulfreie Tage verwendet. Österreichweite gesetzliche Feiertage werden immer erkannt.",
+          "austrian_state": "Wird für regionale Patronats- und schulfreie Tage sowie die regulären Schulferien verwendet. Für Wartmannstetten: Niederösterreich. Schulspezifische Ausnahmen und persönliche Abwesenheiten können über den optionalen Kalender ergänzt werden.",
           "special_day_calendar_entity": "Optionaler Home-Assistant-Kalender, der ausschließlich ganztägige Schulferien, Haushaltsurlaube oder Abwesenheiten enthält. Das Enddatum ganztägiger Kalenderereignisse ist exklusiv. Der Kalender wird nur gelesen."
         }
       },

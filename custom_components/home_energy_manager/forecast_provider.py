@@ -335,6 +335,7 @@ class PVForecastProvider:
         self._geosphere_errors: dict[str, str] = {}
         self._last_status = "not_requested"
         self._last_error: str | None = None
+        self._weather_diagnostics: dict[str, Any] = {}
 
     def reset_cache(self) -> None:
         """Invalidate source caches after options change, including location changes."""
@@ -347,6 +348,7 @@ class PVForecastProvider:
         self._geosphere_errors.clear()
         self._last_status = "not_requested"
         self._last_error = None
+        self._weather_diagnostics = {}
 
     async def _async_helios(self, now_ts: float) -> list[dict[str, Any]]:
         if now_ts - self._helios_attempt < HELIOS_REFRESH_SECONDS:
@@ -424,6 +426,9 @@ class PVForecastProvider:
             else GEOSPHERE_REFRESH_SECONDS
         )
         if now_ts - last_attempt < retry_after:
+            if self._weather_diagnostics.get("model") == model:
+                self._weather_diagnostics["request_skipped_by_refresh_interval"] = True
+                self._weather_diagnostics["cached_point_count"] = len(cached_points)
             return cached_points
         self._geosphere_attempt[model] = now_ts
 
@@ -435,14 +440,64 @@ class PVForecastProvider:
             "output_format": "geojson",
         }
         url = f"{GEOSPHERE_TIMESERIES_BASE_URL}/{model}"
+        diagnostics: dict[str, Any] = {
+            "provider": "GeoSphere Austria",
+            "model": model,
+            "endpoint": url,
+            "latitude": round(latitude, 5),
+            "longitude": round(longitude, 5),
+            "requested_parameters": [ghi_parameter, temperature_parameter],
+            "requested_at": datetime.fromtimestamp(now_ts, UTC).isoformat(),
+            "http_status": None,
+            "response_date": None,
+            "timestamp_count": 0,
+            "feature_count": 0,
+            "returned_parameter_names": [],
+            "weather_point_count": 0,
+            "first_weather_timestamp": None,
+            "last_weather_timestamp": None,
+            "cached_point_count": len(cached_points),
+            "last_successful_retrieved_at": self._geosphere_updated_at.get(model),
+            "error": None,
+        }
+        self._weather_diagnostics = diagnostics
         try:
             async with session.get(
                 url,
                 params=params,
                 timeout=REQUEST_TIMEOUT_SECONDS,
             ) as response:
+                diagnostics["http_status"] = getattr(response, "status", None)
+                headers = getattr(response, "headers", {})
+                try:
+                    diagnostics["response_date"] = headers.get("Date")
+                except AttributeError:
+                    diagnostics["response_date"] = None
                 response.raise_for_status()
                 payload = await response.json(content_type=None)
+
+            timestamps = payload.get("timestamps") if isinstance(payload, dict) else None
+            features = payload.get("features") if isinstance(payload, dict) else None
+            diagnostics["timestamp_count"] = (
+                len(timestamps) if isinstance(timestamps, list) else 0
+            )
+            diagnostics["feature_count"] = (
+                len(features) if isinstance(features, list) else 0
+            )
+            parameters: dict[str, Any] = {}
+            if isinstance(features, list) and features:
+                feature = features[0]
+                properties = (
+                    feature.get("properties", {}) if isinstance(feature, dict) else {}
+                )
+                raw_parameters = (
+                    properties.get("parameters", {})
+                    if isinstance(properties, dict)
+                    else {}
+                )
+                if isinstance(raw_parameters, dict):
+                    parameters = raw_parameters
+            diagnostics["returned_parameter_names"] = sorted(parameters)
             points = parse_geosphere_timeseries(
                 payload,
                 ghi_parameter=ghi_parameter,
@@ -450,19 +505,27 @@ class PVForecastProvider:
             )
             for point in points:
                 point["weather_model"] = model
+            diagnostics["weather_point_count"] = len(points)
+            diagnostics["cached_point_count"] = len(points)
+            if points:
+                diagnostics["first_weather_timestamp"] = points[0]["timestamp"].isoformat()
+                diagnostics["last_weather_timestamp"] = points[-1]["timestamp"].isoformat()
             self._geosphere_points[model] = points
             self._geosphere_updated_at[model] = datetime.now(UTC).isoformat()
+            diagnostics["last_successful_retrieved_at"] = self._geosphere_updated_at[model]
             self._geosphere_errors.pop(model, None)
             self._last_error = None
         except (TimeoutError, ValueError, OSError) as err:
             _LOGGER.warning("GeoSphere forecast %s unavailable: %s", model, err)
             self._last_error = f"GeoSphere request failed ({model}): {err}"
+            diagnostics["error"] = str(err)[:500]
             self._geosphere_errors[model] = self._last_error
             # Keep the last good data for bounded stale-cache fallback. A failed
             # refresh must not erase a usable forecast from the previous model run.
         except Exception as err:  # noqa: BLE001 - aiohttp and provider errors vary
             _LOGGER.warning("GeoSphere forecast %s request failed: %s", model, err)
             self._last_error = f"GeoSphere request failed ({model}): {err}"
+            diagnostics["error"] = str(err)[:500]
             self._geosphere_errors[model] = self._last_error
             # Preserve the last successful response; the caller checks its age.
         return self._geosphere_points.get(model, [])
@@ -488,6 +551,12 @@ class PVForecastProvider:
                     points, now=now, timezone_name=timezone_name
                 )
                 self._last_status = "helios_ready"
+                self._weather_diagnostics = {
+                    "provider": "Helios Forecast",
+                    "model": "local Home Assistant service",
+                    "weather_point_count": len(points),
+                    "error": None,
+                }
                 issued_at = _as_datetime(self._helios_updated_at) or now
                 return {
                     **details,
@@ -562,9 +631,11 @@ class PVForecastProvider:
             self._last_error = "Unknown GeoSphere model option; using ensemble median."
 
         ensemble_error: str | None = None
+        requested_model = geosphere_model
         weather = await self._async_geosphere_weather(
             latitude, longitude, now_ts, geosphere_model
         )
+        first_model_diagnostics = dict(self._weather_diagnostics)
         retrieved_at = _as_datetime(self._geosphere_updated_at.get(geosphere_model))
         weather_age_seconds = (
             max(0.0, now_ts - retrieved_at.timestamp())
@@ -588,6 +659,14 @@ class PVForecastProvider:
             weather = await self._async_geosphere_weather(
                 latitude, longitude, now_ts, geosphere_model
             )
+            fallback_diagnostics = dict(self._weather_diagnostics)
+            self._weather_diagnostics = {
+                **fallback_diagnostics,
+                "requested_model": requested_model,
+                "fallback_from_model": requested_model,
+                "fallback_reason": ensemble_error,
+                "model_attempts": [first_model_diagnostics, fallback_diagnostics],
+            }
             retrieved_at = _as_datetime(self._geosphere_updated_at.get(geosphere_model))
             weather_age_seconds = (
                 max(0.0, now_ts - retrieved_at.timestamp())
@@ -600,7 +679,14 @@ class PVForecastProvider:
                     f"Original ensemble issue: {ensemble_error}"
                 )
 
+        if "model_attempts" not in self._weather_diagnostics:
+            self._weather_diagnostics["model_attempts"] = [
+                dict(self._weather_diagnostics)
+            ]
+
         if not weather:
+            self._weather_diagnostics["cache_age_seconds"] = weather_age_seconds
+            self._weather_diagnostics["used_stale_cache"] = False
             self._last_status = "weather_data_unavailable"
             deterministic_error = self._last_error or (
                 f"GeoSphere returned no weather records for model {geosphere_model}."
@@ -613,12 +699,19 @@ class PVForecastProvider:
             )
             return self._empty_result()
         if weather_age_seconds is None:
+            self._weather_diagnostics["cache_age_seconds"] = None
+            self._weather_diagnostics["used_stale_cache"] = False
             self._last_status = "weather_data_unavailable"
             self._last_error = (
                 "GeoSphere weather records have no successful retrieval timestamp."
             )
             return self._empty_result()
         if weather_age_seconds > GEOSPHERE_MAX_STALE_SECONDS:
+            self._weather_diagnostics["cache_age_seconds"] = weather_age_seconds
+            self._weather_diagnostics["used_stale_cache"] = True
+            self._weather_diagnostics["maximum_cache_age_seconds"] = (
+                GEOSPHERE_MAX_STALE_SECONDS
+            )
             self._last_status = "weather_data_unavailable"
             self._last_error = (
                 f"GeoSphere weather cache is too old ({weather_age_seconds / 3600:.1f} h); "
@@ -627,6 +720,14 @@ class PVForecastProvider:
             return self._empty_result()
 
         used_stale_cache = weather_age_seconds > GEOSPHERE_REFRESH_SECONDS
+        self._weather_diagnostics["cache_age_seconds"] = round(weather_age_seconds)
+        self._weather_diagnostics["used_stale_cache"] = used_stale_cache
+        self._weather_diagnostics["maximum_cache_age_seconds"] = (
+            GEOSPHERE_MAX_STALE_SECONDS
+        )
+        self._weather_diagnostics["configured_array_capacities_kw"] = [
+            item["capacity_kw"] for item in arrays
+        ]
         if helios_error and self._last_error is None:
             self._last_error = (
                 "Helios Forecast was unavailable; GeoSphere fallback is active. "
@@ -646,12 +747,15 @@ class PVForecastProvider:
             albedo=float(options.get("pv_ground_albedo", 0.20)),
         )
         if not pv_points:
-            self._last_status = "weather_data_unavailable"
+            self._last_status = "pv_conversion_empty"
+            self._weather_diagnostics["pv_conversion_points"] = 0
             self._last_error = (
-                f"GeoSphere returned {len(weather)} weather rows, but none passed PV "
-                "conversion. Check radiation/temperature values, timestamps and PV geometry."
+                f"GeoSphere returned {len(weather)} usable weather rows, but the PV "
+                "physics model produced no output. Check radiation/temperature values, "
+                "timestamps, solar position and configured PV array geometry."
             )
             return self._empty_result()
+        self._weather_diagnostics["pv_conversion_points"] = len(pv_points)
 
         source_suffix = (
             "ensemble_p50"
@@ -680,6 +784,7 @@ class PVForecastProvider:
                 "Weather data: GeoSphere Austria, C-LAEF AlpeAdria, CC BY 4.0"
             ),
             "pv_forecast_error": self._last_error,
+            "pv_forecast_weather_diagnostics": dict(self._weather_diagnostics),
             "pv_forecast_retrieved_at": self._geosphere_updated_at.get(geosphere_model),
             "pv_forecast_profile_24h": _build_quarter_hour_profile(
                 pv_points, now=now
@@ -695,6 +800,10 @@ class PVForecastProvider:
         """Build a safe unavailable result after an unexpected provider error."""
         self._last_status = "provider_error"
         self._last_error = str(error)[:500]
+        self._weather_diagnostics = {
+            "provider": "GeoSphere / Helios",
+            "error": self._last_error,
+        }
         return self._empty_result()
 
     def _empty_result(self) -> dict[str, Any]:
@@ -716,6 +825,7 @@ class PVForecastProvider:
             "pv_forecast_status": self._last_status,
             "pv_forecast_attribution": None,
             "pv_forecast_error": self._last_error,
+            "pv_forecast_weather_diagnostics": dict(self._weather_diagnostics),
             "pv_forecast_retrieved_at": None,
             "pv_forecast_profile_24h": [],
             "pv_forecast_verification_points": [],

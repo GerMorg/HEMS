@@ -4,7 +4,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.4.6"
+VERSION = "0.4.7"
 PLATFORMS = (Platform.SENSOR, Platform.SELECT, Platform.BUTTON)
 
 CONF_NAME = "name"
@@ -123,7 +123,7 @@ DEFAULTS = {
     CONF_GRID_LIMIT_KW: 10.0,
     CONF_SAFETY_MARGIN_PCT: 10.0,
     CONF_FORECAST_SOURCE: FORECAST_SOURCE_AUTO,
-    CONF_AUSTRIAN_STATE: "unknown",
+    CONF_AUSTRIAN_STATE: "niederoesterreich",
     CONF_SPECIAL_DAY_CALENDAR: None,
     CONF_GEOSPHERE_MODEL: GEOSPHERE_MODEL_ENSEMBLE_MEDIAN,
     CONF_PV_ARRAY_1_KWP: 0.0,

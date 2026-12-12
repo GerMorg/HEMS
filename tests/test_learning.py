@@ -139,3 +139,29 @@ def test_daily_aggregation_handles_the_25_hour_autumn_clock_change() -> None:
     assert daily[0]["slot_count"] == 100
     assert daily[0]["coverage_pct"] == 100
     assert daily[0]["energy_kwh"] == 25.0
+
+
+
+def test_lower_austria_school_breaks_feed_the_existing_analogue_learner() -> None:
+    samples = [
+        {
+            "timestamp": "2025-07-07T08:15:00+00:00",
+            "house_load_w": 1450,
+        },
+        {
+            "timestamp": "2026-07-06T08:15:00+00:00",
+            "house_load_w": 1550,
+        },
+    ]
+    forecast = predict_quarter_hour_load(
+        samples,
+        datetime(2027, 7, 5, 8, 0, tzinfo=UTC),
+        slots=1,
+        timezone_name="Europe/Vienna",
+        state="niederoesterreich",
+    )
+    assert len(forecast) == 1
+    assert forecast[0]["day_class"] == "school_holiday"
+    assert forecast[0]["source"] == "day_class_season"
+    assert 1450 <= forecast[0]["power_w"] <= 1550
+    assert forecast[0]["is_day_off"] is True

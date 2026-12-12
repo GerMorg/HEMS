@@ -216,6 +216,8 @@ class _FakeGeoSphereResponse:
     def __init__(self, payload: dict | None = None, error: Exception | None = None):
         self.payload = payload or {}
         self.error = error
+        self.status = 200
+        self.headers = {"Date": "Sat, 12 Dec 2026 12:00:00 GMT"}
 
     async def __aenter__(self):
         if self.error:
@@ -330,6 +332,7 @@ def test_reset_cache_discards_weather_from_previous_location() -> None:
     provider._geosphere_updated_at[model] = "2026-12-12T09:00:00+00:00"
     provider._geosphere_errors[model] = "previous location failed"
     provider._last_error = "old forecast error"
+    provider._weather_diagnostics = {"model": model, "error": "old request"}
 
     provider.reset_cache()
 
@@ -340,3 +343,105 @@ def test_reset_cache_discards_weather_from_previous_location() -> None:
     assert provider._geosphere_updated_at == {}
     assert provider._geosphere_errors == {}
     assert provider._last_error is None
+    assert provider._weather_diagnostics == {}
+
+
+
+def test_geo_failure_exposes_structured_response_and_parameter_diagnostics(monkeypatch) -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        payload = {
+            "timestamps": [
+                now.isoformat(),
+                (now + timedelta(hours=1)).isoformat(),
+            ],
+            "features": [
+                {
+                    "properties": {
+                        "parameters": {
+                            "temperature_2m": {"data": [280, 281]},
+                            "radiation": {"data": [100, 200]},
+                        }
+                    }
+                }
+            ],
+        }
+        session = _FakeGeoSphereSession(payload)
+        monkeypatch.setattr(
+            provider_module, "async_get_clientsession", lambda hass: session
+        )
+        provider = PVForecastProvider(SimpleNamespace())
+        await provider._async_geosphere_weather(
+            47.69, 16.07, now.timestamp(), GEOSPHERE_MODEL_ENSEMBLE_MEDIAN
+        )
+        diagnostics = provider._weather_diagnostics
+        assert diagnostics["provider"] == "GeoSphere Austria"
+        assert diagnostics["model"] == GEOSPHERE_MODEL_ENSEMBLE_MEDIAN
+        assert diagnostics["latitude"] == 47.69
+        assert diagnostics["longitude"] == 16.07
+        assert diagnostics["http_status"] == 200
+        assert diagnostics["response_date"] == "Sat, 12 Dec 2026 12:00:00 GMT"
+        assert diagnostics["timestamp_count"] == 2
+        assert diagnostics["feature_count"] == 1
+        assert diagnostics["returned_parameter_names"] == [
+            "radiation",
+            "temperature_2m",
+        ]
+        assert diagnostics["weather_point_count"] == 0
+        assert "requested ssrd_p50, 2t_p50" in diagnostics["error"]
+        assert provider._last_error is not None
+
+    asyncio.run(exercise())
+
+
+def test_empty_pv_conversion_has_distinct_status_and_diagnostics(monkeypatch) -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        payload = {
+            "timestamps": [
+                now.isoformat(),
+                (now + timedelta(hours=1)).isoformat(),
+            ],
+            "features": [
+                {
+                    "properties": {
+                        "parameters": {
+                            "ssrd_p50": {"data": [0, 400]},
+                            "2t_p50": {"data": [280, 281]},
+                        }
+                    }
+                }
+            ],
+        }
+        session = _FakeGeoSphereSession(payload)
+        monkeypatch.setattr(
+            provider_module, "async_get_clientsession", lambda hass: session
+        )
+        monkeypatch.setattr(
+            provider_module, "forecast_pv_power", lambda *args, **kwargs: []
+        )
+        provider = PVForecastProvider(
+            SimpleNamespace(
+                config=SimpleNamespace(latitude=47.69, longitude=16.07)
+            )
+        )
+        result = await provider.async_get_forecast(
+            options={
+                "pv_forecast_source": "geosphere_only",
+                "geosphere_model": GEOSPHERE_MODEL_ENSEMBLE_MEDIAN,
+                "latitude": 47.69,
+                "longitude": 16.07,
+                "pv_array_1_kwp": 8.0,
+                "pv_array_2_kwp": 0.0,
+            },
+            now=now,
+            timezone_name="Europe/Vienna",
+        )
+        assert result["pv_forecast_status"] == "pv_conversion_empty"
+        diagnostics = result["pv_forecast_weather_diagnostics"]
+        assert diagnostics["weather_point_count"] == 1
+        assert diagnostics["pv_conversion_points"] == 0
+        assert diagnostics["configured_array_capacities_kw"] == [8.0, 0.0]
+        assert diagnostics["http_status"] == 200
+
+    asyncio.run(exercise())

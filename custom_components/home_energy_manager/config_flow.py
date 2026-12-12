@@ -189,8 +189,9 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     }
     for key, values in allowed_values.items():
         if cleaned.get(key) not in values:
-            cleaned[key] = DEFAULTS[key]
-
+            cleaned[key] = (
+                "unknown" if key == CONF_AUSTRIAN_STATE else DEFAULTS[key]
+            )
     for key in entity_keys:
         entity_id = cleaned.get(key)
         cleaned[key] = (
@@ -645,8 +646,10 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
                 probatio.Required(
                     CONF_AUSTRIAN_STATE,
-                    default=self._options.get(
-                        CONF_AUSTRIAN_STATE, defaults[CONF_AUSTRIAN_STATE]
+                    default=(
+                        self._options.get(CONF_AUSTRIAN_STATE)
+                        if self._options.get(CONF_AUSTRIAN_STATE) not in (None, "unknown")
+                        else defaults[CONF_AUSTRIAN_STATE]
                     ),
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
