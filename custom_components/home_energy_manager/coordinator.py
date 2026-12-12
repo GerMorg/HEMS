@@ -23,6 +23,7 @@ from .const import (
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
     CONF_BATTERY_WEAR_COST,
+    CONF_CALENDAR_REGION,
     CONF_EV_CHARGING_POWER_SIGN,
     CONF_EXPORT_COMPENSATION,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
@@ -80,7 +81,7 @@ from .hem_core.energy import (
     to_percent,
     to_watts,
 )
-from .hem_core.learning import predict_quarter_hour_load
+from .hem_core.learning import predict_quarter_hour_load, summarise_daily_forecast
 from .history import EnergyHistory
 
 _LOGGER = logging.getLogger(__name__)
@@ -279,6 +280,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
+        self._last_learning_horizon_calculation = 0.0
+        self._learning_horizon_cache: list[dict] = []
+        self._learning_horizon_region: str | None = None
         self._last_shadow_dispatch_calculation = 0.0
         self._shadow_dispatch_generation = 0
         self._shadow_dispatch_plan: dict = {
@@ -320,6 +324,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 "reason": "Settings changed; the Shadow plan is being recalculated.",
             }
             self._last_shadow_dispatch_calculation = 0.0
+            self._last_learning_horizon_calculation = 0.0
+            self._learning_horizon_cache = []
+            self._learning_horizon_region = None
             self.forecast_provider.reset_cache()
         self.options = updated_options
         self.refresh_entity_map()
@@ -550,6 +557,10 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if grid_import_w is not None:
             self.history.record_grid_sample(now, grid_import_w)
 
+        timezone_name = self.hass.config.time_zone or "UTC"
+        calendar_region = self.options.get(
+            CONF_CALENDAR_REGION, DEFAULTS[CONF_CALENDAR_REGION]
+        )
         if now.timestamp() - self._last_learning_sample >= LEARNING_SAMPLE_SECONDS:
             self.history.add_learning_sample(
                 {
@@ -560,11 +571,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "ev_charging_power_w": ev_charging_w,
                     "battery_soc_pct": battery_soc,
                     "normalization_version": 3,
-                }
+                },
+                timezone_name=timezone_name,
+                region_code=calendar_region,
             )
             self._last_learning_sample = now.timestamp()
 
-        timezone_name = self.hass.config.time_zone or "UTC"
         try:
             zone = ZoneInfo(timezone_name)
         except (ZoneInfoNotFoundError, TypeError):
@@ -648,11 +660,34 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             if value is not None and isfinite(numeric_value) and 0 <= numeric_value <= 100_000:
                 valid_learning_samples.append(sample)
 
-        quarter_hour_forecasts = predict_quarter_hour_load(
-            valid_learning_samples,
-            now,
-            slots=4,
-            timezone_name=timezone_name,
+        if (
+            now.timestamp() - self._last_learning_horizon_calculation >= 900
+            or self._learning_horizon_region != calendar_region
+        ):
+            learning_job = partial(
+                predict_quarter_hour_load,
+                valid_learning_samples,
+                now,
+                slots=672,
+                timezone_name=timezone_name,
+                daily_profiles=self.history.daily_profiles,
+                region_code=calendar_region,
+                load_kind="base",
+            )
+            try:
+                self._learning_horizon_cache = await self.hass.async_add_executor_job(
+                    learning_job
+                )
+            except Exception:  # noqa: BLE001 - forecasting must not interrupt metering
+                _LOGGER.exception("HEMS long-horizon household load forecast failed")
+                self._learning_horizon_cache = []
+            self._last_learning_horizon_calculation = now.timestamp()
+            self._learning_horizon_region = calendar_region
+
+        horizon_forecasts = self._learning_horizon_cache
+        quarter_hour_forecasts = horizon_forecasts[:4]
+        learning_forecast_7d = summarise_daily_forecast(
+            horizon_forecasts, timezone_name=timezone_name
         )
         first_hour_forecasts = quarter_hour_forecasts[:4]
         if len(first_hour_forecasts) == 4:
@@ -783,11 +818,18 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     total_load_samples.append(
                         {**sample, "house_load_w": numeric_total}
                     )
-            planning_load_forecasts = predict_quarter_hour_load(
+            total_load_job = partial(
+                predict_quarter_hour_load,
                 total_load_samples,
                 now,
                 slots=96,
                 timezone_name=timezone_name,
+                daily_profiles=self.history.daily_profiles,
+                region_code=calendar_region,
+                load_kind="total",
+            )
+            planning_load_forecasts = await self.hass.async_add_executor_job(
+                total_load_job
             )
             load_profile = [
                 {
@@ -980,6 +1022,21 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "learning_source": learning_source,
             "learning_support_days": learning_support_days,
             "learning_load_profile_24h": [
+                {
+                    "datetime": item.get("datetime"),
+                    "watts": item.get("power_w"),
+                    "p10_w": item.get("p10_w"),
+                    "p90_w": item.get("p90_w"),
+                    "confidence_pct": item.get("confidence_pct"),
+                    "source": item.get("source"),
+                }
+                for item in horizon_forecasts[:96]
+            ],
+            "learning_forecast_7d": learning_forecast_7d,
+            "learning_calendar_region": calendar_region,
+            "learning_archive_days": len(self.history.daily_profiles),
+            "learning_horizon_slots": len(horizon_forecasts),
+            "learning_total_load_profile_24h": [
                 {
                     "datetime": item.get("datetime"),
                     "watts": item.get("power_w"),
