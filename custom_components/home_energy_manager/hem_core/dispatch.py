@@ -56,6 +56,21 @@ def _validate_profile(
             }
         timestamps.append(stamp)
         values.append(watts)
+    for previous, current in zip(timestamps, timestamps[1:], strict=False):
+        interval_seconds = current.timestamp() - previous.timestamp()
+        if abs(interval_seconds - 900) > 1:
+            return {
+                "status": f"invalid_{name}_timeline",
+                "reason": (
+                    f"{name.capitalize()} forecast must be chronological and "
+                    "contiguous in 15-minute intervals."
+                ),
+            }
+    if any(value > 100_000 for value in values):
+        return {
+            "status": f"invalid_{name}_forecast",
+            "reason": f"{name.capitalize()} forecast exceeds the 100 kW plausibility limit.",
+        }
     return timestamps, values
 
 
