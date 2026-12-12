@@ -491,6 +491,9 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "forecast_status": data.get("pv_forecast_status"),
                 "forecast_attribution": data.get("pv_forecast_attribution"),
                 "forecast_provider_error": data.get("pv_forecast_error"),
+                "forecast_weather_diagnostics": data.get(
+                    "pv_forecast_weather_diagnostics", {}
+                ),
                 "forecast_points": data.get("pv_forecast_points"),
                 "forecast_retrieved_at": data.get("pv_forecast_retrieved_at"),
                 "forecast_evaluated_at": data.get("pv_forecast_evaluated_at"),
@@ -553,7 +556,22 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "confidence_pct": data.get("learning_confidence_pct"),
                 "support_days": data.get("learning_support_days"),
                 "valid_house_load_samples": data.get("learned_samples"),
-                "method": "Recency-weighted historical quarter-hour analogues",
+                "calendar_region": data.get("learning_calendar_region"),
+                "archive_profile_days": data.get("learning_archive_days"),
+                "archive_retention_days": 400,
+                "recent_sample_retention_days": 45,
+                "horizon_quarter_hour_slots": data.get("learning_horizon_slots"),
+                "base_load_profile_24h": data.get("learning_load_profile_24h", []),
+                "base_load_forecast_72h": data.get("learning_forecast_72h", []),
+                "base_load_forecast_7d": data.get("learning_forecast_7d", []),
+                "total_load_profile_24h": data.get(
+                    "learning_total_load_profile_24h", []
+                ),
+                "ev_charging_is_separate": True,
+                "method": (
+                    "Calendar-aware historical analogues; 15-minute base-load "
+                    "forecast for 24 hours, hourly for 72 hours and daily for 7 days."
+                ),
                 "note": (
                     "P10/P90 are empirical historical ranges, not guaranteed "
                     "probability bounds."
