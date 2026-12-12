@@ -368,20 +368,19 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             battery_power_w=battery_power_w,
             include_battery_flow=include_battery_flow,
         )
-        house_load_status = (
-            "derived"
-            if house_load_w is not None
-            else (
-                "waiting_for_battery_power"
-                if include_battery_flow and battery_power_w is None
-                else "waiting_for_inverter_or_grid_flow"
-            )
-        )
+        if house_load_w is not None:
+            house_load_status = "derived"
+        elif include_battery_flow and battery_power_w is None:
+            house_load_status = "waiting_for_battery_power"
+        elif pv_power_w is None or grid_import_w is None or grid_export_w is None:
+            house_load_status = "waiting_for_inverter_or_grid_flow"
+        else:
+            house_load_status = "invalid_energy_balance"
         diagnostics[ROLE_HOUSE_LOAD_POWER] = {
             "entity_id": None,
             "status": house_load_status,
             "calculation": (
-                "inverter_power + grid_import - grid_export - battery_charge_power"
+                "inverter_power + grid_import - grid_export - signed_battery_power"
                 if include_battery_flow
                 else "inverter_power + grid_import - grid_export"
             ),
@@ -492,12 +491,17 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
 
         inverter_ready = pv_power_w is not None
         if grid_status == "ok":
-            setup_status = (
-                "ready_for_monitoring"
-                if inverter_ready
-                else "grid_ready_waiting_for_inverter"
+            if house_load_status == "derived":
+                setup_status = "ready_for_monitoring"
+            elif house_load_status == "waiting_for_battery_power":
+                setup_status = "grid_ready_waiting_for_battery_power"
+            elif house_load_status == "invalid_energy_balance":
+                setup_status = "house_load_balance_invalid"
+            else:
+                setup_status = "grid_ready_waiting_for_inverter"
+            data_quality_status = (
+                "warning" if issue_count or house_load_status != "derived" else "good"
             )
-            data_quality_status = "warning" if issue_count else "good"
         else:
             setup_status = (
                 "grid_sensor_not_mapped"
