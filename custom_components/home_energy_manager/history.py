@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 from math import isfinite
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -28,8 +29,6 @@ HISTORY_PROFILE_RETENTION_DAYS = 400
 PROFILE_SLOT_COUNT = 96
 # Each 15-minute slot stores [base_sum_w, base_count, total_sum_w, total_count,
 # EV_sum_w, EV_count]. This keeps year-scale history compact and local.
-PROFILE_SLOT_FIELDS = 6
-
 
 def _as_finite_power(value: Any) -> float | None:
     try:
@@ -43,6 +42,7 @@ class EnergyHistory:
     """Keep five-minute recent data and compact 15-minute long-term profiles locally."""
 
     def __init__(self, hass: HomeAssistant, entry_id: str) -> None:
+        self._hass = hass
         self._store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{entry_id}_history")
         self.samples: list[dict[str, Any]] = []
         self.intervals: list[dict[str, Any]] = []
@@ -84,9 +84,12 @@ class EnergyHistory:
         self.current_interval = current if isinstance(current, dict) else None
         self._rebuild_daily_profile_index()
         if not self._daily_profiles_migrated:
-            self._backfill_daily_profiles(
-                timezone_name=timezone_name,
-                region_code=region_code,
+            await self._hass.async_add_executor_job(
+                partial(
+                    self._backfill_daily_profiles,
+                    timezone_name=timezone_name,
+                    region_code=region_code,
+                )
             )
             self._daily_profiles_migrated = True
         self._trim()
