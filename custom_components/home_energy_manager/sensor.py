@@ -530,6 +530,11 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "forecast_status": data.get("pv_forecast_status"),
                 "forecast_attribution": data.get("pv_forecast_attribution"),
                 "forecast_provider_error": data.get("pv_forecast_error"),
+                "forecast_weather_diagnostics": (
+                    data.get("pv_forecast_weather_diagnostics", {})
+                    if key == "pv_forecast_status"
+                    else None
+                ),
                 "forecast_points": data.get("pv_forecast_points"),
                 "forecast_retrieved_at": data.get("pv_forecast_retrieved_at"),
                 "forecast_evaluated_at": data.get("pv_forecast_evaluated_at"),
@@ -541,8 +546,8 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                     "pv_forecast_verification_metrics", []
                 ),
                 "note": (
-                    "Calculated by HEMS from the selected forecast source and the "
-                    "configured PV geometry. Missing coverage remains unknown."
+                    "GeoSphere diagnostics show request, response parsing, weather "
+                    "coverage and PV conversion separately. Missing coverage remains unknown."
                 ),
             }
         if key in {
