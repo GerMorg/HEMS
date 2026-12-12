@@ -13,7 +13,7 @@ def test_weekday_quarter_hour_analogues_use_recency_weighted_median() -> None:
     now = datetime(2027, 1, 3, 12, 0, tzinfo=UTC)
     prediction = predict_hourly_load(samples, now, hours=1, timezone_name="UTC")
     assert prediction[0]["power_w"] == 600
-    assert prediction[0]["source"] == "weekday_quarter_hour"
+    assert prediction[0]["source"] == "season_weekday_quarter_hour"
 
 
 def test_learner_returns_empty_without_house_load_data() -> None:
