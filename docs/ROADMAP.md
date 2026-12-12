@@ -9,6 +9,15 @@
 - [x] Runtime sensors for data quality, mapping coverage, optimizer state and last recommendation.
 - [x] Versioned learning samples so pre-normalization data is not mixed into new training.
 
+## v0.4.0 — Grid flow balance and robust setup
+
+- [x] Separate grid import and export sensors with independent sign conventions.
+- [x] Retain the former signed grid sensor as a compatibility fallback.
+- [x] Derive household load from inverter production + grid import - grid export.
+- [x] Optional battery charge/discharge correction for inverter measurements upstream of battery flow.
+- [x] Move freshness and plausibility controls into the behavior page, removing the separate page that failed during setup.
+- [x] Add regression coverage for household-load balance and missing-input handling.
+
 ## v0.1.0 — Safe foundation
 
 - [x] Home Assistant UI setup and post-setup options flow.

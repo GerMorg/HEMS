@@ -26,8 +26,10 @@ from .const import (
     CONF_GEOSPHERE_MODEL,
     CONF_GRID_LIMIT_KW,
     CONF_GRID_POWER_SIGN,
+    CONF_GRID_IMPORT_POWER_SIGN,
+    CONF_GRID_EXPORT_POWER_SIGN,
     CONF_HOUSE_LOAD_INCLUDES_EV,
-    CONF_HOUSE_LOAD_POWER_SIGN,
+    CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
     CONF_IMPORT_PRICE,
     CONF_LATITUDE,
     CONF_LONGITUDE,
@@ -56,7 +58,9 @@ from .const import (
     FORECAST_SOURCE_HELIOS_ONLY,
     GEOSPHERE_MODEL_DETERMINISTIC,
     GEOSPHERE_MODEL_ENSEMBLE_MEDIAN,
+    GRID_SIGN_NEGATIVE_FLOW,
     GRID_SIGN_NEGATIVE_IMPORT,
+    GRID_SIGN_POSITIVE_FLOW,
     GRID_SIGN_POSITIVE_IMPORT,
     HOUSE_LOAD_SIGN_NEGATIVE,
     HOUSE_LOAD_SIGN_POSITIVE,
@@ -242,12 +246,55 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
     async def async_step_behavior(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        """Configure measurement directions and the safe operating mode."""
+        """Configure energy-flow directions, data quality and the safe operating mode."""
         if user_input is not None:
             self._options.update(user_input)
-            return await self.async_step_data_quality()
+            for key, default in (
+                (CONF_POWER_SENSOR_MAX_AGE_SECONDS, DEFAULTS[CONF_POWER_SENSOR_MAX_AGE_SECONDS]),
+                (CONF_SOC_SENSOR_MAX_AGE_SECONDS, DEFAULTS[CONF_SOC_SENSOR_MAX_AGE_SECONDS]),
+                (
+                    CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
+                    DEFAULTS[CONF_FORECAST_SENSOR_MAX_AGE_SECONDS],
+                ),
+            ):
+                try:
+                    self._options[key] = int(float(self._options.get(key, default)))
+                except (TypeError, ValueError, OverflowError):
+                    self._options[key] = default
+            try:
+                self._options[CONF_MAX_POWER_SANITY_KW] = float(
+                    self._options.get(
+                        CONF_MAX_POWER_SANITY_KW, DEFAULTS[CONF_MAX_POWER_SANITY_KW]
+                    )
+                )
+            except (TypeError, ValueError, OverflowError):
+                self._options[CONF_MAX_POWER_SANITY_KW] = DEFAULTS[CONF_MAX_POWER_SANITY_KW]
+            return await self.async_step_forecast()
+
         schema = probatio.Schema(
             {
+                probatio.Required(
+                    CONF_GRID_IMPORT_POWER_SIGN,
+                    default=self._options.get(
+                        CONF_GRID_IMPORT_POWER_SIGN, DEFAULTS[CONF_GRID_IMPORT_POWER_SIGN]
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[GRID_SIGN_POSITIVE_IMPORT, GRID_SIGN_NEGATIVE_IMPORT],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                probatio.Required(
+                    CONF_GRID_EXPORT_POWER_SIGN,
+                    default=self._options.get(
+                        CONF_GRID_EXPORT_POWER_SIGN, DEFAULTS[CONF_GRID_EXPORT_POWER_SIGN]
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[GRID_SIGN_POSITIVE_FLOW, GRID_SIGN_NEGATIVE_FLOW],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
                 probatio.Required(
                     CONF_GRID_POWER_SIGN,
                     default=self._options.get(
@@ -256,17 +303,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[GRID_SIGN_NEGATIVE_IMPORT, GRID_SIGN_POSITIVE_IMPORT],
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                probatio.Required(
-                    CONF_HOUSE_LOAD_POWER_SIGN,
-                    default=self._options.get(
-                        CONF_HOUSE_LOAD_POWER_SIGN, DEFAULTS[CONF_HOUSE_LOAD_POWER_SIGN]
-                    ),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=[HOUSE_LOAD_SIGN_NEGATIVE, HOUSE_LOAD_SIGN_POSITIVE],
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
@@ -303,6 +339,48 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     ),
                 ): selector.BooleanSelector(),
                 probatio.Required(
+                    CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
+                    default=self._options.get(
+                        CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
+                        DEFAULTS[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW],
+                    ),
+                ): selector.BooleanSelector(),
+                probatio.Required(
+                    CONF_POWER_SENSOR_MAX_AGE_SECONDS,
+                    default=self._options.get(
+                        CONF_POWER_SENSOR_MAX_AGE_SECONDS,
+                        DEFAULTS[CONF_POWER_SENSOR_MAX_AGE_SECONDS],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=15, max=3600, step=15, mode="box")
+                ),
+                probatio.Required(
+                    CONF_SOC_SENSOR_MAX_AGE_SECONDS,
+                    default=self._options.get(
+                        CONF_SOC_SENSOR_MAX_AGE_SECONDS,
+                        DEFAULTS[CONF_SOC_SENSOR_MAX_AGE_SECONDS],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=60, max=86400, step=60, mode="box")
+                ),
+                probatio.Required(
+                    CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
+                    default=self._options.get(
+                        CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
+                        DEFAULTS[CONF_FORECAST_SENSOR_MAX_AGE_SECONDS],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=60, max=86400, step=60, mode="box")
+                ),
+                probatio.Required(
+                    CONF_MAX_POWER_SANITY_KW,
+                    default=self._options.get(
+                        CONF_MAX_POWER_SANITY_KW, DEFAULTS[CONF_MAX_POWER_SANITY_KW]
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=5, max=500, step=5, mode="box")
+                ),
+                probatio.Required(
                     CONF_MODE,
                     default=self._options.get(CONF_MODE, MODE_MONITOR),
                 ): selector.SelectSelector(
@@ -314,58 +392,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             }
         )
         return self.async_show_form(step_id="behavior", data_schema=schema)
-
-    async def async_step_data_quality(
-        self, user_input: dict[str, Any] | None = None
-    ) -> config_entries.ConfigFlowResult:
-        """Configure stale-data cutoffs and broad power sanity limits."""
-        if user_input is not None:
-            self._options.update(user_input)
-            return await self.async_step_forecast()
-        schema = probatio.Schema(
-            {
-                probatio.Required(
-                    CONF_POWER_SENSOR_MAX_AGE_SECONDS,
-                    default=self._options.get(
-                        CONF_POWER_SENSOR_MAX_AGE_SECONDS,
-                        DEFAULTS[CONF_POWER_SENSOR_MAX_AGE_SECONDS],
-                    ),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=30, max=3600, step=30, mode="box")
-                ),
-                probatio.Required(
-                    CONF_SOC_SENSOR_MAX_AGE_SECONDS,
-                    default=self._options.get(
-                        CONF_SOC_SENSOR_MAX_AGE_SECONDS,
-                        DEFAULTS[CONF_SOC_SENSOR_MAX_AGE_SECONDS],
-                    ),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=300, max=604800, step=300, mode="box"
-                    )
-                ),
-                probatio.Required(
-                    CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
-                    default=self._options.get(
-                        CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
-                        DEFAULTS[CONF_FORECAST_SENSOR_MAX_AGE_SECONDS],
-                    ),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=300, max=86400, step=300, mode="box"
-                    )
-                ),
-                probatio.Required(
-                    CONF_MAX_POWER_SANITY_KW,
-                    default=self._options.get(
-                        CONF_MAX_POWER_SANITY_KW, DEFAULTS[CONF_MAX_POWER_SANITY_KW]
-                    ),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=5, max=500, step=5, mode="box")
-                ),
-            }
-        )
-        return self.async_show_form(step_id="data_quality", data_schema=schema)
 
     async def async_step_forecast(
         self, user_input: dict[str, Any] | None = None

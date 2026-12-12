@@ -24,19 +24,20 @@
       },
       "entities": {
         "title": "Geräte und Sensoren zuordnen",
-        "description": "HEMS zeigt {discovered_count} mögliche Sensorzuordnungen als unverbindliche Hinweise an: {discovered_summary}. Sensoren werden nur verwendet, wenn du sie hier auswählst oder die automatische Erkennung ausdrücklich aktivierst. Prüfe Netzleistung, Vorzeichen und Einheiten.",
+        "description": "HEMS zeigt {discovered_count} mögliche Sensorzuordnungen als unverbindliche Hinweise an: {discovered_summary}. Sensoren werden nur verwendet, wenn du sie hier auswählst oder die automatische Erkennung ausdrücklich aktivierst. Weise Netzbezug, Netzeinspeisung und Wechselrichterleistung zu. Ein alter bidirektionaler Netzsensor bleibt als Fallback möglich.",
         "data": {
-          "grid_power_entity": "Netzleistung am Netzanschlusspunkt",
-          "pv_power_entity": "PV-Leistung",
+          "auto_discover_entities": "Automatische Sensorerkennung aktivieren (nur passende Vorschläge verwenden)",
+          "grid_import_power_entity": "Netzbezug-Leistung (eigener Import-Sensor)",
+          "grid_export_power_entity": "Netzeinspeise-Leistung (eigener Export-Sensor)",
+          "grid_power_entity": "Alter bidirektionaler Netzleistungssensor (Fallback)",
+          "pv_power_entity": "Wechselrichter-/PV-AC-Leistung (Erzeugungsleistung)",
           "pv_energy_total_entity": "Kumulierte PV-Energie (kWh)",
-          "house_load_power_entity": "Hausverbrauch",
           "battery_soc_entity": "Speicher-Ladezustand",
-          "battery_power_entity": "Speicherleistung",
+          "battery_power_entity": "Batterie-Leistung (positiv = Laden, abhängig von Vorzeichenkonfiguration)",
           "ev_soc_entity": "ID.4 Ladezustand",
           "ev_charging_power_entity": "go-e Ladeleistung",
           "pv_forecast_today_entity": "PV-Prognose heute (kWh)",
-          "pv_forecast_tomorrow_entity": "PV-Prognose morgen (kWh)",
-          "auto_discover_entities": "Automatische Sensorerkennung aktivieren (nur passende Vorschläge verwenden)"
+          "pv_forecast_tomorrow_entity": "PV-Prognose morgen (kWh)"
         }
       },
       "tariffs": {
@@ -51,15 +52,21 @@
         }
       },
       "behavior": {
-        "title": "Betriebsart und Messrichtung",
-        "description": "Monitor zeigt Messwerte. Shadow berechnet zusätzlich unverbindliche Empfehlungen. In dieser Version werden keine Geräte geschaltet.",
+        "title": "Energiefluss, Datenqualität und Betriebsart",
+        "description": "Der Hausverbrauch wird automatisch berechnet: Wechselrichterleistung + Netzbezug − Netzeinspeisung. Die Einstellungen für Aktualität und Plausibilität befinden sich jetzt auf derselben Seite, damit der Assistent ohne separaten Datenaktualitätsschritt fortgesetzt wird. Die optionale Batteriekorrektur benötigt einen gültigen Batteriesensor.",
         "data": {
-          "grid_power_sign": "Vorzeichen des Netzleistungssensors",
-          "house_load_power_sign": "Vorzeichen des Hausverbrauchssensors",
-          "house_load_includes_ev_charger": "Enthält der Hausverbrauchssensor bereits die go-e Ladeleistung?",
-          "mode": "Betriebsart",
-          "battery_power_sign": "Vorzeichen des Batteriesensors (positiv = Laden oder Entladen)",
-          "ev_charging_power_sign": "Vorzeichen des Wallbox-Leistungssensors"
+          "grid_import_power_sign": "Vorzeichen des Netzbezugssensors (positiv/negativ)",
+          "grid_export_power_sign": "Vorzeichen des Netzeinspeisesensors (positiv/negativ)",
+          "grid_power_sign": "Vorzeichen des alten bidirektionalen Netzsensors (Fallback)",
+          "battery_power_sign": "Vorzeichen des Batteriesensors (positiv = Laden)",
+          "ev_charging_power_sign": "Vorzeichen des Wallbox-Leistungssensors",
+          "house_load_includes_ev_charger": "EV-Ladeleistung beim Lernen des Basisverbrauchs abziehen (go-e-Sensor erforderlich)",
+          "house_load_include_battery_flow": "Batterie-Laden/Entladen in der Hausverbrauchsberechnung berücksichtigen",
+          "power_sensor_max_age_seconds": "Maximales Alter für Leistungssensoren (Sekunden)",
+          "soc_sensor_max_age_seconds": "Maximales Alter für Ladezustandssensoren (Sekunden)",
+          "forecast_sensor_max_age_seconds": "Maximales Alter für Prognosesensoren (Sekunden)",
+          "max_power_sanity_kw": "Plausibilitätsgrenze je Leistungssensor (kW)",
+          "mode": "Betriebsart"
         }
       },
       "forecast": {
@@ -81,16 +88,6 @@
           "pv_inverter_max_ac_kw": "Maximale AC-Leistung des Wechselrichters (kW; 0 = unbegrenzt)",
           "pv_noct_c": "NOCT-Modultemperatur (°C)",
           "pv_ground_albedo": "Bodenreflexion / Albedo"
-        }
-      },
-      "data_quality": {
-        "title": "Datenqualität und Aktualität",
-        "description": "Messwerte werden bei Überschreitung der Aktualitätsgrenze oder bei unplausiblen Einheiten/Größen als ungültig behandelt. Sie werden nicht stillschweigend auf 0 gesetzt.",
-        "data": {
-          "power_sensor_max_age_seconds": "Maximales Alter für Leistungssensoren (Sekunden)",
-          "soc_sensor_max_age_seconds": "Maximales Alter für Ladezustandssensoren (Sekunden)",
-          "forecast_sensor_max_age_seconds": "Maximales Alter für Prognosesensoren (Sekunden)",
-          "max_power_sanity_kw": "Plausibilitätsgrenze je Leistungssensor (kW)"
         }
       }
     }

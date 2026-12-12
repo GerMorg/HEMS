@@ -470,4 +470,5 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "last_action": recommendation.get("action"),
             "last_action_reason": recommendation.get("reason"),
             "setup_status": setup_status,
+            "grid_status": grid_status,
         }

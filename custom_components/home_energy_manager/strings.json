@@ -24,19 +24,20 @@
       },
       "entities": {
         "title": "Map devices and sensors",
-        "description": "HEMS found {discovered_count} possible sensor mappings as suggestions only: {discovered_summary}. Sensors are used only when selected here or when automatic discovery is explicitly enabled. Verify grid power, sign and units.",
+        "description": "HEMS found {discovered_count} possible sensor mappings as suggestions only: {discovered_summary}. Sensors are used only when selected here or when automatic discovery is explicitly enabled. Map grid import, grid export and inverter power. A legacy bidirectional grid sensor remains available as a fallback.",
         "data": {
-          "grid_power_entity": "Grid power at the point of connection",
-          "pv_power_entity": "PV power",
+          "auto_discover_entities": "Enable automatic sensor discovery (use matching suggestions)",
+          "grid_import_power_entity": "Grid import power (dedicated import sensor)",
+          "grid_export_power_entity": "Grid export power (dedicated export sensor)",
+          "grid_power_entity": "Legacy bidirectional grid power sensor (fallback)",
+          "pv_power_entity": "Inverter / PV AC production power",
           "pv_energy_total_entity": "Cumulative PV energy (kWh)",
-          "house_load_power_entity": "Household load power",
           "battery_soc_entity": "Home battery state of charge",
-          "battery_power_entity": "Home battery power",
+          "battery_power_entity": "Battery power (charging/discharging; direction configurable)",
           "ev_soc_entity": "ID.4 state of charge",
           "ev_charging_power_entity": "go-e charging power",
           "pv_forecast_today_entity": "PV forecast today (kWh)",
-          "pv_forecast_tomorrow_entity": "PV forecast tomorrow (kWh)",
-          "auto_discover_entities": "Enable automatic sensor discovery (use matching suggestions)"
+          "pv_forecast_tomorrow_entity": "PV forecast tomorrow (kWh)"
         }
       },
       "tariffs": {
@@ -51,15 +52,21 @@
         }
       },
       "behavior": {
-        "title": "Operating mode and measurement direction",
-        "description": "Monitor displays measurements. Shadow also calculates non-binding recommendations. This version does not control devices.",
+        "title": "Energy flows, data quality and operating mode",
+        "description": "Household demand is calculated automatically: inverter power + grid import − grid export. Freshness and plausibility settings are on this same page; there is no separate data-quality step. Optional battery correction requires a valid battery power sensor.",
         "data": {
-          "grid_power_sign": "Grid power sensor sign convention",
-          "house_load_power_sign": "Household-load sensor sign convention",
-          "house_load_includes_ev_charger": "Does the household-load sensor already include go-e charging power?",
-          "mode": "Operating mode",
-          "battery_power_sign": "Battery power sensor sign convention (positive = charging or discharging)",
-          "ev_charging_power_sign": "EV charging power sensor sign convention"
+          "grid_import_power_sign": "Grid import sensor direction (positive/negative)",
+          "grid_export_power_sign": "Grid export sensor direction (positive/negative)",
+          "grid_power_sign": "Legacy bidirectional grid sensor direction (fallback)",
+          "battery_power_sign": "Battery power sensor direction (positive = charging)",
+          "ev_charging_power_sign": "EV charging power sensor direction",
+          "house_load_includes_ev_charger": "Subtract EV charging when learning base household demand (requires go-e sensor)",
+          "house_load_include_battery_flow": "Include battery charging/discharging in household-load calculation",
+          "power_sensor_max_age_seconds": "Maximum age for power sensors (seconds)",
+          "soc_sensor_max_age_seconds": "Maximum age for state-of-charge sensors (seconds)",
+          "forecast_sensor_max_age_seconds": "Maximum age for forecast sensors (seconds)",
+          "max_power_sanity_kw": "Plausibility limit per power sensor (kW)",
+          "mode": "Operating mode"
         }
       },
       "forecast": {
@@ -81,16 +88,6 @@
           "pv_inverter_max_ac_kw": "Maximum inverter AC output (kW; 0 = no clipping limit)",
           "pv_noct_c": "Module NOCT (°C)",
           "pv_ground_albedo": "Ground reflectance / albedo"
-        }
-      },
-      "data_quality": {
-        "title": "Data quality and freshness",
-        "description": "Measurements are rejected when older than the configured freshness limit or when units/values are implausible. Invalid data is never silently replaced with zero.",
-        "data": {
-          "power_sensor_max_age_seconds": "Maximum age for power sensors (seconds)",
-          "soc_sensor_max_age_seconds": "Maximum age for state-of-charge sensors (seconds)",
-          "forecast_sensor_max_age_seconds": "Maximum age for forecast sensors (seconds)",
-          "max_power_sanity_kw": "Plausibility limit per power sensor (kW)"
         }
       }
     }

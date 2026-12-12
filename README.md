@@ -4,16 +4,16 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.3.0 alpha / read-only**
+> **Current status — v0.4.0 alpha / read-only**
 >
 > - Home Assistant UI setup with German and English guided configuration.
-> - Explicit per-entity mapping for Fronius, go-e, Volkswagen and forecast sensors; heuristic discovery is suggestions-only and opt-in.
+> - Separate import and export power sensors plus inverter AC production power; household demand is derived from the energy balance. A legacy signed grid sensor remains a fallback.
 > - Centralized data collection, local 45-day history and quarter-hour grid-import estimates.
 > - A data-driven household-load profile using 15-minute time slots, recency weighting, confidence and warm-up status.
 > - Two configurable PV array planes, installation coordinates, tilt/azimuth, system losses, module temperature coefficient, NOCT and inverter AC clipping.
 > - Direct GeoSphere Austria C-LAEF weather ingestion with an ensemble-median model and deterministic fallback; optional Helios Forecast integration when its service is installed.
 > - Fixed-lead PV forecast verification against locally measured PV power, with source/horizon MAE, RMSE, bias and WAPE metrics once sufficient samples exist.
-> - Monitor and Shadow modes, with runtime health, freshness and data-quality diagnostics.
+> - Explicit per-entity mapping, opt-in discovery, independent flow directions, configurable freshness and plausibility limits, and runtime health diagnostics.
 > - **No device control is enabled.** Fronius, go-e and Volkswagen entities are read-only inputs.
 
 ## Design principles
@@ -33,7 +33,7 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 2. Add **https://github.com/GerMorg/HEMS** with category **Integration**.
 3. Install **Home Energy Manager** and restart Home Assistant.
 4. Open **Settings → Devices & services → Add integration** and search for **Home Energy Manager**.
-5. Complete the setup. Open the integration's **Configure** dialog to explicitly map each sensor, review power directions, configure freshness/plausibility limits, tariffs and PV geometry. Automatic entity discovery is disabled until explicitly enabled.
+5. Complete the setup. Open the integration's **Configure** dialog to map grid import, grid export and inverter AC power, review flow directions, configure freshness/plausibility limits, tariffs and PV geometry. Automatic entity discovery is disabled until explicitly enabled.
 
 The repository is not yet in the default HACS catalog. Install it as a custom repository until it is published there.
 
@@ -45,7 +45,7 @@ Copy the folder **custom_components/home_energy_manager** into the Home Assistan
 
 The initial setup does not require credentials or direct device API access. HEMS reads existing Home Assistant entities. Its setup assistant reports whether HACS, Fronius, go-e, Volkswagen and optional forecast components are detected; it provides guidance for optional components but does not silently install third-party integrations or add-ons.
 
-Select only the sensors that actually exist in the installation. The discovery list is a set of suggestions, not a confirmed mapping. Automatic discovery is disabled by default; when enabled, it is still checked for unit, freshness and plausibility. Grid import, household consumption, battery flow and EV charging directions can each be configured independently. HEMS converts them to explicit canonical values and exposes the raw source value, unit, age and validation status as entity attributes. The household-load settings also identify whether the selected house-load sensor already includes EV charging, preventing a double count when learning the non-EV base load.
+Map the dedicated grid-import sensor, grid-export sensor and inverter AC production-power sensor. HEMS calculates household demand as **inverter production + grid import − grid export**; a separate household-load sensor is no longer required. The former single signed grid sensor remains available as a compatibility fallback. Each flow direction, freshness limit and power plausibility threshold is configurable. An optional battery-flow correction subtracts positive battery charging power and adds discharging power when the inverter measurement represents PV generation before battery flow. EV charging can be subtracted from the calculated household demand when learning the non-EV base load.
 
 The initial 10 kW grid reference is a configurable planning placeholder, not a statement of the binding capacity assigned by the DSO. Confirm the value and tariff with the network operator before using cost calculations.
 
@@ -61,13 +61,13 @@ Helios Forecast is optional. When available and source mode is set to Auto, HEMS
 
 - **Monitor:** collect data and expose measurements.
 - **Shadow:** additionally calculate non-binding peak-shaving recommendations.
-- **Automatic control:** intentionally unavailable in v0.2.0.
+- **Automatic control:** intentionally unavailable in v0.4.0.
 
 The current quarter-hour figure is a live estimate based on fresh, validated HEMS sensor samples. Completed intervals are retained for HEMS-observed peak tracking only when sample coverage is sufficient and there is no material sampling gap. This avoids treating a partial interval after a restart as a valid HEMS interval. It is not an official DSO billing value: the monthly maximum may have occurred before HEMS was installed, and legally relevant settlement values must come from the network operator's smart-meter data.
 
 ## Entities
 
-HEMS creates a single Home Assistant device containing grid, PV, household load, battery and vehicle measurements; PV forecast outputs and provenance; current quarter-hour average and HEMS-observed monthly peak; the learned next-hour household-load baseline; learning sample count; forecast verification status/metrics; setup status; operating mode; and maintenance controls.
+HEMS creates a single Home Assistant device containing net grid power, separate grid import/export power, inverter production, calculated household load, battery and vehicle measurements; PV forecast outputs and provenance; current quarter-hour average and HEMS-observed monthly peak; the learned next-hour household-load baseline; learning sample count; forecast verification status/metrics; setup status; operating mode; and maintenance controls.
 
 ## Data retention and privacy
 

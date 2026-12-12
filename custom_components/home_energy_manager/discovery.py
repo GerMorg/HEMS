@@ -12,8 +12,9 @@ from .const import (
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
     ROLE_EV_SOC,
+    ROLE_GRID_EXPORT_POWER,
+    ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
-    ROLE_HOUSE_LOAD_POWER,
     ROLE_PV_ENERGY_TOTAL,
     ROLE_PV_FORECAST_TODAY,
     ROLE_PV_FORECAST_TOMORROW,
@@ -25,12 +26,21 @@ _ENERGY_UNITS = {"wh", "kwh", "mwh"}
 _SOC_UNITS = {"%", "percent", "percentage", "1", "ratio", "fraction"}
 
 _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    ROLE_GRID_IMPORT_POWER: (
+        re.compile(r"(grid|netz|meter).*(import|bezug)"),
+        re.compile(r"(import|bezug).*(grid|netz|power|leistung)"),
+    ),
+    ROLE_GRID_EXPORT_POWER: (
+        re.compile(r"(grid|netz|meter).*(export|feed.?in|einspeisung)"),
+        re.compile(r"(export|feed.?in|einspeisung).*(grid|netz|power|leistung)"),
+    ),
     ROLE_GRID_POWER: (
-        re.compile(r"(grid|netz|meter).*(import|bezug).*(power|leistung)"),
-        re.compile(r"(grid|netz).*(power|leistung)"),
-        re.compile(r"(power|leistung).*(grid|netz)"),
+        re.compile(r"(grid|netz|meter).*(power|leistung)"),
+        re.compile(r"(power|leistung).*(grid|netz|meter)"),
+        re.compile(r"(smart.?meter).*(power|leistung)"),
     ),
     ROLE_PV_POWER: (
+        re.compile(r"(inverter|wechselrichter).*(ac)?.*(power|leistung)"),
         re.compile(r"(pv|solar|photovoltaik).*(power|leistung)"),
         re.compile(r"(power|leistung).*(pv|solar|photovoltaik)"),
         re.compile(r"power_photovoltaics"),
@@ -39,11 +49,6 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"(pv|solar|photovoltaik).*(energy|energie).*(total|gesamt|yield|produced)"),
         re.compile(r"(energy|energie).*(pv|solar|photovoltaik).*(total|gesamt|yield)"),
         re.compile(r"(fronius|inverter).*(energy|energie).*(total|gesamt|yield|produced)"),
-    ),
-    ROLE_HOUSE_LOAD_POWER: (
-        re.compile(r"(house|home|haus|verbrauch).*(load|last|power|leistung)"),
-        re.compile(r"(load|last).*(power|leistung)"),
-        re.compile(r"power_load"),
     ),
     ROLE_BATTERY_SOC: (
         re.compile(r"(battery|batterie|akku).*(soc|state.?of.?charge|charge.?level)"),
@@ -77,8 +82,9 @@ def _has_compatible_unit(role: str, state: State) -> bool:
     unit = str(state.attributes.get("unit_of_measurement", "")).strip().lower()
     if role in {
         ROLE_GRID_POWER,
+        ROLE_GRID_IMPORT_POWER,
+        ROLE_GRID_EXPORT_POWER,
         ROLE_PV_POWER,
-        ROLE_HOUSE_LOAD_POWER,
         ROLE_BATTERY_POWER,
         ROLE_EV_CHARGING_POWER,
     }:
@@ -100,7 +106,15 @@ def _score(role: str, state: State) -> int:
     haystack = f"{entity_id} {friendly_name}".replace("-", "_")
     if not _has_compatible_unit(role, state):
         return 0
-    if role == ROLE_GRID_POWER and re.search(r"(export|feed.?in|einspeisung)", haystack):
+    if role == ROLE_GRID_POWER and re.search(
+        r"(import|bezug|export|feed.?in|einspeisung)", haystack
+    ):
+        return 0
+    if role == ROLE_GRID_IMPORT_POWER and re.search(
+        r"(export|feed.?in|einspeisung)", haystack
+    ):
+        return 0
+    if role == ROLE_GRID_EXPORT_POWER and re.search(r"(import|bezug)", haystack):
         return 0
     if role == ROLE_EV_SOC and not re.search(
         r"(id.?4|volkswagen|vehicle|fahrzeug|vag)", haystack

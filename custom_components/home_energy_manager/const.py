@@ -4,15 +4,18 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 PLATFORMS = (Platform.SENSOR, Platform.SELECT, Platform.BUTTON)
 
 CONF_NAME = "name"
 CONF_MODE = "mode"
 CONF_AUTO_DISCOVERY = "auto_discover_entities"
-CONF_GRID_POWER_SIGN = "grid_power_sign"
-CONF_HOUSE_LOAD_POWER_SIGN = "house_load_power_sign"
+CONF_GRID_POWER_SIGN = "grid_power_sign"  # Legacy signed/net meter
+CONF_GRID_IMPORT_POWER_SIGN = "grid_import_power_sign"
+CONF_GRID_EXPORT_POWER_SIGN = "grid_export_power_sign"
+CONF_HOUSE_LOAD_POWER_SIGN = "house_load_power_sign"  # Deprecated; kept for old options
 CONF_HOUSE_LOAD_INCLUDES_EV = "house_load_includes_ev_charger"
+CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW = "house_load_include_battery_flow"
 CONF_BATTERY_POWER_SIGN = "battery_power_sign"
 CONF_EV_CHARGING_POWER_SIGN = "ev_charging_power_sign"
 CONF_POWER_SENSOR_MAX_AGE_SECONDS = "power_sensor_max_age_seconds"
@@ -52,15 +55,19 @@ GEOSPHERE_MODEL_ENSEMBLE_MEDIAN = "ensemble-v2-1h-1km"
 
 GRID_SIGN_POSITIVE_IMPORT = "positive_import"
 GRID_SIGN_NEGATIVE_IMPORT = "negative_import"
+GRID_SIGN_POSITIVE_FLOW = "positive_flow"
+GRID_SIGN_NEGATIVE_FLOW = "negative_flow"
 HOUSE_LOAD_SIGN_POSITIVE = "positive_consumption"
 HOUSE_LOAD_SIGN_NEGATIVE = "negative_consumption"
 BATTERY_SIGN_POSITIVE_CHARGING = "positive_charging"
 BATTERY_SIGN_NEGATIVE_CHARGING = "negative_charging"
 
-ROLE_GRID_POWER = "grid_power"
-ROLE_PV_POWER = "pv_power"
+ROLE_GRID_POWER = "grid_power"  # Legacy signed/net grid sensor
+ROLE_GRID_IMPORT_POWER = "grid_import_power"
+ROLE_GRID_EXPORT_POWER = "grid_export_power"
+ROLE_PV_POWER = "pv_power"  # AC inverter/PV generation power
 ROLE_PV_ENERGY_TOTAL = "pv_energy_total"
-ROLE_HOUSE_LOAD_POWER = "house_load_power"
+ROLE_HOUSE_LOAD_POWER = "house_load_power"  # Derived; no source entity is required
 ROLE_BATTERY_SOC = "battery_soc"
 ROLE_BATTERY_POWER = "battery_power"
 ROLE_EV_SOC = "ev_soc"
@@ -68,11 +75,14 @@ ROLE_EV_CHARGING_POWER = "ev_charging_power"
 ROLE_PV_FORECAST_TODAY = "pv_forecast_today"
 ROLE_PV_FORECAST_TOMORROW = "pv_forecast_tomorrow"
 
+# House load is derived from inverter generation and the grid flows. The mapped
+# house_load_power_entity from older releases is deliberately no longer required.
 ENTITY_ROLES = (
     ROLE_GRID_POWER,
+    ROLE_GRID_IMPORT_POWER,
+    ROLE_GRID_EXPORT_POWER,
     ROLE_PV_POWER,
     ROLE_PV_ENERGY_TOTAL,
-    ROLE_HOUSE_LOAD_POWER,
     ROLE_BATTERY_SOC,
     ROLE_BATTERY_POWER,
     ROLE_EV_SOC,
@@ -83,19 +93,20 @@ ENTITY_ROLES = (
 
 DEFAULTS = {
     CONF_MODE: MODE_MONITOR,
-    # Automatic discovery is suggestions-only until the user explicitly enables it.
     CONF_AUTO_DISCOVERY: False,
-    # These are defaults only; installation-specific directions must be verified.
+    # Legacy signed meter: Fronius smart meter commonly reports import negative.
     CONF_GRID_POWER_SIGN: GRID_SIGN_NEGATIVE_IMPORT,
+    CONF_GRID_IMPORT_POWER_SIGN: GRID_SIGN_POSITIVE_IMPORT,
+    CONF_GRID_EXPORT_POWER_SIGN: GRID_SIGN_POSITIVE_FLOW,
     CONF_HOUSE_LOAD_POWER_SIGN: HOUSE_LOAD_SIGN_NEGATIVE,
     CONF_HOUSE_LOAD_INCLUDES_EV: True,
+    CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW: False,
     CONF_BATTERY_POWER_SIGN: BATTERY_SIGN_POSITIVE_CHARGING,
     CONF_EV_CHARGING_POWER_SIGN: HOUSE_LOAD_SIGN_POSITIVE,
     CONF_POWER_SENSOR_MAX_AGE_SECONDS: 900,
     CONF_SOC_SENSOR_MAX_AGE_SECONDS: 86_400,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS: 21_600,
     CONF_MAX_POWER_SANITY_KW: 100.0,
-    # Planning placeholder only; confirm the DSO-assigned connection capacity.
     CONF_GRID_LIMIT_KW: 10.0,
     CONF_SAFETY_MARGIN_PCT: 10.0,
     CONF_IMPORT_PRICE: 0.0,
