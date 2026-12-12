@@ -507,8 +507,9 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                     "pv_forecast_verification_metrics", []
                 ),
                 "note": (
-                    "Calculated by HEMS from the selected forecast source and the "
-                    "configured PV geometry. Missing coverage remains unknown."
+                    "GeoSphere PV output is calculated from the configured array "
+                    "geometry; Helios values are read directly from its local service. "
+                    "Missing coverage remains unknown."
                 ),
             }
         if key in {
