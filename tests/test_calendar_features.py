@@ -90,6 +90,8 @@ def test_lower_austria_standard_school_holidays_cover_2026_2027() -> None:
     assert holidays[date(2027, 2, 6)] == "school_holiday"
     assert holidays[date(2027, 3, 20)] == "school_holiday"
     assert holidays[date(2027, 3, 29)] == "school_holiday"
+    assert holidays[date(2027, 5, 15)] == "school_holiday"
+    assert holidays[date(2027, 5, 17)] == "school_holiday"
     assert holidays[date(2027, 7, 3)] == "school_holiday"
     assert holidays[date(2027, 9, 5)] == "school_holiday"
     assert holidays[date(2027, 10, 28)] == "school_holiday"
@@ -132,6 +134,13 @@ def test_christmas_school_holiday_crosses_calendar_year_boundary() -> None:
         date(2028, 1, 4), "niederoesterreich"
     )
     assert january["day_class"] == "school_holiday"
+
+
+def test_lower_austria_december_23_monday_is_school_free() -> None:
+    # 23 December 2024 was a Monday; the NÖ school act makes it school-free.
+    day = austrian_day_context(date(2024, 12, 23), "niederoesterreich")
+    assert day["day_class"] == "school_free_day"
+    assert day["is_day_off"] is True
 
 
 def test_default_calendar_region_is_lower_austria_for_wartmannstetten() -> None:
