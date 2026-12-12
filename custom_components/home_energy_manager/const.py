@@ -16,6 +16,7 @@ CONF_GRID_EXPORT_POWER_SIGN = "grid_export_power_sign"
 CONF_HOUSE_LOAD_INCLUDES_EV = "house_load_includes_ev_charger"
 CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW = "house_load_include_battery_flow"
 CONF_BATTERY_POWER_SIGN = "battery_power_sign"
+CONF_BATTERY_POWER_MAX_AGE_SECONDS = "battery_power_max_age_seconds"
 CONF_EV_CHARGING_POWER_SIGN = "ev_charging_power_sign"
 CONF_POWER_SENSOR_MAX_AGE_SECONDS = "power_sensor_max_age_seconds"
 CONF_SOC_SENSOR_MAX_AGE_SECONDS = "soc_sensor_max_age_seconds"
@@ -38,6 +39,8 @@ CONF_PV_TEMP_COEFFICIENT = "pv_temperature_coefficient_pct_per_c"
 CONF_PV_INVERTER_MAX_AC = "pv_inverter_max_ac_kw"
 CONF_PV_NOCT = "pv_noct_c"
 CONF_PV_ALBEDO = "pv_ground_albedo"
+
+MAX_STALE_POWER_SECONDS = 900
 
 MODE_MONITOR = "monitor"
 MODE_SHADOW = "shadow"
@@ -97,6 +100,8 @@ DEFAULTS = {
     CONF_HOUSE_LOAD_INCLUDES_EV: False,
     CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW: False,
     CONF_BATTERY_POWER_SIGN: BATTERY_SIGN_POSITIVE_CHARGING,
+    # Battery telemetry often updates less frequently than grid/PV power.
+    CONF_BATTERY_POWER_MAX_AGE_SECONDS: MAX_STALE_POWER_SECONDS,
     CONF_EV_CHARGING_POWER_SIGN: HOUSE_LOAD_SIGN_POSITIVE,
     CONF_POWER_SENSOR_MAX_AGE_SECONDS: 120,
     CONF_SOC_SENSOR_MAX_AGE_SECONDS: 86_400,
@@ -119,7 +124,6 @@ DEFAULTS = {
     CONF_PV_ALBEDO: 0.20,
 }
 
-MAX_STALE_POWER_SECONDS = 900
 MAX_STALE_SOC_SECONDS = 86_400
 MAX_STALE_ENERGY_SECONDS = 172_800
 MAX_STALE_FORECAST_SECONDS = 21_600
