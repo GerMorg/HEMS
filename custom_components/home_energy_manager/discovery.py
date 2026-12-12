@@ -59,7 +59,9 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"(power|leistung).*(battery|batterie|akku)"),
     ),
     ROLE_EV_SOC: (
-        re.compile(r"(id.?4|volkswagen|vehicle|fahrzeug|vag).*(soc|state.?of.?charge|battery.?level)"),
+        re.compile(
+            r"(id.?4|volkswagen|vehicle|fahrzeug|vag).*(soc|state.?of.?charge|battery.?level)"
+        ),
         re.compile(r"(soc|state.?of.?charge).*(id.?4|volkswagen|vehicle|fahrzeug|vag)"),
     ),
     ROLE_EV_CHARGING_POWER: (
