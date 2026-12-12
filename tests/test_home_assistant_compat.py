@@ -25,6 +25,7 @@ from custom_components.home_energy_manager.const import (
 )
 from custom_components.home_energy_manager.coordinator import (
     HEMSCoordinator,
+    _latest_total_load_sample_age_seconds,
     _max_age_for_role,
     _normalise_value,
     _read_numeric_state,
@@ -503,3 +504,22 @@ def test_shadow_economics_options_are_normalized_and_opt_in() -> None:
     assert options["battery_capacity_kwh"] == 12.8
     assert options["battery_reserve_soc_pct"] == 80
     assert options["battery_round_trip_efficiency_pct"] == 100
+
+
+def test_dispatch_load_freshness_uses_total_household_load_when_ev_is_subtracted() -> None:
+    now = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+    samples = [
+        {
+            "timestamp": (now - timedelta(minutes=10)).isoformat(),
+            "house_load_w": 900,
+        }
+    ]
+    assert (
+        _latest_total_load_sample_age_seconds(
+            samples, now=now, house_load_includes_ev=True
+        )
+        is None
+    )
+    assert _latest_total_load_sample_age_seconds(
+        samples, now=now, house_load_includes_ev=False
+    ) == 600
