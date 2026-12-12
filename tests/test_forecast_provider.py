@@ -182,3 +182,64 @@ def test_geo_hourly_pv_forecast_expands_to_aligned_quarter_hour_profile() -> Non
     assert [item["watts"] for item in profile[:3]] == [800, 800, 800]
     assert profile[3]["watts"] == 1200
     assert profile[0]["datetime"] == "2026-12-12T08:15:00+00:00"
+
+
+
+def test_geosphere_weather_failure_exposes_request_diagnostics(monkeypatch) -> None:
+    class FakeResponse:
+        status = 200
+        headers = {"Date": "Sat, 12 Dec 2026 12:00:00 GMT"}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def raise_for_status(self):
+            return None
+
+        async def json(self, content_type=None):
+            return {"timestamps": [], "features": []}
+
+    class FakeSession:
+        def get(self, *_args, **_kwargs):
+            return FakeResponse()
+
+    import custom_components.home_energy_manager.forecast_provider as provider_module
+
+    monkeypatch.setattr(
+        provider_module, "async_get_clientsession", lambda _hass: FakeSession()
+    )
+    provider = PVForecastProvider(
+        SimpleNamespace(
+            config=SimpleNamespace(latitude=47.69, longitude=16.07)
+        )
+    )
+
+    async def exercise() -> dict:
+        return await provider.async_get_forecast(
+            options={
+                "pv_forecast_source": "geosphere_only",
+                "geosphere_model": "nwp-v2-1h-1km",
+                "latitude": 47.69,
+                "longitude": 16.07,
+                "pv_array_1_kwp": 5.0,
+                "pv_array_2_kwp": 0.0,
+            },
+            now=datetime(2026, 12, 12, 12, 0, tzinfo=UTC),
+            timezone_name="Europe/Vienna",
+        )
+
+    result = asyncio.run(exercise())
+    diagnostic = result["pv_forecast_weather_diagnostics"]
+    assert result["pv_forecast_status"] == "weather_data_unavailable"
+    assert diagnostic["provider"] == "GeoSphere Austria"
+    assert diagnostic["http_status"] == 200
+    assert diagnostic["model"] == "nwp-v2-1h-1km"
+    assert diagnostic["latitude"] == 47.69
+    assert diagnostic["longitude"] == 16.07
+    assert diagnostic["timestamp_count"] == 0
+    assert diagnostic["feature_count"] == 0
+    assert diagnostic["weather_point_count"] == 0
+    assert "timestamps" in result["pv_forecast_error"]
