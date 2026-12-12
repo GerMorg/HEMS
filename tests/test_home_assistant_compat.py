@@ -53,7 +53,7 @@ def test_all_home_assistant_modules_import() -> None:
     for module in modules:
         importlib.import_module(f"custom_components.home_energy_manager.{module}")
 
-    for module in ("energy", "forecast_metrics", "learning", "solar"):
+    for module in ("dispatch", "energy", "forecast_metrics", "learning", "solar"):
         imported = importlib.import_module(
             f"custom_components.home_energy_manager.hem_core.{module}"
         )
@@ -90,7 +90,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
     assert manifest["version"] == VERSION
     assert manifest["single_config_entry"] is True
 
-    required_steps = {"install", "entities", "grid", "behavior", "forecast"}
+    required_steps = {"install", "entities", "grid", "behavior", "forecast", "economics"}
     required_forecast_fields = {
         "pv_forecast_source",
         "geosphere_model",
@@ -122,6 +122,18 @@ def test_manifest_and_translations_are_valid_json() -> None:
             )
         )
         assert required_forecast_fields <= options["forecast"]["data"].keys()
+        assert {
+            "shadow_economics_enabled",
+            "import_energy_price_eur_kwh",
+            "export_compensation_eur_kwh",
+            "variable_grid_fee_eur_kwh",
+            "battery_capacity_kwh",
+            "battery_max_charge_kw",
+            "battery_max_discharge_kw",
+            "battery_reserve_soc_pct",
+            "battery_round_trip_efficiency_pct",
+            "battery_wear_cost_eur_kwh",
+        } <= options["economics"]["data"].keys()
         for step in options.values():
             assert set(step.get("data_description", {})) <= set(step.get("data", {}))
         selector_keys = {
@@ -322,13 +334,19 @@ def test_final_options_submission_returns_create_entry_data() -> None:
         flow.flow_id = "test-flow"
         flow.handler = "test-entry"
         flow.context = {}
-        result = await flow.async_step_forecast(user_input={})
+        economics_form = await flow.async_step_forecast(user_input={})
+        assert economics_form["type"] is FlowResultType.FORM
+        assert economics_form["step_id"] == "economics"
+        result = await flow.async_step_economics(user_input={})
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert "title" not in result
         assert result["data"]["mode"] == "monitor"
         assert result["data"]["power_sensor_max_age_seconds"] == 120
         assert result["data"]["house_load_includes_ev_charger"] is False
+        assert result["data"]["shadow_economics_enabled"] is False
+        assert result["data"]["battery_capacity_kwh"] == 0.0
+        assert result["data"]["battery_wear_cost_eur_kwh"] == 0.05
 
     asyncio.run(submit_options())
 
@@ -424,3 +442,56 @@ def test_forecast_refresh_is_scheduled_without_waiting_for_provider() -> None:
         await coordinator.async_shutdown()
 
     asyncio.run(exercise())
+
+
+def test_economics_form_exposes_only_configurable_assumptions() -> None:
+    """The economic planner is opt-in and its key assumptions are editable."""
+    async def exercise() -> None:
+        flow = HEMSOptionsFlow()
+        flow.flow_id = "test-flow"
+        flow.handler = "test-entry"
+        flow.context = {}
+        flow._options = {}
+        result = await flow.async_step_economics()
+        assert result["type"] is FlowResultType.FORM
+        fields = {
+            getattr(key, "schema", key)
+            for key in result["data_schema"].schema
+        }
+        assert {
+            "shadow_economics_enabled",
+            "import_energy_price_eur_kwh",
+            "export_compensation_eur_kwh",
+            "variable_grid_fee_eur_kwh",
+            "battery_capacity_kwh",
+            "battery_max_charge_kw",
+            "battery_max_discharge_kw",
+            "battery_reserve_soc_pct",
+            "battery_round_trip_efficiency_pct",
+            "battery_wear_cost_eur_kwh",
+        } <= fields
+
+    asyncio.run(exercise())
+
+
+def test_shadow_economics_options_are_normalized_and_opt_in() -> None:
+    options = normalise_options(
+        {
+            "shadow_economics_enabled": "true",
+            "import_energy_price_eur_kwh": "0.287",
+            "export_compensation_eur_kwh": 0.081,
+            "variable_grid_fee_eur_kwh": 0.15,
+            "battery_capacity_kwh": 12.8,
+            "battery_max_charge_kw": 6,
+            "battery_max_discharge_kw": 5,
+            "battery_reserve_soc_pct": 1000,
+            "battery_round_trip_efficiency_pct": 110,
+            "battery_wear_cost_eur_kwh": 0.08,
+        }
+    )
+    assert options["shadow_economics_enabled"] is True
+    assert options["import_energy_price_eur_kwh"] == 0.287
+    assert options["export_compensation_eur_kwh"] == 0.081
+    assert options["battery_capacity_kwh"] == 12.8
+    assert options["battery_reserve_soc_pct"] == 80
+    assert options["battery_round_trip_efficiency_pct"] == 100
