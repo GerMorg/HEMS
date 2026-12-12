@@ -64,6 +64,7 @@ from .const import (
 )
 from .discovery import discover_entities, resolve_entity_map
 from .forecast_provider import PVForecastProvider
+from .hem_core.dispatch import optimize_battery_dispatch
 from .hem_core.energy import (
     derive_house_load_power_w,
     monthly_peak_kw,
@@ -73,7 +74,6 @@ from .hem_core.energy import (
     to_percent,
     to_watts,
 )
-from .hem_core.dispatch import optimize_battery_dispatch
 from .hem_core.learning import predict_quarter_hour_load
 from .history import EnergyHistory
 
