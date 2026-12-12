@@ -830,7 +830,10 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 else:
                     self._shadow_dispatch_plan = {
                         "status": "settings_changed",
-                        "reason": "The settings changed during calculation; the old result was discarded.",
+                        "reason": (
+                            "The settings changed during calculation; "
+                            "the old result was discarded."
+                        ),
                     }
             except Exception:  # noqa: BLE001 - keep planner failure away from telemetry
                 _LOGGER.exception("HEMS Shadow economic planning failed")
