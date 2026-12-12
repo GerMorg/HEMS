@@ -360,7 +360,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
                 DEFAULTS[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW],
             )
-        )
+        ) and bool(self.entity_map.get(ROLE_BATTERY_POWER))
         house_load_w = derive_house_load_power_w(
             inverter_power_w=pv_power_w,
             grid_import_power_w=grid_import_w,
@@ -404,7 +404,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if self.options.get(
             CONF_HOUSE_LOAD_INCLUDES_EV,
             DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
-        ):
+        ) and self.entity_map.get(ROLE_EV_CHARGING_POWER):
             if house_load_w is None or ev_charging_w is None:
                 house_base_load_w = None
             else:
