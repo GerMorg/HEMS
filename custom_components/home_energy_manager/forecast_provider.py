@@ -323,11 +323,13 @@ class PVForecastProvider:
         self._geosphere_updated_at: dict[str, str] = {}
         self._last_status = "not_requested"
         self._last_error: str | None = None
+        self._weather_diagnostics: dict[str, Any] = {}
 
     def reset_cache(self) -> None:
         """Force the next coordinator refresh to re-read the available sources."""
         self._helios_attempt = 0.0
         self._geosphere_attempt.clear()
+        self._weather_diagnostics = {}
 
     async def _async_helios(self, now_ts: float) -> list[dict[str, Any]]:
         if now_ts - self._helios_attempt < HELIOS_REFRESH_SECONDS:
@@ -412,14 +414,55 @@ class PVForecastProvider:
             "output_format": "geojson",
         }
         url = f"{GEOSPHERE_TIMESERIES_BASE_URL}/{model}"
+        diagnostics: dict[str, Any] = {
+            "provider": "GeoSphere Austria",
+            "model": model,
+            "endpoint": url,
+            "latitude": round(latitude, 5),
+            "longitude": round(longitude, 5),
+            "requested_parameters": [ghi_parameter, temperature_parameter],
+            "requested_at": datetime.fromtimestamp(now_ts, UTC).isoformat(),
+            "http_status": None,
+            "response_date": None,
+            "timestamp_count": 0,
+            "feature_count": 0,
+            "returned_parameter_names": [],
+            "weather_point_count": 0,
+            "first_weather_timestamp": None,
+            "last_weather_timestamp": None,
+            "error": None,
+        }
+        self._weather_diagnostics = diagnostics
         try:
             async with session.get(
                 url,
                 params=params,
                 timeout=REQUEST_TIMEOUT_SECONDS,
             ) as response:
+                diagnostics["http_status"] = response.status
+                diagnostics["response_date"] = response.headers.get("Date")
                 response.raise_for_status()
                 payload = await response.json(content_type=None)
+            timestamps = payload.get("timestamps") if isinstance(payload, dict) else None
+            features = payload.get("features") if isinstance(payload, dict) else None
+            diagnostics["timestamp_count"] = (
+                len(timestamps) if isinstance(timestamps, list) else 0
+            )
+            diagnostics["feature_count"] = (
+                len(features) if isinstance(features, list) else 0
+            )
+            parameters: dict[str, Any] = {}
+            if isinstance(features, list) and features:
+                feature = features[0]
+                properties = feature.get("properties", {}) if isinstance(feature, dict) else {}
+                raw_parameters = (
+                    properties.get("parameters", {})
+                    if isinstance(properties, dict)
+                    else {}
+                )
+                if isinstance(raw_parameters, dict):
+                    parameters = raw_parameters
+            diagnostics["returned_parameter_names"] = sorted(parameters)
             points = parse_geosphere_timeseries(
                 payload,
                 ghi_parameter=ghi_parameter,
@@ -427,6 +470,10 @@ class PVForecastProvider:
             )
             for point in points:
                 point["weather_model"] = model
+            diagnostics["weather_point_count"] = len(points)
+            if points:
+                diagnostics["first_weather_timestamp"] = points[0]["timestamp"].isoformat()
+                diagnostics["last_weather_timestamp"] = points[-1]["timestamp"].isoformat()
             self._geosphere_points[model] = points
             self._geosphere_updated_at[model] = datetime.fromtimestamp(
                 now_ts, UTC
@@ -435,11 +482,13 @@ class PVForecastProvider:
         except (TimeoutError, ValueError, OSError) as err:
             _LOGGER.warning("GeoSphere forecast %s unavailable: %s", model, err)
             self._last_error = f"GeoSphere request failed ({model}): {err}"
+            diagnostics["error"] = str(err)[:500]
             self._geosphere_points[model] = []
             self._geosphere_updated_at.pop(model, None)
         except Exception as err:  # noqa: BLE001 - aiohttp and provider errors vary
             _LOGGER.warning("GeoSphere forecast %s request failed: %s", model, err)
             self._last_error = f"GeoSphere request failed ({model}): {err}"
+            diagnostics["error"] = str(err)[:500]
             self._geosphere_points[model] = []
             self._geosphere_updated_at.pop(model, None)
         return self._geosphere_points[model]
@@ -544,6 +593,15 @@ class PVForecastProvider:
                 "GeoSphere ensemble median unavailable; deterministic C-LAEF "
                 "forecast was used instead."
             )
+        if not weather:
+            self._last_status = "weather_data_unavailable"
+            if not self._last_error:
+                self._last_error = (
+                    "GeoSphere returned no usable weather points. Check the request "
+                    "diagnostics for HTTP status, returned parameter names and timestamps."
+                )
+            return self._empty_result()
+
         pv_points = forecast_pv_power(
             weather,
             latitude=latitude,
@@ -558,8 +616,15 @@ class PVForecastProvider:
             albedo=float(options.get("pv_ground_albedo", 0.20)),
         )
         if not pv_points:
-            self._last_status = "weather_data_unavailable"
+            self._last_status = "pv_conversion_empty"
+            self._last_error = (
+                f"GeoSphere returned {len(weather)} valid weather points, but the PV "
+                "physics model rejected every point. Check timestamps, irradiance, "
+                "temperature and configured array geometry."
+            )
+            self._weather_diagnostics["pv_conversion_points"] = 0
             return self._empty_result()
+        self._weather_diagnostics["pv_conversion_points"] = len(pv_points)
 
         source_suffix = (
             "ensemble_p50"
@@ -580,6 +645,7 @@ class PVForecastProvider:
                 "Weather data: GeoSphere Austria, C-LAEF AlpeAdria, CC BY 4.0"
             ),
             "pv_forecast_error": self._last_error,
+            "pv_forecast_weather_diagnostics": dict(self._weather_diagnostics),
             "pv_forecast_retrieved_at": self._geosphere_updated_at.get(geosphere_model),
             "pv_forecast_profile_24h": _build_quarter_hour_profile(
                 pv_points, now=now
@@ -616,6 +682,7 @@ class PVForecastProvider:
             "pv_forecast_status": self._last_status,
             "pv_forecast_attribution": None,
             "pv_forecast_error": self._last_error,
+            "pv_forecast_weather_diagnostics": dict(self._weather_diagnostics),
             "pv_forecast_retrieved_at": None,
             "pv_forecast_profile_24h": [],
             "pv_forecast_verification_points": [],
