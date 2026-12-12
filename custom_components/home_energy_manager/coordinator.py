@@ -837,6 +837,27 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "shadow_energy_plan_status": self._shadow_dispatch_plan.get("status"),
             "shadow_energy_plan_reason": self._shadow_dispatch_plan.get("reason"),
             "shadow_energy_plan": self._shadow_dispatch_plan,
+            "shadow_energy_cost_baseline_eur": self._shadow_dispatch_plan.get(
+                "baseline_energy_cost_eur"
+            ),
+            "shadow_energy_cost_optimized_eur": self._shadow_dispatch_plan.get(
+                "optimized_total_cost_eur"
+            ),
+            "shadow_energy_cost_savings_eur": self._shadow_dispatch_plan.get(
+                "estimated_savings_eur"
+            ),
+            "shadow_battery_charge_energy_kwh": self._shadow_dispatch_plan.get(
+                "battery_charge_energy_kwh"
+            ),
+            "shadow_battery_discharge_energy_kwh": self._shadow_dispatch_plan.get(
+                "battery_discharge_energy_kwh"
+            ),
+            "shadow_energy_peak_grid_import_kw": self._shadow_dispatch_plan.get(
+                "peak_grid_import_kw"
+            ),
+            "shadow_battery_terminal_soc_pct": self._shadow_dispatch_plan.get(
+                "battery_soc_end_pct"
+            ),
             "completed_quarter_hours": len(self.history.intervals),
             "grid_limit_kw": grid_limit,
             "safety_margin_pct": margin,
