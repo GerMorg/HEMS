@@ -1,0 +1,66 @@
+from datetime import UTC, datetime, timedelta
+
+from hem_core.forecast_metrics import (
+    build_pv_verification_snapshots,
+    calculate_pv_forecast_metrics,
+    verify_pv_forecast_snapshots,
+)
+
+
+def test_fixed_lead_forecasts_are_verified_and_scored_by_source_and_horizon() -> None:
+    snapshots = []
+    samples = []
+    for day in range(1, 5):
+        issued_at = datetime(2026, 12, day, 7, 0, tzinfo=UTC)
+        valid_at = issued_at + timedelta(hours=1)
+        snapshots.extend(
+            build_pv_verification_snapshots(
+                [
+                    {
+                        "datetime": valid_at.isoformat(),
+                        "watts": 1200,
+                        "model": "GeoSphere C-LAEF",
+                    }
+                ],
+                issued_at=issued_at,
+                source="geosphere_claef",
+                lead_hours=(1,),
+            )
+        )
+        for quarter in range(4):
+            timestamp = valid_at + timedelta(minutes=15 * quarter)
+            samples.append(
+                {"timestamp": timestamp.isoformat(), "pv_power_w": 1000}
+            )
+
+    verified = verify_pv_forecast_snapshots(
+        snapshots,
+        samples,
+        now=datetime(2026, 12, 10, 12, 0, tzinfo=UTC),
+    )
+    assert verified == 4
+    metrics = calculate_pv_forecast_metrics(snapshots)
+    assert metrics == [
+        {
+            "source": "geosphere_claef",
+            "lead_hours": 1,
+            "count": 4,
+            "mae_w": 200.0,
+            "rmse_w": 200.0,
+            "bias_w": 200.0,
+            "wape_pct": 20.0,
+        }
+    ]
+
+
+def test_accuracy_metrics_wait_for_four_verified_intervals() -> None:
+    snapshots = [
+        {
+            "source": "helios",
+            "lead_hours": 6,
+            "actual_w": 1000,
+            "error_w": 50,
+        }
+        for _ in range(3)
+    ]
+    assert calculate_pv_forecast_metrics(snapshots) == []

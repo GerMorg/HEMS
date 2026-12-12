@@ -1,0 +1,42 @@
+# HEMS architecture
+
+## Runtime boundaries
+
+- **Home Assistant integrations are read-only device adapters.** HEMS consumes states from Fronius, go-e and Volkswagen integrations. No service is called to change device settings.
+- **HEMS coordinator** resolves mappings, reads the latest state snapshot, feeds local history and updates the forecast provider.
+- **Pure core (hem_core/)** contains unit normalization, demand calculations, solar geometry, PV conversion and forecast verification. It remains importable independently of Home Assistant.
+- **Local history** is persisted using Home Assistant's Store; no separate database service is required.
+- **Platforms** publish sensors, one operating-mode selector and a safe rediscovery button.
+
+## Data flow
+
+1. HEMS auto-discovers likely sensors from entity IDs and friendly names; explicit mappings from the Options UI override automatic candidates.
+2. The coordinator reads mapped entities every 15 seconds. Missing or unavailable states remain null rather than becoming zero.
+3. Grid power is normalized to import-only watts using the configured sign convention.
+4. Live import readings are accumulated into UTC-aligned 15-minute buckets. Completed HEMS-observed buckets require sufficient coverage, at least 15 samples and no material sampling gap.
+5. Every five minutes, a compact household-load/PV sample is retained locally. EV charging can be excluded from the household base-load training data when the mapped house-load sensor includes it.
+6. The household learner predicts quarter-hour demand from same-weekday/time analogues, with weekday/weekend and all-days fallbacks, a 21-day recency half-life, a capped recent-level adjustment and an explicit confidence/warm-up status.
+7. For PV forecasts, HEMS prefers the local Helios Forecast service in Auto mode when available. Otherwise it queries GeoSphere Austria's C-LAEF AlpeAdria weather endpoint using the configured latitude/longitude.
+8. GeoSphere irradiance and temperature are converted to AC-side PV estimates for up to two roof planes. The model includes solar position, irradiance transposition, NOCT module temperature, temperature derating, system losses and optional inverter clipping.
+9. Fixed forecast horizons are stored and later verified against local five-minute PV readings. MAE, RMSE, bias and WAPE are exposed by source and lead time after at least four verified intervals. These metrics are diagnostic only; automatic residual or ensemble calibration is not enabled.
+10. Monitor and Shadow modes publish measurements and non-binding peak-shaving candidates. No command is sent to Fronius, go-e or the vehicle.
+
+## Safety model
+
+- Monitor and Shadow are the only available operating modes.
+- Unknown/unavailable values remain null; they are not silently interpreted as zero.
+- Missing or stale grid telemetry disables peak recommendations.
+- A configured grid reference is a planning input. It is not proof of the connection's legal or tariff capacity.
+- A future control release must include stale-data guards, write ownership, actuator bounds, command acknowledgement, manual override and watchdog/fallback behavior.
+- Fronius backup switching and native inverter protection remain outside HEMS control.
+
+## Next engineering layers
+
+1. Backfill reliable historical data from Home Assistant Recorder.
+2. Add weather-ensemble-derived PV ranges and real-data residual calibration, with chronological validation and source/horizon-specific evaluation.
+3. Separate household base load, flexible loads and mobility demand; add an ID.4 trip planner.
+4. Add Austrian import/export tariff and monthly capacity-charge modelling, battery wear and a constrained receding-horizon optimizer.
+5. Validate go-e APIv2 control capabilities, then introduce a guarded EVSE-only control loop after shadow-mode acceptance and hardware-in-the-loop tests.
+6. Consider Fronius reserve recommendations and, only much later, tightly bounded setpoint control after hardware-specific validation.
+
+Do not combine separate device writers. HEMS must remain the only high-level writer for a control point once automation is eventually enabled.
