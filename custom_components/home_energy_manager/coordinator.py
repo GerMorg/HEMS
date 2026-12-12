@@ -634,7 +634,10 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         elif mode != MODE_SHADOW:
             self._shadow_dispatch_plan = {
                 "status": "monitor_only",
-                "reason": "Switch to Shadow mode to calculate a non-binding economic schedule.",
+                "reason": (
+                    "Switch to Shadow mode to calculate a non-binding "
+                    "economic schedule."
+                ),
             }
         elif now.timestamp() - self._last_shadow_dispatch_calculation >= 60:
             # Build the total-household profile only when an economic plan is
