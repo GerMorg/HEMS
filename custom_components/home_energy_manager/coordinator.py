@@ -317,6 +317,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if generation != self._pv_forecast_generation:
             return
         self._pv_forecast_result = result
+        self._last_shadow_dispatch_calculation = 0.0
         snapshots = result.get("pv_forecast_verification_points", [])
         if isinstance(snapshots, list) and snapshots:
             self.history.record_pv_forecast_snapshots(snapshots)
