@@ -319,6 +319,10 @@ class EnergyHistory:
                 kept_samples.append(sample)
         self.samples = kept_samples
 
+        if not hasattr(self, "daily_profiles"):
+            self.daily_profiles = []
+        if not hasattr(self, "_daily_profile_index"):
+            self._daily_profile_index = {}
         profile_cutoff = now.date() - timedelta(days=HISTORY_PROFILE_RETENTION_DAYS)
         self.daily_profiles = [
             profile
