@@ -191,7 +191,13 @@ def predict_quarter_hour_load(
         by_weekday_slot[(local.weekday(), slot)].append(row)
         by_daytype_slot[(daytype, slot)].append(row)
         by_season_weekday_slot[(season, local.weekday(), slot)].append(row)
-        if day_class in {"public_holiday", "regional_school_holiday", "bridge_day"}:
+        if day_class in {
+            "public_holiday",
+            "school_free_day",
+            "regional_school_holiday",
+            "school_holiday",
+            "bridge_day",
+        }:
             by_special_day_slot[(day_class, local.weekday(), slot)].append(row)
         by_slot[slot].append(row)
         all_rows.append(row)
@@ -210,7 +216,13 @@ def predict_quarter_hour_load(
 
         candidates: list[tuple[float, float, str]] = []
         source = "all_days_quarter_hour"
-        if day_class in {"public_holiday", "regional_school_holiday", "bridge_day"}:
+        if day_class in {
+            "public_holiday",
+            "school_free_day",
+            "regional_school_holiday",
+            "school_holiday",
+            "bridge_day",
+        }:
             special = by_special_day_slot[(day_class, weekday, slot)]
             if len({row[2] for row in special}) >= 2:
                 candidates = special
