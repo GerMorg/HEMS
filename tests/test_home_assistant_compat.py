@@ -7,7 +7,7 @@ from pathlib import Path
 from homeassistant.config_entries import OptionsFlowWithReload
 from homeassistant.helpers import selector
 
-from custom_components.home_energy_manager.config_flow import HEMSOptionsFlow
+from custom_components.home_energy_manager.config_flow import (\n    HEMSOptionsFlow,\n    normalise_options,\n)
 from custom_components.home_energy_manager.const import VERSION
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
@@ -69,7 +69,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
     assert manifest["version"] == VERSION
     assert manifest["single_config_entry"] is True
 
-    required_steps = {"install", "entities", "tariffs", "behavior", "forecast"}
+    required_steps = {"install", "entities", "grid", "behavior", "forecast"}
     required_forecast_fields = {
         "pv_forecast_source",
         "geosphere_model",
@@ -99,7 +99,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
                 "{helios_energy_sensor_status}",
             )
         )
-        assert required_forecast_fields <= options["forecast"]["data"].keys()
+        assert required_forecast_fields <= options["forecast"]["data"].keys()\n        assert {"grid_limit_kw", "safety_margin_pct"} <= options["grid"]["data"].keys()\n        assert not {"import_price_eur_kwh", "export_price_eur_kwh", "capacity_price_eur_kw_month"} & options["grid"]["data"].keys()
         assert "pv_energy_total_entity" in options["entities"]["data"]
         assert "grid_import_power_entity" in options["entities"]["data"]
         assert "grid_export_power_entity" in options["entities"]["data"]
@@ -120,3 +120,50 @@ def test_manifest_and_translations_are_valid_json() -> None:
             "forecast_sensor_max_age_seconds",
             "max_power_sanity_kw",
         } <= options["behavior"]["data"].keys()
+
+
+def test_option_normalisation_removes_retired_and_duplicate_settings() -> None:
+    """Keep the saved options minimal and prefer dedicated grid-flow sensors."""
+    options = normalise_options(
+        {
+            "grid_import_power_entity": "sensor.grid_import",
+            "grid_export_power_entity": "sensor.grid_export",
+            "grid_power_entity": "sensor.legacy_grid",
+            "house_load_power_entity": "sensor.old_house_load",
+            "house_load_power_sign": "negative_consumption",
+            "import_price_eur_kwh": 0.32,
+            "export_price_eur_kwh": 0.08,
+            "capacity_price_eur_kw_month": 3.5,
+        }
+    )
+
+    assert options["grid_import_power_entity"] == "sensor.grid_import"
+    assert options["grid_export_power_entity"] == "sensor.grid_export"
+    assert options["grid_power_entity"] is None
+    assert "house_load_power_entity" not in options
+    assert "house_load_power_sign" not in options
+    assert "import_price_eur_kwh" not in options
+    assert "export_price_eur_kwh" not in options
+    assert "capacity_price_eur_kw_month" not in options
+    assert options["house_load_includes_ev_charger"] is False
+
+
+def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> None:
+    """Validate retained numeric values and preserve the signed-meter migration path."""
+    options = normalise_options(
+        {
+            "grid_power_entity": "sensor.legacy_grid",
+            "power_sensor_max_age_seconds": 999999,
+            "soc_sensor_max_age_seconds": -1,
+            "max_power_sanity_kw": float("nan"),
+            "pv_array_1_kwp": "not-a-number",
+            "mode": "automatic",
+        }
+    )
+
+    assert options["grid_power_entity"] == "sensor.legacy_grid"
+    assert options["power_sensor_max_age_seconds"] == 3600
+    assert options["soc_sensor_max_age_seconds"] == 60
+    assert options["max_power_sanity_kw"] == 100.0
+    assert options["pv_array_1_kwp"] == 0.0
+    assert options["mode"] == "monitor"
