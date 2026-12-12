@@ -1047,6 +1047,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "learning_calendar_region": calendar_region,
             "learning_archive_days": len(self.history.daily_profiles),
             "learning_horizon_slots": len(horizon_forecasts),
+            "learning_horizon_updated_at": now.isoformat(),
             "learning_total_load_profile_24h": [
                 {
                     "datetime": item.get("datetime"),
