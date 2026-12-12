@@ -102,7 +102,7 @@
       },
       "forecast": {
         "title": "PV-Prognose und Anlagendaten",
-        "description": "Wähle die Prognosequelle und beschreibe die tatsächliche PV-Anlage. Der Standort wird für die GeoSphere-Wetterdaten verwendet. Dachfläche 2 bei nur einer Ausrichtung auf 0 kWp belassen.",
+        "description": "Wähle die Prognosequelle und beschreibe die tatsächliche PV-Anlage. Der Standort wird für die GeoSphere-Wetterdaten verwendet. Dachfläche 2 bei nur einer Ausrichtung auf 0 kWp belassen. Die Region steuert österreichische Feiertage, regionale schulfreie Tage und Fenstertage für das Verbrauchslernen.",
         "data": {
           "pv_forecast_source": "PV-Prognosequelle",
           "geosphere_model": "GeoSphere-Wettermodell",
@@ -118,7 +118,8 @@
           "pv_temperature_coefficient_pct_per_c": "Temperaturkoeffizient des Moduls (%/°C)",
           "pv_inverter_max_ac_kw": "Maximale AC-Leistung des Wechselrichters (kW; 0 = unbegrenzt)",
           "pv_noct_c": "NOCT-Modultemperatur (°C)",
-          "pv_ground_albedo": "Bodenreflexion / Albedo"
+          "pv_ground_albedo": "Bodenreflexion / Albedo",
+          "calendar_region": "Bundesland für die Kalenderlogik"
         },
         "data_description": {
           "pv_forecast_source": "Auto bevorzugt die lokale Helios-Forecast-Integration, wenn sie verfügbar ist, und verwendet sonst GeoSphere. Die anderen Optionen erzwingen eine bestimmte Quelle.",
@@ -135,7 +136,8 @@
           "pv_temperature_coefficient_pct_per_c": "Temperaturkoeffizient der Modulleistung. Den Wert aus dem Moduldatenblatt verwenden; er ist normalerweise negativ.",
           "pv_inverter_max_ac_kw": "Maximale AC-Ausgangsleistung des Wechselrichters in kW. 0 verwenden, wenn keine Begrenzung berücksichtigt werden soll.",
           "pv_noct_c": "NOCT-Modultemperatur (Nominal Operating Cell Temperature) aus dem Moduldatenblatt in °C.",
-          "pv_ground_albedo": "Bodenreflexion: 0 für dunkle Flächen, etwa 0,2 für normalen Untergrund und höhere Werte für helle Flächen wie Schnee."
+          "pv_ground_albedo": "Bodenreflexion: 0 für dunkle Flächen, etwa 0,2 für normalen Untergrund und höhere Werte für helle Flächen wie Schnee.",
+          "calendar_region": "Regionale Feiertagsklassifikation für die Verbrauchsprognose. Für Wartmannstetten: AT-12 (Niederösterreich). Die Einstellung beeinflusst nur das Lernen, nicht die Anlagenkoordinaten oder Gerätesteuerung."
         }
       },
       "economics": {
@@ -201,6 +203,17 @@
     "geosphere_model": {
       "ensemble-v2-1h-1km": "Ensemble-Median",
       "nwp-v2-1h-1km": "Deterministisches Modell"
+    },
+    "calendar_region": {
+      "AT-11": "Burgenland (AT-11)",
+      "AT-12": "Niederösterreich (AT-12)",
+      "AT-13": "Wien (AT-13)",
+      "AT-21": "Kärnten (AT-21)",
+      "AT-22": "Steiermark (AT-22)",
+      "AT-31": "Oberösterreich (AT-31)",
+      "AT-32": "Salzburg (AT-32)",
+      "AT-33": "Tirol (AT-33)",
+      "AT-34": "Vorarlberg (AT-34)"
     }
   }
 }
