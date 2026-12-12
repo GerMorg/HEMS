@@ -645,12 +645,13 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
                 probatio.Required(
                     CONF_AUSTRIAN_STATE,
-                    default=self._options.get(
-                        CONF_AUSTRIAN_STATE, defaults[CONF_AUSTRIAN_STATE]
-                    ) or defaults[CONF_AUSTRIAN_STATE],
+                    default=(
+                        self._options.get(CONF_AUSTRIAN_STATE)
+                        if self._options.get(CONF_AUSTRIAN_STATE) not in (None, "unknown")
+                        else defaults[CONF_AUSTRIAN_STATE]
                     ),
-
                 ): selector.SelectSelector(
+
                     selector.SelectSelectorConfig(
                         options=["unknown", *AUSTRIAN_STATES],
                         translation_key="austrian_state",
