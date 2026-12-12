@@ -66,6 +66,7 @@ from .const import (
 from .discovery import discover_entities, resolve_entity_map
 from .forecast_provider import PVForecastProvider
 from .hem_core.dispatch import (
+    MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS,
     MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
     MAX_DISPATCH_SOC_AGE_SECONDS,
     optimize_battery_dispatch,
@@ -222,6 +223,39 @@ def _normalise_value(
         return converted, "ok"
 
     return None, "unsupported_role"
+
+
+def _latest_total_load_sample_age_seconds(
+    samples: list[dict],
+    *,
+    now: datetime,
+    house_load_includes_ev: bool,
+) -> float | None:
+    """Return the age of the latest valid total-household-load training sample."""
+    for sample in reversed(samples):
+        value = sample.get("total_house_load_w")
+        if value is None and not house_load_includes_ev:
+            value = sample.get("house_load_w")
+        try:
+            numeric_value = float(value)
+        except (TypeError, ValueError):
+            continue
+        if value is None or not isfinite(numeric_value) or not 0 <= numeric_value <= 100_000:
+            continue
+        raw_timestamp = sample.get("timestamp")
+        try:
+            timestamp = datetime.fromisoformat(
+                str(raw_timestamp).replace("Z", "+00:00")
+            )
+        except (TypeError, ValueError):
+            continue
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=UTC)
+        age_seconds = (now - timestamp.astimezone(UTC)).total_seconds()
+        if age_seconds < -300:
+            return None
+        return max(0.0, age_seconds)
+    return None
 
 
 class HEMSCoordinator(DataUpdateCoordinator[dict]):
@@ -592,6 +626,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             for sample in self.history.samples
             if sample.get("normalization_version") == 3
         ]
+        latest_total_load_age_seconds = _latest_total_load_sample_age_seconds(
+            clean_samples,
+            now=now,
+            house_load_includes_ev=bool(
+                self.options.get(
+                    CONF_HOUSE_LOAD_INCLUDES_EV,
+                    DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
+                )
+            ),
+        )
         # A stored sample can be useful for PV verification even when the
         # household-load balance was unavailable. Count/train only valid loads.
         valid_learning_samples = []
@@ -690,6 +734,19 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 "battery_soc_age_seconds": battery_soc_age_seconds,
             }
             self._last_shadow_dispatch_calculation = 0.0
+        elif latest_total_load_age_seconds is None:
+            self._shadow_dispatch_plan = {
+                "status": "load_data_age_unavailable",
+                "reason": "A timestamped, valid total-household-load sample is required.",
+            }
+            self._last_shadow_dispatch_calculation = 0.0
+        elif latest_total_load_age_seconds > MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS:
+            self._shadow_dispatch_plan = {
+                "status": "load_data_stale",
+                "reason": "The latest valid household-load sample is older than one hour.",
+                "load_data_age_seconds": round(latest_total_load_age_seconds),
+            }
+            self._last_shadow_dispatch_calculation = 0.0
         elif pv_forecast_age_seconds is None:
             self._shadow_dispatch_plan = {
                 "status": "pv_forecast_age_unavailable",
@@ -747,6 +804,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 pv_forecast.get("pv_forecast_profile_24h", []),
                 battery_soc_pct=battery_soc,
                 battery_soc_age_seconds=battery_soc_age_seconds,
+                load_data_age_seconds=latest_total_load_age_seconds,
                 pv_forecast_age_seconds=pv_forecast_age_seconds,
                 battery_capacity_kwh=self.options.get(CONF_BATTERY_CAPACITY, 0.0),
                 max_charge_kw=self.options.get(CONF_BATTERY_MAX_CHARGE, 0.0),
