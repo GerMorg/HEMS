@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import UTC, datetime, time, timedelta
 from math import ceil
@@ -318,7 +317,7 @@ class PVForecastProvider:
             self._last_error = (
                 None if self._helios_points else "Helios returned no forecast points."
             )
-        except (TimeoutError, asyncio.TimeoutError, ValueError, RuntimeError) as err:
+        except (TimeoutError, ValueError, RuntimeError) as err:
             _LOGGER.warning("Unable to read Helios Forecast: %s", err)
             self._last_error = f"Helios service failed: {err}"
             self._helios_points = []
@@ -377,7 +376,7 @@ class PVForecastProvider:
                 point["weather_model"] = model
             self._geosphere_points[model] = points
             self._last_error = None
-        except (TimeoutError, asyncio.TimeoutError, ValueError, OSError) as err:
+        except (TimeoutError, ValueError, OSError) as err:
             _LOGGER.warning("GeoSphere forecast %s unavailable: %s", model, err)
             self._last_error = f"GeoSphere request failed ({model}): {err}"
             self._geosphere_points[model] = []
