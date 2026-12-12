@@ -14,6 +14,8 @@ HORIZON_SLOTS = 96
 SLOT_HOURS = 0.25
 MAX_BATTERY_STATE_BINS = 400
 MIN_BATTERY_STATE_BINS = 20
+MAX_DISPATCH_SOC_AGE_SECONDS = 15 * 60
+MAX_DISPATCH_PV_FORECAST_AGE_SECONDS = 6 * 60 * 60
 
 
 def _parse_aware(value: Any) -> datetime | None:
@@ -79,6 +81,8 @@ def optimize_battery_dispatch(
     pv_profile: list[dict[str, Any]],
     *,
     battery_soc_pct: float | None,
+    battery_soc_age_seconds: float | None,
+    pv_forecast_age_seconds: float | None,
     battery_capacity_kwh: float,
     max_charge_kw: float,
     max_discharge_kw: float,
@@ -135,6 +139,31 @@ def optimize_battery_dispatch(
         }
 
     soc = _finite_nonnegative(battery_soc_pct)
+    soc_age = _finite_nonnegative(battery_soc_age_seconds)
+    pv_age = _finite_nonnegative(pv_forecast_age_seconds)
+    if soc_age is None:
+        return {
+            "status": "battery_soc_age_unavailable",
+            "reason": "A timestamped battery SoC reading is required for economic planning.",
+        }
+    if soc_age > MAX_DISPATCH_SOC_AGE_SECONDS:
+        return {
+            "status": "battery_soc_stale",
+            "reason": "The battery SoC reading is older than the 15-minute dispatch safety limit.",
+            "battery_soc_age_seconds": round(soc_age),
+        }
+    if pv_age is None:
+        return {
+            "status": "pv_forecast_age_unavailable",
+            "reason": "The PV forecast retrieval time is missing or invalid.",
+        }
+    if pv_age > MAX_DISPATCH_PV_FORECAST_AGE_SECONDS:
+        return {
+            "status": "pv_forecast_stale",
+            "reason": "The PV forecast is older than the six-hour dispatch safety limit.",
+            "pv_forecast_age_seconds": round(pv_age),
+        }
+
     capacity = _finite_nonnegative(battery_capacity_kwh)
     charge_limit = _finite_nonnegative(max_charge_kw)
     discharge_limit = _finite_nonnegative(max_discharge_kw)
@@ -392,6 +421,12 @@ def optimize_battery_dispatch(
         "slot_minutes": 15,
         "battery_state_bins": state_bins,
         "battery_state_step_kwh": round(state_step_kwh, 4),
+        "battery_soc_age_seconds": round(soc_age),
+        "pv_forecast_age_seconds": round(pv_age),
+        "freshness_limits_seconds": {
+            "battery_soc": MAX_DISPATCH_SOC_AGE_SECONDS,
+            "pv_forecast": MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
+        },
         "load_forecast_confidence_min_pct": round(min_confidence, 1),
         "battery_soc_start_pct": round(soc, 1),
         "battery_soc_end_pct": round(
