@@ -172,6 +172,8 @@ def _standard_school_holidays(year: int, state: str) -> dict[date, str]:
     # Autumn, Christmas and the All Souls' school-free day.
     add_range(date(year, 10, 27), date(year, 10, 31))
     dates[date(year, 11, 2)] = "school_free_day"
+    if state == "niederoesterreich" and date(year, 12, 23).weekday() == 0:
+        dates[date(year, 12, 23)] = "school_free_day"
     add_range(date(year, 12, 24), date(year, 12, 31))
     add_range(date(year + 1, 1, 1), date(year + 1, 1, 6))
 
@@ -187,8 +189,10 @@ def _standard_school_holidays(year: int, state: str) -> dict[date, str]:
     add_range(semester_start, semester_start + timedelta(days=5))
 
     # Easter break: Saturday before Palm Sunday through Easter Monday.
+    # Pentecost break: Saturday before Pentecost through Whit Monday.
     easter = easter_sunday(year)
     add_range(easter - timedelta(days=8), easter + timedelta(days=1))
+    add_range(easter + timedelta(days=48), easter + timedelta(days=50))
 
     # Keep January dates from the following Christmas break; the public
     # wrapper selects the requested calendar year across adjacent school years.
