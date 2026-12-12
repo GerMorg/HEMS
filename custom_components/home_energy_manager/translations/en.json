@@ -20,7 +20,7 @@
     "step": {
       "install": {
         "title": "Check existing integrations",
-        "description": "HEMS detects existing integrations and provides guidance for optional forecast components. It reuses your Fronius, go-e and Volkswagen integrations; HEMS does not automatically install third-party components."
+        "description": "Detected integrations: {installation_summary}. HACS: {hacs_status}. PV energy meter for Helios: {helios_energy_sensor_status}. HEMS reuses existing Fronius, go-e and Volkswagen integrations and provides guidance for optional components; it does not automatically install third-party components."
       },
       "entities": {
         "title": "Map devices and sensors",

@@ -1,5 +1,9 @@
 # Home Energy Manager
 
-A local-first Home Assistant integration for monitoring and eventually optimizing PV production, home battery operation, EV charging and grid-capacity costs.
+**Version 0.2.0 — read-only alpha**
 
-Current alpha release: monitoring, entity discovery, local learning baseline and shadow recommendations. No device actuation is enabled.
+HEMS brings Fronius, go-e, Volkswagen and PV forecast data into one local-first Home Assistant integration. It includes a household-load learner, quarter-hour grid-import monitoring, GeoSphere C-LAEF PV forecasting with configurable installation geometry, optional Helios Forecast input and local forecast-verification metrics.
+
+HEMS currently has **Monitor** and **Shadow** modes only. It does not send control commands to the Fronius inverter, Reserva battery, go-e wallbox or Volkswagen vehicle.
+
+For installation instructions, sensor mapping, forecast configuration and current limitations, see the [README](https://github.com/GerMorg/HEMS#installation).

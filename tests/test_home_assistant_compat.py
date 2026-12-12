@@ -84,7 +84,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
     for filename in ("strings.json", "translations/de.json", "translations/en.json"):
         translations = json.loads((INTEGRATION / filename).read_text())
         options = translations["options"]["step"]
-        assert required_steps <= options.keys()
+        assert required_steps <= options.keys()\n        assert all(\n            placeholder in options["install"]["description"]\n            for placeholder in ("{installation_summary}", "{hacs_status}", "{helios_energy_sensor_status}")\n        )
         assert required_forecast_fields <= options["forecast"]["data"].keys()
         assert "pv_energy_total_entity" in options["entities"]["data"]
         assert "house_load_power_sign" in options["behavior"]["data"]

@@ -20,7 +20,7 @@
     "step": {
       "install": {
         "title": "Vorhandene Integrationen prüfen",
-        "description": "HEMS erkennt vorhandene Integrationen und zeigt Hinweise für optionale Forecast-Komponenten. Bestehende Fronius-, go-e- und Volkswagen-Integrationen werden weiterverwendet; HEMS installiert keine Fremdkomponenten automatisch."
+        "description": "Erkannte Integrationen: {installation_summary}. HACS: {hacs_status}. PV-Energiezähler für Helios: {helios_energy_sensor_status}. HEMS verwendet vorhandene Fronius-, go-e- und Volkswagen-Integrationen und zeigt Hinweise für optionale Komponenten; es installiert keine Fremdkomponenten automatisch."
       },
       "entities": {
         "title": "Geräte und Sensoren zuordnen",
