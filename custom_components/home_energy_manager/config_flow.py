@@ -16,6 +16,8 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    BATTERY_SIGN_NEGATIVE_CHARGING,
+    BATTERY_SIGN_POSITIVE_CHARGING,
     CONF_AUTO_DISCOVERY,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_CHARGE,
