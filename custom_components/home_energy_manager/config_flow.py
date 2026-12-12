@@ -103,7 +103,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_PV_ALBEDO: (0, 0.9, False),
     }
     for key, (lower, upper, integer) in numeric_specs.items():
-        default = DEFAULTS[key]
+        default = DEFAULTS.get(key, 0.0)
         try:
             value = float(cleaned.get(key, default))
         except (TypeError, ValueError, OverflowError):
@@ -260,24 +260,27 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
     ) -> config_entries.ConfigFlowResult:
         """Configure explicit entity mappings and opt-in best-effort discovery."""
         if user_input is not None:
+            previous_roles = self._mapped_roles()
+            legacy_selector_hidden = (
+                ROLE_GRID_IMPORT_POWER in previous_roles
+                or ROLE_GRID_EXPORT_POWER in previous_roles
+            )
             self._options[CONF_AUTO_DISCOVERY] = bool(
                 user_input.get(CONF_AUTO_DISCOVERY, False)
             )
-            # Dedicated import/export channels replace the legacy signed meter.
+            # An omitted optional selector means that the user left it empty.
             for role in ENTITY_ROLES:
-                key = f"{role}_entity"
-                if key in user_input:
-                    self._options[key] = user_input.get(key) or None
+                if role == ROLE_GRID_POWER and legacy_selector_hidden:
+                    continue
+                self._options[f"{role}_entity"] = (
+                    user_input.get(f"{role}_entity") or None
+                )
             mapped_separate = bool(
                 self._options.get(f"{ROLE_GRID_IMPORT_POWER}_entity")
                 or self._options.get(f"{ROLE_GRID_EXPORT_POWER}_entity")
             )
             if mapped_separate:
                 self._options[f"{ROLE_GRID_POWER}_entity"] = None
-            else:
-                self._options[f"{ROLE_GRID_POWER}_entity"] = (
-                    user_input.get(f"{ROLE_GRID_POWER}_entity") or None
-                )
             return await self.async_step_grid()
 
         discovered = discover_entities(self.hass)
