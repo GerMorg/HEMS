@@ -1,6 +1,8 @@
 from datetime import UTC, datetime, timedelta
 
 from custom_components.home_energy_manager.hem_core.dispatch import (
+    MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
+    MAX_DISPATCH_SOC_AGE_SECONDS,
     optimize_battery_dispatch,
 )
 
@@ -27,11 +29,13 @@ def _profiles(*, weak_confidence: bool = False):
     return loads, pv
 
 
-def _optimize(loads, pv):
+def _optimize(loads, pv, *, soc_age: float = 60, pv_age: float = 300):
     return optimize_battery_dispatch(
         loads,
         pv,
         battery_soc_pct=50,
+        battery_soc_age_seconds=soc_age,
+        pv_forecast_age_seconds=pv_age,
         battery_capacity_kwh=4,
         max_charge_kw=4,
         max_discharge_kw=4,
@@ -82,6 +86,8 @@ def test_shadow_dispatch_does_not_run_without_confirmed_battery_model() -> None:
         loads,
         pv,
         battery_soc_pct=50,
+        battery_soc_age_seconds=60,
+        pv_forecast_age_seconds=300,
         battery_capacity_kwh=0,
         max_charge_kw=0,
         max_discharge_kw=0,
@@ -105,6 +111,8 @@ def test_low_power_limits_are_represented_by_finer_state_bins() -> None:
         loads,
         pv,
         battery_soc_pct=50,
+        battery_soc_age_seconds=60,
+        pv_forecast_age_seconds=300,
         battery_capacity_kwh=4,
         max_charge_kw=0.5,
         max_discharge_kw=0.5,
@@ -137,6 +145,8 @@ def test_shadow_dispatch_reports_battery_resolution_limit_instead_of_zero_action
         loads,
         pv,
         battery_soc_pct=50,
+        battery_soc_age_seconds=60,
+        pv_forecast_age_seconds=300,
         battery_capacity_kwh=100,
         max_charge_kw=0.1,
         max_discharge_kw=0.1,
@@ -147,3 +157,17 @@ def test_shadow_dispatch_reports_battery_resolution_limit_instead_of_zero_action
     )
     assert result["status"] == "battery_power_below_state_resolution"
     assert result["state_step_kwh"] > 0
+
+
+def test_shadow_dispatch_rejects_stale_battery_state_of_charge() -> None:
+    loads, pv = _profiles()
+    result = _optimize(loads, pv, soc_age=MAX_DISPATCH_SOC_AGE_SECONDS + 1)
+    assert result["status"] == "battery_soc_stale"
+
+
+def test_shadow_dispatch_rejects_stale_pv_forecast() -> None:
+    loads, pv = _profiles()
+    result = _optimize(
+        loads, pv, pv_age=MAX_DISPATCH_PV_FORECAST_AGE_SECONDS + 1
+    )
+    assert result["status"] == "pv_forecast_stale"
