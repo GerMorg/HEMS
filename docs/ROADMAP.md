@@ -1,5 +1,12 @@
 # Development roadmap
 
+## v0.4.3 — Battery telemetry reliability
+
+- [x] Give battery power an independent freshness limit (default 15 minutes) so slower battery telemetry is not rejected by the 120-second grid/PV/EV threshold.
+- [x] Expose actionable diagnostics for unmapped, missing, unavailable, stale, invalid, unsupported-unit and out-of-range source readings.
+- [x] Add regression coverage for delayed battery updates, W/kW conversion and conditional configuration.
+
+
 ## v0.3.0 — Sensor configuration and observability
 
 - [x] Opt-in heuristic entity discovery; explicit entity mappings remain authoritative.

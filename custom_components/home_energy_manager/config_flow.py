@@ -19,6 +19,7 @@ from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
     BATTERY_SIGN_POSITIVE_CHARGING,
     CONF_AUTO_DISCOVERY,
+    CONF_BATTERY_POWER_MAX_AGE_SECONDS,
     CONF_BATTERY_POWER_SIGN,
     CONF_EV_CHARGING_POWER_SIGN,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
@@ -88,6 +89,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_GRID_LIMIT_KW: (1, 100, False),
         CONF_SAFETY_MARGIN_PCT: (0, 50, False),
         CONF_POWER_SENSOR_MAX_AGE_SECONDS: (15, 3600, True),
+        CONF_BATTERY_POWER_MAX_AGE_SECONDS: (15, 3600, True),
         CONF_SOC_SENSOR_MAX_AGE_SECONDS: (60, 86400, True),
         CONF_FORECAST_SENSOR_MAX_AGE_SECONDS: (60, 86400, True),
         CONF_MAX_POWER_SANITY_KW: (5, 500, False),
@@ -468,6 +470,15 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                             DEFAULTS[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW],
                         ),
                     ): selector.BooleanSelector(),
+                    probatio.Required(
+                        CONF_BATTERY_POWER_MAX_AGE_SECONDS,
+                        default=self._options.get(
+                            CONF_BATTERY_POWER_MAX_AGE_SECONDS,
+                            DEFAULTS[CONF_BATTERY_POWER_MAX_AGE_SECONDS],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=15, max=3600, step=15, mode="box")
+                    ),
                 }
             )
 

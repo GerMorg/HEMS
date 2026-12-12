@@ -359,12 +359,29 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                         )
                     ),
                 }
+            status = diagnostic.get("status", "unmapped")
+            status_messages = {
+                "unmapped": "No source entity is mapped for this measurement.",
+                "missing_entity": "The configured source entity does not exist in Home Assistant.",
+                "unavailable": "The configured source entity is unknown or unavailable.",
+                "invalid_number": "The source entity does not expose a finite numeric value.",
+                "stale": "The source value is older than its configured maximum age.",
+                "unsupported_unit": (
+                    "Battery power requires W, kW or MW."
+                    if role == ROLE_BATTERY_POWER
+                    else "The source unit is not supported for this measurement."
+                ),
+                "out_of_range": "The source value exceeds the configured plausibility range.",
+            }
             return {
                 "source_entity": diagnostic.get("entity_id"),
                 "source_raw_value": diagnostic.get("raw_value"),
                 "source_unit": diagnostic.get("unit"),
                 "source_age_seconds": diagnostic.get("age_seconds"),
-                "data_status": diagnostic.get("status", "unmapped"),
+                "data_status": status,
+                "data_status_message": status_messages.get(
+                    status, "Source measurement is not valid."
+                ),
                 "maximum_age_seconds": diagnostic.get("max_age_seconds"),
                 "friendly_name": diagnostic.get("friendly_name"),
                 "sign_convention": {

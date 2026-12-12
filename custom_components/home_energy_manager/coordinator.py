@@ -13,6 +13,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
     CONF_AUTO_DISCOVERY,
+    CONF_BATTERY_POWER_MAX_AGE_SECONDS,
     CONF_BATTERY_POWER_SIGN,
     CONF_EV_CHARGING_POWER_SIGN,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
@@ -79,6 +80,13 @@ _FORECAST_ROLES = {ROLE_PV_FORECAST_TODAY, ROLE_PV_FORECAST_TOMORROW}
 
 def _max_age_for_role(role: str, options: dict) -> int:
     """Return the configured freshness limit for a sensor class."""
+    if role == ROLE_BATTERY_POWER:
+        return int(
+            options.get(
+                CONF_BATTERY_POWER_MAX_AGE_SECONDS,
+                DEFAULTS[CONF_BATTERY_POWER_MAX_AGE_SECONDS],
+            )
+        )
     if role in _POWER_ROLES:
         return int(
             options.get(
