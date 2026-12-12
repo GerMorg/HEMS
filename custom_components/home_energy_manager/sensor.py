@@ -379,7 +379,9 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "source_unit": diagnostic.get("unit"),
                 "source_age_seconds": diagnostic.get("age_seconds"),
                 "data_status": status,
-                "data_status_message": status_messages.get(status, "Source measurement is not valid."),
+                "data_status_message": status_messages.get(
+                    status, "Source measurement is not valid."
+                ),
                 "maximum_age_seconds": diagnostic.get("max_age_seconds"),
                 "friendly_name": diagnostic.get("friendly_name"),
                 "sign_convention": {
