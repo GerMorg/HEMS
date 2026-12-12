@@ -15,6 +15,7 @@ SLOT_HOURS = 0.25
 MAX_BATTERY_STATE_BINS = 400
 MIN_BATTERY_STATE_BINS = 20
 MAX_DISPATCH_SOC_AGE_SECONDS = 15 * 60
+MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS = 60 * 60
 MAX_DISPATCH_PV_FORECAST_AGE_SECONDS = 6 * 60 * 60
 
 
@@ -82,6 +83,7 @@ def optimize_battery_dispatch(
     *,
     battery_soc_pct: float | None,
     battery_soc_age_seconds: float | None,
+    load_data_age_seconds: float | None,
     pv_forecast_age_seconds: float | None,
     battery_capacity_kwh: float,
     max_charge_kw: float,
@@ -140,6 +142,7 @@ def optimize_battery_dispatch(
 
     soc = _finite_nonnegative(battery_soc_pct)
     soc_age = _finite_nonnegative(battery_soc_age_seconds)
+    load_age = _finite_nonnegative(load_data_age_seconds)
     pv_age = _finite_nonnegative(pv_forecast_age_seconds)
     if soc_age is None:
         return {
@@ -151,6 +154,17 @@ def optimize_battery_dispatch(
             "status": "battery_soc_stale",
             "reason": "The battery SoC reading is older than the 15-minute dispatch safety limit.",
             "battery_soc_age_seconds": round(soc_age),
+        }
+    if load_age is None:
+        return {
+            "status": "load_data_age_unavailable",
+            "reason": "A timestamped, valid household-load measurement is required.",
+        }
+    if load_age > MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS:
+        return {
+            "status": "load_data_stale",
+            "reason": "The latest valid household-load sample is older than one hour.",
+            "load_data_age_seconds": round(load_age),
         }
     if pv_age is None:
         return {
@@ -422,9 +436,11 @@ def optimize_battery_dispatch(
         "battery_state_bins": state_bins,
         "battery_state_step_kwh": round(state_step_kwh, 4),
         "battery_soc_age_seconds": round(soc_age),
+        "load_data_age_seconds": round(load_age),
         "pv_forecast_age_seconds": round(pv_age),
         "freshness_limits_seconds": {
             "battery_soc": MAX_DISPATCH_SOC_AGE_SECONDS,
+            "household_load": MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS,
             "pv_forecast": MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
         },
         "load_forecast_confidence_min_pct": round(min_confidence, 1),
