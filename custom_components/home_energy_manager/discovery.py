@@ -20,6 +20,10 @@ from .const import (
     ROLE_PV_POWER,
 )
 
+_POWER_UNITS = {"w", "watt", "watts", "kw", "kilowatt", "kilowatts", "mw"}
+_ENERGY_UNITS = {"wh", "kwh", "mwh"}
+_SOC_UNITS = {"%", "percent", "percentage", "1", "ratio", "fraction"}
+
 _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     ROLE_GRID_POWER: (
         re.compile(r"(grid|netz|meter).*(import|bezug).*(power|leistung)"),
@@ -68,10 +72,34 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
 }
 
 
+def _has_compatible_unit(role: str, state: State) -> bool:
+    """Reject obvious unit mismatches before proposing an entity."""
+    unit = str(state.attributes.get("unit_of_measurement", "")).strip().lower()
+    if role in {
+        ROLE_GRID_POWER,
+        ROLE_PV_POWER,
+        ROLE_HOUSE_LOAD_POWER,
+        ROLE_BATTERY_POWER,
+        ROLE_EV_CHARGING_POWER,
+    }:
+        return unit in _POWER_UNITS
+    if role in {ROLE_BATTERY_SOC, ROLE_EV_SOC}:
+        return unit in _SOC_UNITS
+    if role in {
+        ROLE_PV_ENERGY_TOTAL,
+        ROLE_PV_FORECAST_TODAY,
+        ROLE_PV_FORECAST_TOMORROW,
+    }:
+        return unit in _ENERGY_UNITS
+    return False
+
+
 def _score(role: str, state: State) -> int:
     entity_id = state.entity_id.lower()
     friendly_name = str(state.attributes.get("friendly_name", "")).lower()
     haystack = f"{entity_id} {friendly_name}".replace("-", "_")
+    if not _has_compatible_unit(role, state):
+        return 0
     if role == ROLE_GRID_POWER and re.search(r"(export|feed.?in|einspeisung)", haystack):
         return 0
     if role == ROLE_EV_SOC and not re.search(
@@ -79,13 +107,9 @@ def _score(role: str, state: State) -> int:
     ):
         return 0
     if role == ROLE_PV_ENERGY_TOTAL:
-        unit = str(state.attributes.get("unit_of_measurement", "")).lower()
-        device_class = state.attributes.get("device_class")
-        state_class = state.attributes.get("state_class")
         if (
-            unit not in {"kwh", "wh", "mwh"}
-            or device_class != "energy"
-            or state_class not in {"total", "total_increasing"}
+            state.attributes.get("device_class") != "energy"
+            or state.attributes.get("state_class") not in {"total", "total_increasing"}
         ):
             return 0
     for index, pattern in enumerate(_PATTERNS[role]):
@@ -95,7 +119,7 @@ def _score(role: str, state: State) -> int:
 
 
 def discover_entities(hass: HomeAssistant) -> dict[str, str]:
-    """Return one highest-confidence sensor candidate for each supported role."""
+    """Return one highest-confidence candidate for each supported role."""
     states: Iterable[State] = hass.states.async_all()
     sensors = [state for state in states if state.domain == "sensor"]
     discovered: dict[str, str] = {}
@@ -111,3 +135,18 @@ def discover_entities(hass: HomeAssistant) -> dict[str, str]:
                 used.add(entity_id)
                 break
     return discovered
+
+
+def resolve_entity_map(
+    configured: dict[str, str | None],
+    discovered: dict[str, str],
+    *,
+    auto_discovery: bool,
+) -> dict[str, str | None]:
+    """Use explicit mappings first; only use discovered candidates after opt-in."""
+    roles = set(configured) | set(discovered)
+    return {
+        role: configured.get(role)
+        or (discovered.get(role) if auto_discovery else None)
+        for role in roles
+    }

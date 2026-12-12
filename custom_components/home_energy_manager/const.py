@@ -4,14 +4,21 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 PLATFORMS = (Platform.SENSOR, Platform.SELECT, Platform.BUTTON)
 
 CONF_NAME = "name"
 CONF_MODE = "mode"
+CONF_AUTO_DISCOVERY = "auto_discover_entities"
 CONF_GRID_POWER_SIGN = "grid_power_sign"
 CONF_HOUSE_LOAD_POWER_SIGN = "house_load_power_sign"
 CONF_HOUSE_LOAD_INCLUDES_EV = "house_load_includes_ev_charger"
+CONF_BATTERY_POWER_SIGN = "battery_power_sign"
+CONF_EV_CHARGING_POWER_SIGN = "ev_charging_power_sign"
+CONF_POWER_SENSOR_MAX_AGE_SECONDS = "power_sensor_max_age_seconds"
+CONF_SOC_SENSOR_MAX_AGE_SECONDS = "soc_sensor_max_age_seconds"
+CONF_FORECAST_SENSOR_MAX_AGE_SECONDS = "forecast_sensor_max_age_seconds"
+CONF_MAX_POWER_SANITY_KW = "max_power_sanity_kw"
 CONF_GRID_LIMIT_KW = "grid_limit_kw"
 CONF_SAFETY_MARGIN_PCT = "safety_margin_pct"
 CONF_IMPORT_PRICE = "import_price_eur_kwh"
@@ -47,6 +54,8 @@ GRID_SIGN_POSITIVE_IMPORT = "positive_import"
 GRID_SIGN_NEGATIVE_IMPORT = "negative_import"
 HOUSE_LOAD_SIGN_POSITIVE = "positive_consumption"
 HOUSE_LOAD_SIGN_NEGATIVE = "negative_consumption"
+BATTERY_SIGN_POSITIVE_CHARGING = "positive_charging"
+BATTERY_SIGN_NEGATIVE_CHARGING = "negative_charging"
 
 ROLE_GRID_POWER = "grid_power"
 ROLE_PV_POWER = "pv_power"
@@ -60,18 +69,32 @@ ROLE_PV_FORECAST_TODAY = "pv_forecast_today"
 ROLE_PV_FORECAST_TOMORROW = "pv_forecast_tomorrow"
 
 ENTITY_ROLES = (
-    ROLE_GRID_POWER, ROLE_PV_POWER, ROLE_PV_ENERGY_TOTAL, ROLE_HOUSE_LOAD_POWER,
-    ROLE_BATTERY_SOC, ROLE_BATTERY_POWER, ROLE_EV_SOC, ROLE_EV_CHARGING_POWER,
-    ROLE_PV_FORECAST_TODAY, ROLE_PV_FORECAST_TOMORROW,
+    ROLE_GRID_POWER,
+    ROLE_PV_POWER,
+    ROLE_PV_ENERGY_TOTAL,
+    ROLE_HOUSE_LOAD_POWER,
+    ROLE_BATTERY_SOC,
+    ROLE_BATTERY_POWER,
+    ROLE_EV_SOC,
+    ROLE_EV_CHARGING_POWER,
+    ROLE_PV_FORECAST_TODAY,
+    ROLE_PV_FORECAST_TOMORROW,
 )
 
 DEFAULTS = {
     CONF_MODE: MODE_MONITOR,
-    # Fronius Solar API: grid import is negative.
+    # Automatic discovery is suggestions-only until the user explicitly enables it.
+    CONF_AUTO_DISCOVERY: False,
+    # These are defaults only; installation-specific directions must be verified.
     CONF_GRID_POWER_SIGN: GRID_SIGN_NEGATIVE_IMPORT,
-    # Fronius SolarNet Power load can be negative while the house consumes.
     CONF_HOUSE_LOAD_POWER_SIGN: HOUSE_LOAD_SIGN_NEGATIVE,
     CONF_HOUSE_LOAD_INCLUDES_EV: True,
+    CONF_BATTERY_POWER_SIGN: BATTERY_SIGN_POSITIVE_CHARGING,
+    CONF_EV_CHARGING_POWER_SIGN: HOUSE_LOAD_SIGN_POSITIVE,
+    CONF_POWER_SENSOR_MAX_AGE_SECONDS: 900,
+    CONF_SOC_SENSOR_MAX_AGE_SECONDS: 86_400,
+    CONF_FORECAST_SENSOR_MAX_AGE_SECONDS: 21_600,
+    CONF_MAX_POWER_SANITY_KW: 100.0,
     # Planning placeholder only; confirm the DSO-assigned connection capacity.
     CONF_GRID_LIMIT_KW: 10.0,
     CONF_SAFETY_MARGIN_PCT: 10.0,

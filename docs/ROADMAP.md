@@ -1,5 +1,14 @@
 # Development roadmap
 
+## v0.3.0 — Sensor configuration and observability
+
+- [x] Opt-in heuristic entity discovery; explicit entity mappings remain authoritative.
+- [x] Independent sign conventions for grid, household, battery and EV power.
+- [x] Strict W/kW/MW and Wh/kWh/MWh conversion; invalid SoC values are rejected.
+- [x] Per-role freshness, plausibility and source diagnostics.
+- [x] Runtime sensors for data quality, mapping coverage, optimizer state and last recommendation.
+- [x] Versioned learning samples so pre-normalization data is not mixed into new training.
+
 ## v0.1.0 — Safe foundation
 
 - [x] Home Assistant UI setup and post-setup options flow.

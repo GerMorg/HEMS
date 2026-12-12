@@ -69,7 +69,9 @@ def test_manifest_and_translations_are_valid_json() -> None:
     assert manifest["version"] == VERSION
     assert manifest["single_config_entry"] is True
 
-    required_steps = {"install", "entities", "tariffs", "behavior", "forecast"}
+    required_steps = {
+        "install", "entities", "tariffs", "behavior", "data_quality", "forecast"
+    }
     required_forecast_fields = {
         "pv_forecast_source",
         "geosphere_model",
@@ -103,3 +105,13 @@ def test_manifest_and_translations_are_valid_json() -> None:
         assert "pv_energy_total_entity" in options["entities"]["data"]
         assert "house_load_power_sign" in options["behavior"]["data"]
         assert "house_load_includes_ev_charger" in options["behavior"]["data"]
+        assert "battery_power_sign" in options["behavior"]["data"]
+        assert "ev_charging_power_sign" in options["behavior"]["data"]
+        assert "auto_discover_entities" in options["entities"]["data"]
+        assert "discovered_summary" in options["entities"]["description"]
+        assert {
+            "power_sensor_max_age_seconds",
+            "soc_sensor_max_age_seconds",
+            "forecast_sensor_max_age_seconds",
+            "max_power_sanity_kw",
+        } <= options["data_quality"]["data"].keys()

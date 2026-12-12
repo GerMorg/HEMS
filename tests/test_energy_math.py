@@ -6,8 +6,10 @@ from custom_components.home_energy_manager.hem_core.energy import (
     average_power_kw,
     import_power_w,
     monthly_peak_kw,
+    positive_power_w,
     quarter_hour_start,
     shadow_peak_recommendation,
+    to_kwh,
     to_percent,
     to_watts,
 )
@@ -22,8 +24,21 @@ def test_power_unit_conversion() -> None:
 def test_state_of_charge_normalization() -> None:
     assert to_percent(0.75, "1") == 75
     assert to_percent(75, "%") == 75
-    assert to_percent(130, "%") == 100
+    assert to_percent(130, "%") is None
+    assert to_percent(-2, "%") is None
     assert to_percent(None, "%") is None
+
+
+def test_energy_unit_conversion() -> None:
+    assert to_kwh(1500, "Wh") == 1.5
+    assert to_kwh(2.5, "kWh") == 2.5
+    assert to_kwh(2, "W") is None
+
+
+def test_configured_power_direction_normalization() -> None:
+    assert positive_power_w(-3200, -1) == 3200
+    assert positive_power_w(3200, 1) == 3200
+    assert positive_power_w(-3200, 1) == 0
 
 
 def test_import_sign_conventions() -> None:

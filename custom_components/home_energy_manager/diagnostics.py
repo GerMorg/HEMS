@@ -5,7 +5,7 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
+from .const import DOMAIN, VERSION
 
 
 async def async_get_config_entry_diagnostics(
@@ -25,12 +25,18 @@ async def async_get_config_entry_diagnostics(
         )
     }
     return {
-        "integration_version": "0.2.0",
+        "integration_version": VERSION,
         "configured_options": safe_options,
         "entity_map": data.get("entity_map", {}),
         "discovered_entities": data.get("discovered", {}),
         "available_roles": data.get("available", {}),
         "sensor_age_seconds": data.get("sensor_age_seconds", {}),
+        "role_diagnostics": data.get("role_diagnostics", {}),
+        "data_quality_status": data.get("data_quality_status"),
+        "optimizer_status": data.get("optimizer_status"),
+        "last_action": data.get("last_action"),
+        "last_action_reason": data.get("last_action_reason"),
+        "update_count": data.get("update_count"),
         "installation_status": data.get("installation_status", {}),
         "setup_status": data.get("setup_status"),
         "updated_at": data.get("updated_at"),

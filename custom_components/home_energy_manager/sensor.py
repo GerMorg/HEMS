@@ -1,4 +1,4 @@
-"""HEMS diagnostic and energy sensors."""
+"""HEMS measurements, data-quality and optimizer-status sensors."""
 
 from __future__ import annotations
 
@@ -18,7 +18,21 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import HEMSConfigEntry
-from .const import DOMAIN, NAME, VERSION
+from .const import (
+    DOMAIN,
+    NAME,
+    ROLE_BATTERY_POWER,
+    ROLE_BATTERY_SOC,
+    ROLE_EV_CHARGING_POWER,
+    ROLE_EV_SOC,
+    ROLE_GRID_POWER,
+    ROLE_HOUSE_LOAD_POWER,
+    ROLE_PV_ENERGY_TOTAL,
+    ROLE_PV_FORECAST_TODAY,
+    ROLE_PV_FORECAST_TOMORROW,
+    ROLE_PV_POWER,
+    VERSION,
+)
 from .coordinator import HEMSCoordinator
 
 
@@ -30,7 +44,7 @@ class HEMSSensorDescription(SensorEntityDescription):
 SENSORS: tuple[HEMSSensorDescription, ...] = (
     HEMSSensorDescription(
         key="grid_power_w",
-        name="Grid power",
+        name="Grid power (source direction)",
         icon="mdi:transmission-tower",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
@@ -53,9 +67,26 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
     ),
     HEMSSensorDescription(
+        key="pv_energy_total_kwh",
+        name="Total PV energy",
+        icon="mdi:solar-power-variant",
+        native_unit_of_measurement="kWh",
+        device_class=SensorDeviceClass.ENERGY,
+        suggested_display_precision=2,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+    ),
+    HEMSSensorDescription(
         key="house_load_power_w",
         name="House load power",
         icon="mdi:home-lightning-bolt",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    HEMSSensorDescription(
+        key="house_base_load_power_w",
+        name="House base load excluding EV",
+        icon="mdi:home-lightning-bolt-outline",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -69,8 +100,24 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
     ),
     HEMSSensorDescription(
         key="battery_power_w",
-        name="Home battery power",
+        name="Home battery power (positive = charging)",
         icon="mdi:battery-charging",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    HEMSSensorDescription(
+        key="battery_charge_power_w",
+        name="Home battery charge power",
+        icon="mdi:battery-arrow-up",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    HEMSSensorDescription(
+        key="battery_discharge_power_w",
+        name="Home battery discharge power",
+        icon="mdi:battery-arrow-down",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
         state_class=SensorStateClass.MEASUREMENT,
@@ -92,14 +139,14 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
     ),
     HEMSSensorDescription(
         key="pv_forecast_today_kwh",
-        name="PV forecast today",
+        name="Mapped PV forecast today",
         icon="mdi:weather-sunny",
         native_unit_of_measurement="kWh",
         suggested_display_precision=2,
     ),
     HEMSSensorDescription(
         key="pv_forecast_tomorrow_kwh",
-        name="PV forecast tomorrow",
+        name="Mapped PV forecast tomorrow",
         icon="mdi:weather-partly-cloudy",
         native_unit_of_measurement="kWh",
         suggested_display_precision=2,
@@ -128,7 +175,7 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
     ),
     HEMSSensorDescription(
         key="learned_samples",
-        name="Learning samples",
+        name="Valid learning samples",
         icon="mdi:database",
     ),
     HEMSSensorDescription(
@@ -149,10 +196,67 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
     ),
     HEMSSensorDescription(
         key="setup_status",
-        name="Setup status",
+        name="Sensor setup status",
         icon="mdi:check-network",
     ),
+    HEMSSensorDescription(
+        key="data_quality_status",
+        name="Sensor data quality",
+        icon="mdi:database-check",
+    ),
+    HEMSSensorDescription(
+        key="mapped_sensor_count",
+        name="Mapped sensor count",
+        icon="mdi:check-decagram",
+    ),
+    HEMSSensorDescription(
+        key="healthy_sensor_count",
+        name="Healthy sensor count",
+        icon="mdi:check-circle",
+    ),
+    HEMSSensorDescription(
+        key="sensor_issue_count",
+        name="Sensor issue count",
+        icon="mdi:alert-circle",
+    ),
+    HEMSSensorDescription(
+        key="optimizer_status",
+        name="Optimizer status",
+        icon="mdi:brain",
+    ),
+    HEMSSensorDescription(
+        key="last_action",
+        name="Last HEMS action",
+        icon="mdi:clipboard-check",
+    ),
+    HEMSSensorDescription(
+        key="last_action_reason",
+        name="Last HEMS action reason",
+        icon="mdi:text-box-check",
+    ),
+    HEMSSensorDescription(
+        key="update_count",
+        name="HEMS update cycles",
+        icon="mdi:counter",
+    ),
 )
+
+_ROLE_BY_KEY = {
+    "grid_power_w": ROLE_GRID_POWER,
+    "grid_import_power_w": ROLE_GRID_POWER,
+    "pv_power_w": ROLE_PV_POWER,
+    "pv_energy_total_kwh": ROLE_PV_ENERGY_TOTAL,
+    "house_load_power_w": ROLE_HOUSE_LOAD_POWER,
+    "house_base_load_power_w": ROLE_HOUSE_LOAD_POWER,
+    "battery_soc_pct": ROLE_BATTERY_SOC,
+    "battery_power_w": ROLE_BATTERY_POWER,
+    "battery_charge_power_w": ROLE_BATTERY_POWER,
+    "battery_discharge_power_w": ROLE_BATTERY_POWER,
+    "ev_soc_pct": ROLE_EV_SOC,
+    "ev_charging_power_w": ROLE_EV_CHARGING_POWER,
+    "pv_forecast_today_kwh": ROLE_PV_FORECAST_TODAY,
+    "pv_forecast_tomorrow_kwh": ROLE_PV_FORECAST_TOMORROW,
+}
 
 
 async def async_setup_entry(
@@ -194,14 +298,50 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
 
     @property
     def extra_state_attributes(self) -> dict:
-        """Expose provenance and diagnostic information without secrets."""
+        """Expose provenance, data quality and runtime status without secrets."""
         data = self.coordinator.data
         key = self.entity_description.key
-        if key in {"setup_status", "learned_samples", "completed_quarter_hours"}:
+        role = _ROLE_BY_KEY.get(key)
+        if role:
+            diagnostic = data.get("role_diagnostics", {}).get(role, {})
+            return {
+                "source_entity": diagnostic.get("entity_id"),
+                "source_raw_value": diagnostic.get("raw_value"),
+                "source_unit": diagnostic.get("unit"),
+                "source_age_seconds": diagnostic.get("age_seconds"),
+                "data_status": diagnostic.get("status", "unmapped"),
+                "maximum_age_seconds": diagnostic.get("max_age_seconds"),
+                "friendly_name": diagnostic.get("friendly_name"),
+                "sign_convention": {
+                    ROLE_GRID_POWER: self.coordinator.options.get("grid_power_sign"),
+                    ROLE_HOUSE_LOAD_POWER: self.coordinator.options.get(
+                        "house_load_power_sign"
+                    ),
+                    ROLE_BATTERY_POWER: self.coordinator.options.get(
+                        "battery_power_sign"
+                    ),
+                    ROLE_EV_CHARGING_POWER: self.coordinator.options.get(
+                        "ev_charging_power_sign"
+                    ),
+                }.get(role),
+            }
+        if key in {
+            "setup_status",
+            "data_quality_status",
+            "mapped_sensor_count",
+            "healthy_sensor_count",
+            "sensor_issue_count",
+            "optimizer_status",
+        }:
             return {
                 "mapped_entities": data.get("entity_map", {}),
-                "available_roles": data.get("available", {}),
+                "discovered_suggestions": data.get("discovered", {}),
+                "role_diagnostics": data.get("role_diagnostics", {}),
                 "last_updated": data.get("updated_at"),
+                "update_count": data.get("update_count"),
+                "auto_discovery_enabled": self.coordinator.options.get(
+                    "auto_discover_entities", False
+                ),
             }
         if key == "current_quarter_import_kw":
             return {
@@ -224,11 +364,13 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
         if key == "mode":
             return {
                 "shadow_recommendation": data.get("shadow_recommendation"),
-                "note": "Recommendations only; HEMS does not control hardware in v0.1.x.",
+                "optimizer_status": data.get("optimizer_status"),
+                "note": "Monitor and Shadow are read-only; HEMS sends no device commands.",
             }
-        if key == "grid_import_power_w":
+        if key in {"last_action", "last_action_reason"}:
             return {
-                "source_entity": data.get("entity_map", {}).get("grid_power"),
-                "sign_convention": self.coordinator.options.get("grid_power_sign"),
+                "recommendation": data.get("shadow_recommendation"),
+                "mode": data.get("mode"),
+                "calculated_at": data.get("updated_at"),
             }
         return {}
