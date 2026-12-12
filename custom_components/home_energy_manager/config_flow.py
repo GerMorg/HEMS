@@ -189,7 +189,9 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     }
     for key, values in allowed_values.items():
         if cleaned.get(key) not in values:
-            cleaned[key] = DEFAULTS[key]
+            cleaned[key] = (
+                "unknown" if key == CONF_AUSTRIAN_STATE else DEFAULTS[key]
+            )
     for key in entity_keys:
         entity_id = cleaned.get(key)
         cleaned[key] = (
