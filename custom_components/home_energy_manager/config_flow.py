@@ -96,7 +96,9 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     entity_keys = {f"{role}_entity" for role in ENTITY_ROLES} | {
         CONF_SPECIAL_DAY_CALENDAR
     }
-    allowed_keys = set(DEFAULTS) | entity_keys
+    # PV coordinates are optional persisted values: before the forecast step,
+    # keep them absent so the form can fall back to Home Assistant's location.
+    allowed_keys = set(DEFAULTS) | entity_keys | {CONF_LATITUDE, CONF_LONGITUDE}
     cleaned = {key: value for key, value in options.items() if key in allowed_keys}
     cleaned = {**DEFAULTS, **cleaned}
 
@@ -117,8 +119,6 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_SOC_SENSOR_MAX_AGE_SECONDS: (60, 86400, True),
         CONF_FORECAST_SENSOR_MAX_AGE_SECONDS: (60, 86400, True),
         CONF_MAX_POWER_SANITY_KW: (5, 500, False),
-        CONF_LATITUDE: (-90, 90, False),
-        CONF_LONGITUDE: (-180, 180, False),
         CONF_PV_ARRAY_1_KWP: (0, 100, False),
         CONF_PV_ARRAY_1_TILT: (0, 90, True),
         CONF_PV_ARRAY_1_AZIMUTH: (0, 359, True),
@@ -141,6 +141,25 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
             value = float(default)
         value = min(float(upper), max(float(lower), value))
         cleaned[key] = int(value) if integer else value
+
+    # Unlike normal numeric options, coordinates must not be manufactured
+    # when absent: the forecast form then uses the HA home location. Once a user
+    # enters them, retain their exact valid decimal values across the final save.
+    for key, lower, upper in (
+        (CONF_LATITUDE, -90.0, 90.0),
+        (CONF_LONGITUDE, -180.0, 180.0),
+    ):
+        if key not in cleaned:
+            continue
+        try:
+            coordinate = float(cleaned[key])
+        except (TypeError, ValueError, OverflowError):
+            cleaned.pop(key)
+            continue
+        if not isfinite(coordinate) or not lower <= coordinate <= upper:
+            cleaned.pop(key)
+            continue
+        cleaned[key] = coordinate
 
     for key in (
         CONF_AUTO_DISCOVERY,
