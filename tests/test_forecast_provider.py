@@ -332,6 +332,7 @@ def test_reset_cache_discards_weather_from_previous_location() -> None:
     provider._geosphere_updated_at[model] = "2026-12-12T09:00:00+00:00"
     provider._geosphere_errors[model] = "previous location failed"
     provider._last_error = "old forecast error"
+    provider._weather_diagnostics = {"model": model, "error": "old request"}
 
     provider.reset_cache()
 
@@ -342,6 +343,7 @@ def test_reset_cache_discards_weather_from_previous_location() -> None:
     assert provider._geosphere_updated_at == {}
     assert provider._geosphere_errors == {}
     assert provider._last_error is None
+    assert provider._weather_diagnostics == {}
 
 
 
