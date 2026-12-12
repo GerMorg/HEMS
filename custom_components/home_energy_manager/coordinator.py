@@ -1,24 +1,37 @@
-"""Home Assistant state collector and coordinator."""
+"""Home Assistant state collector, normalizer and data-quality coordinator."""
 
 from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
+from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
+    BATTERY_SIGN_NEGATIVE_CHARGING,
+    CONF_AUTO_DISCOVERY,
+    CONF_BATTERY_POWER_SIGN,
+    CONF_EV_CHARGING_POWER_SIGN,
+    CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
     CONF_GRID_LIMIT_KW,
     CONF_GRID_POWER_SIGN,
+    CONF_HOUSE_LOAD_INCLUDES_EV,
+    CONF_HOUSE_LOAD_POWER_SIGN,
+    CONF_MAX_POWER_SANITY_KW,
     CONF_MODE,
+    CONF_POWER_SENSOR_MAX_AGE_SECONDS,
     CONF_SAFETY_MARGIN_PCT,
+    CONF_SOC_SENSOR_MAX_AGE_SECONDS,
     DEFAULTS,
     DOMAIN,
     ENTITY_ROLES,
     GRID_SIGN_NEGATIVE_IMPORT,
+    HOUSE_LOAD_SIGN_NEGATIVE,
     LEARNING_SAMPLE_SECONDS,
+    MAX_STALE_ENERGY_SECONDS,
     MODE_SHADOW,
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
@@ -26,16 +39,19 @@ from .const import (
     ROLE_EV_SOC,
     ROLE_GRID_POWER,
     ROLE_HOUSE_LOAD_POWER,
+    ROLE_PV_ENERGY_TOTAL,
     ROLE_PV_FORECAST_TODAY,
     ROLE_PV_FORECAST_TOMORROW,
     ROLE_PV_POWER,
     UPDATE_INTERVAL_SECONDS,
 )
-from .discovery import discover_entities
+from .discovery import discover_entities, resolve_entity_map
 from .hem_core.energy import (
     import_power_w,
     monthly_peak_kw,
+    positive_power_w,
     shadow_peak_recommendation,
+    to_kwh,
     to_percent,
     to_watts,
 )
@@ -44,23 +60,140 @@ from .history import EnergyHistory
 
 _LOGGER = logging.getLogger(__name__)
 
+_POWER_ROLES = {
+    ROLE_GRID_POWER,
+    ROLE_PV_POWER,
+    ROLE_HOUSE_LOAD_POWER,
+    ROLE_BATTERY_POWER,
+    ROLE_EV_CHARGING_POWER,
+}
+_SOC_ROLES = {ROLE_BATTERY_SOC, ROLE_EV_SOC}
+_FORECAST_ROLES = {ROLE_PV_FORECAST_TODAY, ROLE_PV_FORECAST_TOMORROW}
 
-def _numeric_state(hass: HomeAssistant, entity_id: str | None) -> tuple[float | None, str | None]:
-    """Read a numeric HA state without treating unavailable values as zero."""
+
+def _max_age_for_role(role: str, options: dict) -> int:
+    """Return the configured freshness limit for a sensor class."""
+    if role in _POWER_ROLES:
+        return int(
+            options.get(
+                CONF_POWER_SENSOR_MAX_AGE_SECONDS,
+                DEFAULTS[CONF_POWER_SENSOR_MAX_AGE_SECONDS],
+            )
+        )
+    if role in _SOC_ROLES:
+        return int(
+            options.get(
+                CONF_SOC_SENSOR_MAX_AGE_SECONDS,
+                DEFAULTS[CONF_SOC_SENSOR_MAX_AGE_SECONDS],
+            )
+        )
+    if role in _FORECAST_ROLES:
+        return int(
+            options.get(
+                CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
+                DEFAULTS[CONF_FORECAST_SENSOR_MAX_AGE_SECONDS],
+            )
+        )
+    if role == ROLE_PV_ENERGY_TOTAL:
+        return MAX_STALE_ENERGY_SECONDS
+    return UPDATE_INTERVAL_SECONDS * 4
+
+
+def _read_numeric_state(
+    hass: HomeAssistant,
+    entity_id: str | None,
+    now: datetime,
+    max_age_seconds: int,
+) -> tuple[float | None, str | None, float | None, str, dict]:
+    """Read a numeric state and describe availability/freshness without zero filling."""
     if not entity_id:
-        return None, None
+        return None, None, None, "unmapped", {}
+
     state = hass.states.get(entity_id)
-    if state is None or state.state in {"unknown", "unavailable", "none", ""}:
-        return None, None
+    if state is None:
+        return None, None, None, "missing_entity", {}
+
+    raw_state = str(state.state)
+    if raw_state.lower() in {"unknown", "unavailable", "none", ""}:
+        return None, state.attributes.get("unit_of_measurement"), None, "unavailable", {
+            "raw_state": raw_state,
+            "friendly_name": state.attributes.get("friendly_name"),
+        }
+
     try:
-        value = float(state.state)
+        value = float(raw_state)
     except (TypeError, ValueError):
-        return None, None
-    return value, state.attributes.get("unit_of_measurement")
+        return None, state.attributes.get("unit_of_measurement"), None, "invalid_number", {
+            "raw_state": raw_state,
+            "friendly_name": state.attributes.get("friendly_name"),
+        }
+    if not isfinite(value):
+        return None, state.attributes.get("unit_of_measurement"), None, "invalid_number", {
+            "raw_state": raw_state,
+            "friendly_name": state.attributes.get("friendly_name"),
+        }
+
+    stamp = getattr(state, "last_reported", None) or state.last_updated or state.last_changed
+    age_seconds = None
+    if stamp is not None:
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=UTC)
+        age_seconds = max(0.0, (now - stamp).total_seconds())
+        if age_seconds > max_age_seconds:
+            return value, state.attributes.get("unit_of_measurement"), age_seconds, "stale", {
+                "raw_state": raw_state,
+                "friendly_name": state.attributes.get("friendly_name"),
+            }
+
+    return value, state.attributes.get("unit_of_measurement"), age_seconds, "ok", {
+        "raw_state": raw_state,
+        "friendly_name": state.attributes.get("friendly_name"),
+    }
+
+
+def _normalise_value(
+    role: str,
+    value: float | None,
+    unit: str | None,
+    *,
+    max_power_w: float,
+) -> tuple[float | None, str]:
+    """Convert one fresh raw sensor value and reject impossible/untyped data."""
+    if value is None:
+        return None, "unavailable"
+
+    if role in _POWER_ROLES:
+        converted = to_watts(value, unit)
+        if converted is None:
+            return None, "unsupported_unit"
+        if abs(converted) > max_power_w:
+            return None, "out_of_range"
+        if role == ROLE_PV_POWER and converted < 0:
+            return None, "out_of_range"
+        return converted, "ok"
+
+    if role in _SOC_ROLES:
+        converted = to_percent(value, unit)
+        if converted is not None:
+            return converted, "ok"
+        normalized_unit = (unit or "").strip().lower()
+        if normalized_unit not in {"", "%", "percent", "percentage", "1", "ratio", "fraction"}:
+            return None, "unsupported_unit"
+        return None, "out_of_range"
+
+    if role == ROLE_PV_ENERGY_TOTAL or role in _FORECAST_ROLES:
+        converted = to_kwh(value, unit)
+        if converted is None:
+            return None, "unsupported_unit"
+        if converted < 0 or (role in _FORECAST_ROLES and converted > 1000):
+            return None, "out_of_range"
+        return converted, "ok"
+
+    return None, "unsupported_role"
 
 
 class HEMSCoordinator(DataUpdateCoordinator[dict]):
-    """Collect all mapped HEMS inputs in one coordinated update."""
+    """Collect configured inputs, normalize them and expose diagnostics."""
 
     def __init__(self, hass: HomeAssistant, entry) -> None:
         super().__init__(
@@ -75,6 +208,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
+        self._update_count = 0
 
     async def async_initialize(self) -> None:
         """Load history and resolve entities before the first coordinator update."""
@@ -82,12 +216,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.refresh_entity_map()
 
     def refresh_entity_map(self) -> None:
-        """Re-run discovery while preserving explicit user-selected entities."""
+        """Refresh suggestions and map only explicit or opt-in discovered entities."""
         self.discovered = discover_entities(self.hass)
-        self.entity_map = {
-            role: self.options.get(f"{role}_entity") or self.discovered.get(role)
-            for role in ENTITY_ROLES
+        configured = {
+            role: self.options.get(f"{role}_entity") for role in ENTITY_ROLES
         }
+        self.entity_map = resolve_entity_map(
+            configured,
+            self.discovered,
+            auto_discovery=bool(self.options.get(CONF_AUTO_DISCOVERY, False)),
+        )
 
     def update_options(self, options: dict) -> None:
         """Apply changed options without restarting the integration."""
@@ -96,31 +234,87 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
 
     async def _async_update_data(self) -> dict:
         now = datetime.now(UTC)
+        self._update_count += 1
         raw: dict[str, float | None] = {}
         units: dict[str, str | None] = {}
+        normalized: dict[str, float | None] = {}
+        diagnostics: dict[str, dict] = {}
+
+        max_power_w = float(
+            self.options.get(
+                CONF_MAX_POWER_SANITY_KW,
+                DEFAULTS[CONF_MAX_POWER_SANITY_KW],
+            )
+        ) * 1000
+
         for role, entity_id in self.entity_map.items():
-            value, unit = _numeric_state(self.hass, entity_id)
+            max_age = _max_age_for_role(role, self.options)
+            value, unit, age, status, state_details = _read_numeric_state(
+                self.hass, entity_id, now, max_age
+            )
             raw[role] = value
             units[role] = unit
 
-        normalized: dict[str, float | None] = {}
-        for role in (
-            ROLE_GRID_POWER,
-            ROLE_PV_POWER,
-            ROLE_HOUSE_LOAD_POWER,
-            ROLE_BATTERY_POWER,
-            ROLE_EV_CHARGING_POWER,
-        ):
-            normalized[role] = to_watts(raw[role], units[role])
+            converted: float | None = None
+            if status == "ok":
+                converted, status = _normalise_value(
+                    role, value, unit, max_power_w=max_power_w
+                )
+            normalized[role] = converted
+            diagnostics[role] = {
+                "entity_id": entity_id,
+                "status": status,
+                "raw_value": value,
+                "unit": unit,
+                "age_seconds": round(age, 1) if age is not None else None,
+                "max_age_seconds": max_age,
+                **state_details,
+            }
 
-        sign = (
+        grid_sign = (
             -1
             if self.options.get(CONF_GRID_POWER_SIGN) == GRID_SIGN_NEGATIVE_IMPORT
             else 1
         )
-        grid_import_w = import_power_w(normalized[ROLE_GRID_POWER], sign)
-        battery_soc = to_percent(raw[ROLE_BATTERY_SOC], units[ROLE_BATTERY_SOC])
-        ev_soc = to_percent(raw[ROLE_EV_SOC], units[ROLE_EV_SOC])
+        house_sign = (
+            -1
+            if self.options.get(CONF_HOUSE_LOAD_POWER_SIGN) == HOUSE_LOAD_SIGN_NEGATIVE
+            else 1
+        )
+        ev_sign = (
+            -1
+            if self.options.get(CONF_EV_CHARGING_POWER_SIGN) == HOUSE_LOAD_SIGN_NEGATIVE
+            else 1
+        )
+        battery_sign = (
+            -1
+            if self.options.get(CONF_BATTERY_POWER_SIGN) == BATTERY_SIGN_NEGATIVE_CHARGING
+            else 1
+        )
+
+        grid_import_w = import_power_w(normalized[ROLE_GRID_POWER], grid_sign)
+        house_load_w = positive_power_w(normalized[ROLE_HOUSE_LOAD_POWER], house_sign)
+        ev_charging_w = positive_power_w(normalized[ROLE_EV_CHARGING_POWER], ev_sign)
+        battery_power_w = (
+            normalized[ROLE_BATTERY_POWER] * battery_sign
+            if normalized[ROLE_BATTERY_POWER] is not None
+            else None
+        )
+        battery_soc = normalized[ROLE_BATTERY_SOC]
+        ev_soc = normalized[ROLE_EV_SOC]
+        pv_power_w = normalized[ROLE_PV_POWER]
+
+        house_base_load_w = house_load_w
+        if self.options.get(
+            CONF_HOUSE_LOAD_INCLUDES_EV,
+            DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
+        ):
+            # Do not train on a mixed household-load series when the EV channel
+            # is unavailable: the EV component cannot be removed reliably.
+            if house_load_w is None or ev_charging_w is None:
+                house_base_load_w = None
+            else:
+                house_base_load_w = max(0.0, house_load_w - ev_charging_w)
 
         if grid_import_w is not None:
             self.history.record_grid_sample(now, grid_import_w)
@@ -129,10 +323,11 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             self.history.add_learning_sample(
                 {
                     "timestamp": now.isoformat(),
-                    "house_load_w": normalized[ROLE_HOUSE_LOAD_POWER],
-                    "pv_power_w": normalized[ROLE_PV_POWER],
-                    "ev_charging_power_w": normalized[ROLE_EV_CHARGING_POWER],
+                    "house_load_w": house_base_load_w,
+                    "pv_power_w": pv_power_w,
+                    "ev_charging_power_w": ev_charging_w,
                     "battery_soc_pct": battery_soc,
+                    "normalization_version": 2,
                 }
             )
             self._last_learning_sample = now.timestamp()
@@ -155,8 +350,15 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 intervals_for_month.append({**interval, "month_key": month_key})
         peak = monthly_peak_kw(intervals_for_month, month_key)
 
+        # Pre-0.3.0 learning samples may contain an unnormalised signed load.
+        # Keep them for audit/history, but never mix them into the new learner.
+        clean_samples = [
+            sample
+            for sample in self.history.samples
+            if sample.get("normalization_version") == 2
+        ]
         forecasts = predict_hourly_load(
-            self.history.samples,
+            clean_samples,
             now,
             hours=24,
             timezone_name=timezone_name,
@@ -173,7 +375,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         recommendation = (
             shadow_peak_recommendation(
                 grid_import_power_w=grid_import_w,
-                ev_charging_power_w=normalized[ROLE_EV_CHARGING_POWER],
+                ev_charging_power_w=ev_charging_w,
                 grid_limit_kw=grid_limit,
                 safety_margin_pct=margin,
                 battery_soc_pct=battery_soc,
@@ -181,47 +383,91 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             if mode == MODE_SHADOW
             else {
                 "action": "monitor_only",
-                "reason": "Switch to Shadow mode to calculate non-binding recommendations.",
+                "reason": "Monitor mode collects data without calculating recommendations.",
                 "headroom_kw": None,
             }
         )
 
-        available = {}
-        for role, entity_id in self.entity_map.items():
-            state = self.hass.states.get(entity_id) if entity_id else None
-            available[role] = bool(
-                state and state.state not in {"unknown", "unavailable", "none"}
+        mapped_count = sum(bool(entity_id) for entity_id in self.entity_map.values())
+        healthy_count = sum(
+            item.get("status") == "ok" for item in diagnostics.values()
+            if item.get("entity_id")
+        )
+        issue_count = sum(
+            item.get("status") != "ok" for item in diagnostics.values()
+            if item.get("entity_id")
+        )
+        grid_status = diagnostics.get(ROLE_GRID_POWER, {}).get("status", "unmapped")
+        if grid_status == "ok":
+            setup_status = "ready_for_monitoring"
+            data_quality_status = "warning" if issue_count else "good"
+        else:
+            setup_status = (
+                "grid_sensor_not_mapped"
+                if grid_status == "unmapped"
+                else f"grid_sensor_{grid_status}"
             )
+            data_quality_status = "critical"
+
+        optimizer_status = (
+            "monitor_only"
+            if mode != MODE_SHADOW
+            else (
+                "waiting_for_valid_grid_sensor"
+                if grid_import_w is None
+                else "shadow_recommendation_calculated"
+            )
+        )
+        available = {
+            role: diagnostics.get(role, {}).get("status") == "ok"
+            for role in ENTITY_ROLES
+        }
 
         return {
             "updated_at": now.isoformat(),
+            "update_count": self._update_count,
             "entity_map": dict(self.entity_map),
             "discovered": dict(self.discovered),
             "available": available,
+            "role_diagnostics": diagnostics,
+            "sensor_age_seconds": {
+                role: item.get("age_seconds") for role, item in diagnostics.items()
+            },
+            "mapped_sensor_count": mapped_count,
+            "healthy_sensor_count": healthy_count,
+            "sensor_issue_count": issue_count,
+            "data_quality_status": data_quality_status,
+            "optimizer_status": optimizer_status,
             "raw": raw,
             "units": units,
             "grid_power_w": normalized[ROLE_GRID_POWER],
             "grid_import_power_w": grid_import_w,
-            "pv_power_w": normalized[ROLE_PV_POWER],
-            "house_load_power_w": normalized[ROLE_HOUSE_LOAD_POWER],
+            "pv_power_w": pv_power_w,
+            "pv_energy_total_kwh": normalized[ROLE_PV_ENERGY_TOTAL],
+            "house_load_power_w": house_load_w,
+            "house_base_load_power_w": house_base_load_w,
             "battery_soc_pct": battery_soc,
-            "battery_power_w": normalized[ROLE_BATTERY_POWER],
+            "battery_power_w": battery_power_w,
+            "battery_charge_power_w": (
+                max(0.0, battery_power_w) if battery_power_w is not None else None
+            ),
+            "battery_discharge_power_w": (
+                max(0.0, -battery_power_w) if battery_power_w is not None else None
+            ),
             "ev_soc_pct": ev_soc,
-            "ev_charging_power_w": normalized[ROLE_EV_CHARGING_POWER],
-            "pv_forecast_today_kwh": raw[ROLE_PV_FORECAST_TODAY],
-            "pv_forecast_tomorrow_kwh": raw[ROLE_PV_FORECAST_TOMORROW],
+            "ev_charging_power_w": ev_charging_w,
+            "pv_forecast_today_kwh": normalized[ROLE_PV_FORECAST_TODAY],
+            "pv_forecast_tomorrow_kwh": normalized[ROLE_PV_FORECAST_TOMORROW],
             "current_quarter_import_kw": self.history.current_average_kw(),
             "monthly_peak_import_kw": peak,
             "learned_house_load_next_hour_w": next_hour,
-            "learned_samples": len(self.history.samples),
+            "learned_samples": len(clean_samples),
             "completed_quarter_hours": len(self.history.intervals),
             "grid_limit_kw": grid_limit,
             "safety_margin_pct": margin,
             "mode": mode,
             "shadow_recommendation": recommendation,
-            "setup_status": (
-                "ready_for_monitoring"
-                if grid_import_w is not None
-                else "grid_power_sensor_missing"
-            ),
+            "last_action": recommendation.get("action"),
+            "last_action_reason": recommendation.get("reason"),
+            "setup_status": setup_status,
         }
