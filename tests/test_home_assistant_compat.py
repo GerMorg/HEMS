@@ -1,10 +1,12 @@
 """Import, metadata and translation checks against the supported HA runtime."""
 
+import asyncio
 import importlib
 import json
 from pathlib import Path
 
 from homeassistant.config_entries import OptionsFlowWithReload
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import selector
 
 from custom_components.home_energy_manager.config_flow import (
@@ -190,3 +192,21 @@ def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> 
     assert options["max_power_sanity_kw"] == 100.0
     assert options["pv_array_1_kwp"] == 0.0
     assert options["mode"] == "monitor"
+
+
+def test_final_options_submission_returns_create_entry_data() -> None:
+    """Exercise the last form submit and ensure HA receives normalized options."""
+    async def submit_options() -> None:
+        flow = HEMSOptionsFlow()
+        flow.flow_id = "test-flow"
+        flow.handler = "test-entry"
+        flow.context = {}
+        result = await flow.async_step_forecast(user_input={})
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert "title" not in result
+        assert result["data"]["mode"] == "monitor"
+        assert result["data"]["power_sensor_max_age_seconds"] == 120
+        assert result["data"]["house_load_includes_ev_charger"] is False
+
+    asyncio.run(submit_options())
