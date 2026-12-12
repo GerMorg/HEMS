@@ -2,6 +2,7 @@ import asyncio
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 from custom_components.home_energy_manager.history import EnergyHistory
 
@@ -75,7 +76,7 @@ def test_existing_recent_samples_are_backfilled_once_on_upgrade() -> None:
         assert history._daily_profiles_migrated is True
         assert len(history.daily_profiles) == 1
         profile = history.daily_profiles[0]
-        local = now.astimezone(__import__("zoneinfo").ZoneInfo("Europe/Vienna"))
+        local = now.astimezone(ZoneInfo("Europe/Vienna"))
         slot_index = local.hour * 4 + local.minute // 15
         slot = profile["slots"][slot_index]
         assert slot[0:4] == [950.0, 1, 1250.0, 1]
