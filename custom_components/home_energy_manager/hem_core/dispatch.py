@@ -131,29 +131,59 @@ def optimize_battery_dispatch(
     wear_cost = _finite_nonnegative(battery_wear_cost_eur_kwh)
 
     if soc is None or soc > 100:
-        return {"status": "battery_soc_unavailable", "reason": "A valid battery SoC is required."}
+        return {
+            "status": "battery_soc_unavailable",
+            "reason": "A valid battery SoC is required.",
+        }
     if capacity is None or not 0.1 <= capacity <= 100:
-        return {"status": "battery_capacity_not_configured", "reason": "Configure battery usable capacity between 0.1 and 100 kWh."}
+        return {
+            "status": "battery_capacity_not_configured",
+            "reason": "Configure battery usable capacity between 0.1 and 100 kWh.",
+        }
     if charge_limit is None or not 0.1 <= charge_limit <= 50:
-        return {"status": "battery_charge_limit_not_configured", "reason": "Configure the battery's permitted AC charge power."}
+        return {
+            "status": "battery_charge_limit_not_configured",
+            "reason": "Configure the battery's permitted AC charge power.",
+        }
     if discharge_limit is None or not 0.1 <= discharge_limit <= 50:
-        return {"status": "battery_discharge_limit_not_configured", "reason": "Configure the battery's permitted AC discharge power."}
+        return {
+            "status": "battery_discharge_limit_not_configured",
+            "reason": "Configure the battery's permitted AC discharge power.",
+        }
     if reserve is None or reserve > 80 or reserve > soc:
-        return {"status": "invalid_battery_reserve", "reason": "The soft HEMS reserve must be between 0% and 80% and not exceed current SoC."}
+        return {
+            "status": "invalid_battery_reserve",
+            "reason": (
+                "The soft HEMS reserve must be between 0% and 80% "
+                "and not exceed current SoC."
+            ),
+        }
     if efficiency is None or not 60 <= efficiency <= 100:
-        return {"status": "invalid_battery_efficiency", "reason": "Round-trip efficiency must be between 60% and 100%."}
+        return {
+            "status": "invalid_battery_efficiency",
+            "reason": "Round-trip efficiency must be between 60% and 100%.",
+        }
     if import_price is None or import_price <= 0:
-        return {"status": "import_price_not_configured", "reason": "Configure the all-in variable import energy price above zero."}
+        return {
+            "status": "import_price_not_configured",
+            "reason": "Configure the all-in variable import energy price above zero.",
+        }
     if export_price is None or grid_fee is None or wear_cost is None:
-        return {"status": "invalid_tariff", "reason": "Tariff and battery wear costs must be finite non-negative values."}
+        return {
+            "status": "invalid_tariff",
+            "reason": "Tariff and battery wear costs must be finite non-negative values.",
+        }
     if export_price > 2 or import_price > 2 or grid_fee > 1 or wear_cost > 1:
-        return {"status": "tariff_out_of_range", "reason": "One or more price inputs exceed the supported plausibility range."}
+        return {
+            "status": "tariff_out_of_range",
+            "reason": "One or more price inputs exceed the supported plausibility range.",
+        }
 
     charge_efficiency = sqrt(efficiency / 100.0)
     discharge_efficiency = charge_efficiency
     state_bins = max(
         MIN_BATTERY_STATE_BINS,
-        min(MAX_BATTERY_STATE_BINS, ceil(capacity / 0.25)),
+        min(MAX_BATTERY_STATE_BINS, ceil(capacity / 0.1)),
     )
     state_step_kwh = capacity / state_bins
     initial_bin = round((soc / 100.0 * capacity) / state_step_kwh)
@@ -233,7 +263,10 @@ def optimize_battery_dispatch(
     if not feasible_terminal_bins:
         return {
             "status": "no_feasible_schedule",
-            "reason": "No 24-hour battery schedule satisfies the configured reserve and terminal SoC constraints.",
+            "reason": (
+                "No 24-hour battery schedule satisfies the configured reserve "
+                "and terminal SoC constraints."
+            ),
         }
     terminal_bin = min(feasible_terminal_bins, key=lambda index: costs[index])
     chosen_bins = [terminal_bin]
@@ -241,7 +274,10 @@ def optimize_battery_dispatch(
     for parent_for_state in reversed(parents):
         cursor = parent_for_state[cursor]
         if cursor < 0:
-            return {"status": "optimizer_path_error", "reason": "The dispatch path could not be reconstructed."}
+            return {
+                "status": "optimizer_path_error",
+                "reason": "The dispatch path could not be reconstructed.",
+            }
         chosen_bins.append(cursor)
     chosen_bins.reverse()
 
@@ -358,7 +394,10 @@ def optimize_battery_dispatch(
             "round_trip_efficiency_pct": round(efficiency, 1),
         },
         "model_limitations": [
-            "Constant energy prices over the 24-hour horizon; time-varying tariffs are not yet modelled.",
+            (
+                "Constant energy prices over the 24-hour horizon; time-varying "
+                "tariffs are not yet modelled."
+            ),
             "No monthly capacity-charge or tax bracket optimization is included.",
             "Load forecast P10/P90 are empirical historical ranges, not probability guarantees.",
             "Forecast and battery constraints are planning inputs, not verified actuator limits.",
