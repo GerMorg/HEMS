@@ -1,4 +1,4 @@
-"""Home Assistant state collector, normalizer and data-quality coordinator."""
+"""Home Assistant state collector, energy-flow balancer and quality coordinator."""
 
 from __future__ import annotations
 
@@ -16,10 +16,12 @@ from .const import (
     CONF_BATTERY_POWER_SIGN,
     CONF_EV_CHARGING_POWER_SIGN,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
+    CONF_GRID_EXPORT_POWER_SIGN,
+    CONF_GRID_IMPORT_POWER_SIGN,
     CONF_GRID_LIMIT_KW,
     CONF_GRID_POWER_SIGN,
+    CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
     CONF_HOUSE_LOAD_INCLUDES_EV,
-    CONF_HOUSE_LOAD_POWER_SIGN,
     CONF_MAX_POWER_SANITY_KW,
     CONF_MODE,
     CONF_POWER_SENSOR_MAX_AGE_SECONDS,
@@ -28,6 +30,7 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     ENTITY_ROLES,
+    GRID_SIGN_NEGATIVE_FLOW,
     GRID_SIGN_NEGATIVE_IMPORT,
     HOUSE_LOAD_SIGN_NEGATIVE,
     LEARNING_SAMPLE_SECONDS,
@@ -37,6 +40,8 @@ from .const import (
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
     ROLE_EV_SOC,
+    ROLE_GRID_EXPORT_POWER,
+    ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
     ROLE_HOUSE_LOAD_POWER,
     ROLE_PV_ENERGY_TOTAL,
@@ -47,7 +52,7 @@ from .const import (
 )
 from .discovery import discover_entities, resolve_entity_map
 from .hem_core.energy import (
-    import_power_w,
+    derive_house_load_power_w,
     monthly_peak_kw,
     positive_power_w,
     shadow_peak_recommendation,
@@ -62,8 +67,9 @@ _LOGGER = logging.getLogger(__name__)
 
 _POWER_ROLES = {
     ROLE_GRID_POWER,
+    ROLE_GRID_IMPORT_POWER,
+    ROLE_GRID_EXPORT_POWER,
     ROLE_PV_POWER,
-    ROLE_HOUSE_LOAD_POWER,
     ROLE_BATTERY_POWER,
     ROLE_EV_CHARGING_POWER,
 }
@@ -193,7 +199,7 @@ def _normalise_value(
 
 
 class HEMSCoordinator(DataUpdateCoordinator[dict]):
-    """Collect configured inputs, normalize them and expose diagnostics."""
+    """Collect configured inputs, derive household load and expose diagnostics."""
 
     def __init__(self, hass: HomeAssistant, entry) -> None:
         super().__init__(
@@ -271,14 +277,66 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 **state_details,
             }
 
-        grid_sign = (
-            -1
-            if self.options.get(CONF_GRID_POWER_SIGN) == GRID_SIGN_NEGATIVE_IMPORT
-            else 1
+        # Separate import/export channels are preferred. A single legacy signed
+        # grid meter remains supported for users upgrading from v0.3.x.
+        has_separate_grid_mapping = bool(
+            self.entity_map.get(ROLE_GRID_IMPORT_POWER)
+            or self.entity_map.get(ROLE_GRID_EXPORT_POWER)
         )
-        house_sign = (
+        if has_separate_grid_mapping:
+            import_sign = (
+                -1
+                if self.options.get(CONF_GRID_IMPORT_POWER_SIGN) == GRID_SIGN_NEGATIVE_IMPORT
+                else 1
+            )
+            export_sign = (
+                -1
+                if self.options.get(CONF_GRID_EXPORT_POWER_SIGN) == GRID_SIGN_NEGATIVE_FLOW
+                else 1
+            )
+            grid_import_w = positive_power_w(
+                normalized.get(ROLE_GRID_IMPORT_POWER), import_sign
+            )
+            grid_export_w = positive_power_w(
+                normalized.get(ROLE_GRID_EXPORT_POWER), export_sign
+            )
+            grid_source = "separate_import_export_sensors"
+            if not self.entity_map.get(ROLE_GRID_IMPORT_POWER) or not self.entity_map.get(
+                ROLE_GRID_EXPORT_POWER
+            ):
+                grid_status = "incomplete_mapping"
+            elif grid_import_w is None or grid_export_w is None:
+                grid_status = "invalid_or_stale_separate_grid_sensor"
+            else:
+                grid_status = "ok"
+            grid_power_signed_w = (
+                grid_import_w - grid_export_w
+                if grid_import_w is not None and grid_export_w is not None
+                else None
+            )
+        else:
+            legacy_sign = (
+                -1
+                if self.options.get(CONF_GRID_POWER_SIGN) == GRID_SIGN_NEGATIVE_IMPORT
+                else 1
+            )
+            legacy_raw_w = normalized.get(ROLE_GRID_POWER)
+            legacy_signed_w = (
+                legacy_raw_w * legacy_sign if legacy_raw_w is not None else None
+            )
+            grid_import_w = (
+                max(0.0, legacy_signed_w) if legacy_signed_w is not None else None
+            )
+            grid_export_w = (
+                max(0.0, -legacy_signed_w) if legacy_signed_w is not None else None
+            )
+            grid_power_signed_w = legacy_signed_w
+            grid_source = "legacy_signed_grid_sensor"
+            grid_status = diagnostics.get(ROLE_GRID_POWER, {}).get("status", "unmapped")
+
+        battery_sign = (
             -1
-            if self.options.get(CONF_HOUSE_LOAD_POWER_SIGN) == HOUSE_LOAD_SIGN_NEGATIVE
+            if self.options.get(CONF_BATTERY_POWER_SIGN) == BATTERY_SIGN_NEGATIVE_CHARGING
             else 1
         )
         ev_sign = (
@@ -286,31 +344,67 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             if self.options.get(CONF_EV_CHARGING_POWER_SIGN) == HOUSE_LOAD_SIGN_NEGATIVE
             else 1
         )
-        battery_sign = (
-            -1
-            if self.options.get(CONF_BATTERY_POWER_SIGN) == BATTERY_SIGN_NEGATIVE_CHARGING
-            else 1
-        )
 
-        grid_import_w = import_power_w(normalized[ROLE_GRID_POWER], grid_sign)
-        house_load_w = positive_power_w(normalized[ROLE_HOUSE_LOAD_POWER], house_sign)
-        ev_charging_w = positive_power_w(normalized[ROLE_EV_CHARGING_POWER], ev_sign)
         battery_power_w = (
-            normalized[ROLE_BATTERY_POWER] * battery_sign
-            if normalized[ROLE_BATTERY_POWER] is not None
+            normalized.get(ROLE_BATTERY_POWER) * battery_sign
+            if normalized.get(ROLE_BATTERY_POWER) is not None
             else None
         )
-        battery_soc = normalized[ROLE_BATTERY_SOC]
-        ev_soc = normalized[ROLE_EV_SOC]
-        pv_power_w = normalized[ROLE_PV_POWER]
+        battery_soc = normalized.get(ROLE_BATTERY_SOC)
+        ev_soc = normalized.get(ROLE_EV_SOC)
+        ev_charging_w = positive_power_w(normalized.get(ROLE_EV_CHARGING_POWER), ev_sign)
+        pv_power_w = normalized.get(ROLE_PV_POWER)
+
+        include_battery_flow = bool(
+            self.options.get(
+                CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
+                DEFAULTS[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW],
+            )
+        )
+        house_load_w = derive_house_load_power_w(
+            inverter_power_w=pv_power_w,
+            grid_import_power_w=grid_import_w,
+            grid_export_power_w=grid_export_w,
+            battery_power_w=battery_power_w,
+            include_battery_flow=include_battery_flow,
+        )
+        if house_load_w is not None:
+            house_load_status = "derived"
+        elif include_battery_flow and battery_power_w is None:
+            house_load_status = "waiting_for_battery_power"
+        elif pv_power_w is None or grid_import_w is None or grid_export_w is None:
+            house_load_status = "waiting_for_inverter_or_grid_flow"
+        else:
+            house_load_status = "invalid_energy_balance"
+        diagnostics[ROLE_HOUSE_LOAD_POWER] = {
+            "entity_id": None,
+            "status": house_load_status,
+            "calculation": (
+                "inverter_power + grid_import - grid_export - signed_battery_power"
+                if include_battery_flow
+                else "inverter_power + grid_import - grid_export"
+            ),
+            "inputs": {
+                "inverter_power_entity": self.entity_map.get(ROLE_PV_POWER),
+                "grid_import_entity": (
+                    self.entity_map.get(ROLE_GRID_IMPORT_POWER)
+                    or self.entity_map.get(ROLE_GRID_POWER)
+                ),
+                "grid_export_entity": (
+                    self.entity_map.get(ROLE_GRID_EXPORT_POWER)
+                    or self.entity_map.get(ROLE_GRID_POWER)
+                ),
+                "battery_power_entity": self.entity_map.get(ROLE_BATTERY_POWER)
+                if include_battery_flow
+                else None,
+            },
+        }
 
         house_base_load_w = house_load_w
         if self.options.get(
             CONF_HOUSE_LOAD_INCLUDES_EV,
             DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
         ):
-            # Do not train on a mixed household-load series when the EV channel
-            # is unavailable: the EV component cannot be removed reliably.
             if house_load_w is None or ev_charging_w is None:
                 house_base_load_w = None
             else:
@@ -327,7 +421,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "pv_power_w": pv_power_w,
                     "ev_charging_power_w": ev_charging_w,
                     "battery_soc_pct": battery_soc,
-                    "normalization_version": 2,
+                    "normalization_version": 3,
                 }
             )
             self._last_learning_sample = now.timestamp()
@@ -350,12 +444,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 intervals_for_month.append({**interval, "month_key": month_key})
         peak = monthly_peak_kw(intervals_for_month, month_key)
 
-        # Pre-0.3.0 learning samples may contain an unnormalised signed load.
-        # Keep them for audit/history, but never mix them into the new learner.
+        # Earlier releases stored samples with a mapped/signed household-load
+        # source. Do not mix those observations with the new energy-balance model.
         clean_samples = [
             sample
             for sample in self.history.samples
-            if sample.get("normalization_version") == 2
+            if sample.get("normalization_version") == 3
         ]
         forecasts = predict_hourly_load(
             clean_samples,
@@ -389,18 +483,24 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         )
 
         mapped_count = sum(bool(entity_id) for entity_id in self.entity_map.values())
-        healthy_count = sum(
-            item.get("status") == "ok" for item in diagnostics.values()
-            if item.get("entity_id")
-        )
-        issue_count = sum(
-            item.get("status") != "ok" for item in diagnostics.values()
-            if item.get("entity_id")
-        )
-        grid_status = diagnostics.get(ROLE_GRID_POWER, {}).get("status", "unmapped")
+        mapped_diagnostics = [
+            item for item in diagnostics.values() if item.get("entity_id")
+        ]
+        healthy_count = sum(item.get("status") == "ok" for item in mapped_diagnostics)
+        issue_count = sum(item.get("status") != "ok" for item in mapped_diagnostics)
+
         if grid_status == "ok":
-            setup_status = "ready_for_monitoring"
-            data_quality_status = "warning" if issue_count else "good"
+            if house_load_status == "derived":
+                setup_status = "ready_for_monitoring"
+            elif house_load_status == "waiting_for_battery_power":
+                setup_status = "grid_ready_waiting_for_battery_power"
+            elif house_load_status == "invalid_energy_balance":
+                setup_status = "house_load_balance_invalid"
+            else:
+                setup_status = "grid_ready_waiting_for_inverter"
+            data_quality_status = (
+                "warning" if issue_count or house_load_status != "derived" else "good"
+            )
         else:
             setup_status = (
                 "grid_sensor_not_mapped"
@@ -422,6 +522,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             role: diagnostics.get(role, {}).get("status") == "ok"
             for role in ENTITY_ROLES
         }
+        available[ROLE_HOUSE_LOAD_POWER] = house_load_w is not None
 
         return {
             "updated_at": now.isoformat(),
@@ -440,10 +541,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "optimizer_status": optimizer_status,
             "raw": raw,
             "units": units,
-            "grid_power_w": normalized[ROLE_GRID_POWER],
+            "grid_power_w": grid_power_signed_w,
             "grid_import_power_w": grid_import_w,
+            "grid_export_power_w": grid_export_w,
+            "grid_power_source": grid_source,
             "pv_power_w": pv_power_w,
-            "pv_energy_total_kwh": normalized[ROLE_PV_ENERGY_TOTAL],
+            "pv_energy_total_kwh": normalized.get(ROLE_PV_ENERGY_TOTAL),
             "house_load_power_w": house_load_w,
             "house_base_load_power_w": house_base_load_w,
             "battery_soc_pct": battery_soc,
@@ -456,8 +559,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             ),
             "ev_soc_pct": ev_soc,
             "ev_charging_power_w": ev_charging_w,
-            "pv_forecast_today_kwh": normalized[ROLE_PV_FORECAST_TODAY],
-            "pv_forecast_tomorrow_kwh": normalized[ROLE_PV_FORECAST_TOMORROW],
+            "pv_forecast_today_kwh": normalized.get(ROLE_PV_FORECAST_TODAY),
+            "pv_forecast_tomorrow_kwh": normalized.get(ROLE_PV_FORECAST_TOMORROW),
             "current_quarter_import_kw": self.history.current_average_kw(),
             "monthly_peak_import_kw": peak,
             "learned_house_load_next_hour_w": next_hour,
@@ -470,4 +573,5 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "last_action": recommendation.get("action"),
             "last_action_reason": recommendation.get("reason"),
             "setup_status": setup_status,
+            "grid_status": grid_status,
         }

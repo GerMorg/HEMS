@@ -10,11 +10,11 @@
 
 ## Data flow
 
-1. Explicit Options-UI mappings are authoritative. Heuristic sensor discovery is suggestions-only and is used at runtime only after the user opts in.
+1. Explicit Options-UI mappings are authoritative. Heuristic sensor discovery is suggestions-only and is used at runtime only after the user opts in. Grid import and export are mapped independently; the former signed net-grid mapping remains a migration fallback.
 2. The coordinator reads mapped entities every 15 seconds, records source unit and age, and rejects unavailable, stale, non-numeric, unsupported-unit and out-of-range values. Invalid values remain null rather than becoming zero.
-3. Grid power is normalized to import-only watts; household load and EV power are normalized to positive consumption; battery power is normalized to positive charging and negative discharging. Each direction is independently configurable.
+3. Grid import and export are normalized independently to positive watts. The signed net grid sensor is calculated as import minus export (or read from the legacy signed meter). Inverter AC production is normalized to positive watts; battery power is normalized to positive charging and negative discharging.
 4. Live import readings are accumulated into UTC-aligned 15-minute buckets. Completed HEMS-observed buckets require sufficient coverage, at least 15 samples and no material sampling gap.
-5. Every five minutes, a compact household-load/PV sample is retained locally. EV charging can be excluded from the household base-load training data when the mapped house-load sensor includes it.
+5. Household demand is derived as inverter production + grid import - grid export. An optional battery-flow correction subtracts battery charging and adds battery discharging when the inverter channel is a PV-generation measurement upstream of battery flow. Every five minutes, a compact calculated household-load/PV sample is retained locally; EV charging can be subtracted from the base-load training series.
 6. The household learner predicts quarter-hour demand from same-weekday/time analogues, with weekday/weekend and all-days fallbacks, a 21-day recency half-life, a capped recent-level adjustment and an explicit confidence/warm-up status.
 7. For PV forecasts, HEMS prefers the local Helios Forecast service in Auto mode when available. Otherwise it queries GeoSphere Austria's C-LAEF AlpeAdria weather endpoint using the configured latitude/longitude.
 8. GeoSphere irradiance and temperature are converted to AC-side PV estimates for up to two roof planes. The model includes solar position, irradiance transposition, NOCT module temperature, temperature derating, system losses and optional inverter clipping.
@@ -25,7 +25,7 @@
 
 - Monitor and Shadow are the only available operating modes.
 - Unknown/unavailable values remain null; they are not silently interpreted as zero.
-- Missing, stale, incorrectly typed or implausible grid telemetry disables peak recommendations. Per-role source diagnostics are exposed in sensor attributes.
+- Missing, stale, incorrectly typed or implausible grid telemetry disables peak recommendations. Household demand remains unavailable until inverter production and both grid flows are valid. Per-role source diagnostics and the derived calculation inputs are exposed in sensor attributes.
 - A configured grid reference is a planning input. It is not proof of the connection's legal or tariff capacity.
 - A future control release must include stale-data guards, write ownership, actuator bounds, command acknowledgement, manual override and watchdog/fallback behavior.
 - Fronius backup switching and native inverter protection remain outside HEMS control.

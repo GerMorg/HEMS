@@ -76,6 +76,39 @@ def import_power_w(raw_grid_power_w: float | None, sign: int = 1) -> float | Non
     return positive_power_w(raw_grid_power_w, sign)
 
 
+def derive_house_load_power_w(
+    *,
+    inverter_power_w: float | None,
+    grid_import_power_w: float | None,
+    grid_export_power_w: float | None,
+    battery_power_w: float | None = None,
+    include_battery_flow: bool = False,
+    negative_tolerance_w: float = 50.0,
+) -> float | None:
+    """Derive house demand from inverter generation and separate grid flows.
+
+    The default balance is inverter AC/PV generation + grid import - grid export.
+    When requested, signed battery power is also removed: positive means charging,
+    negative means discharging. Invalid/missing inputs are not treated as zero.
+    """
+    required = (inverter_power_w, grid_import_power_w, grid_export_power_w)
+    if any(value is None for value in required):
+        return None
+    values = [float(value) for value in required]
+    if not all(isfinite(value) for value in values):
+        return None
+
+    house_load = values[0] + values[1] - values[2]
+    if include_battery_flow:
+        if battery_power_w is None or not isfinite(float(battery_power_w)):
+            return None
+        house_load -= float(battery_power_w)
+
+    if house_load < -abs(negative_tolerance_w):
+        return None
+    return max(0.0, house_load)
+
+
 def quarter_hour_start(timestamp: datetime) -> int:
     """Return the UTC epoch of the containing 15-minute interval."""
     return int(timestamp.timestamp() // 900) * 900

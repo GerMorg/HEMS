@@ -77,7 +77,11 @@ async def async_get_config_entry_diagnostics(
             ).get("sample_count", 0),
         },
         "snapshot_values": {
+            "grid_power_w": data.get("grid_power_w"),
             "grid_import_power_w": data.get("grid_import_power_w"),
+            "grid_export_power_w": data.get("grid_export_power_w"),
+            "grid_power_source": data.get("grid_power_source"),
+            "grid_status": data.get("grid_status"),
             "pv_power_w": data.get("pv_power_w"),
             "pv_energy_total_kwh": data.get("pv_energy_total_kwh"),
             "house_load_power_w": data.get("house_load_power_w"),

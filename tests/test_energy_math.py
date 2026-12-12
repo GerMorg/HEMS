@@ -4,6 +4,7 @@ import pytest
 
 from custom_components.home_energy_manager.hem_core.energy import (
     average_power_kw,
+    derive_house_load_power_w,
     import_power_w,
     monthly_peak_kw,
     positive_power_w,
@@ -47,6 +48,59 @@ def test_import_sign_conventions() -> None:
     assert import_power_w(-4000, 1) == 0
     with pytest.raises(ValueError):
         import_power_w(100, 0)
+
+
+def test_house_load_is_derived_from_inverter_and_separate_grid_flows() -> None:
+    assert (
+        derive_house_load_power_w(
+            inverter_power_w=4200,
+            grid_import_power_w=1800,
+            grid_export_power_w=300,
+        )
+        == 5700
+    )
+
+
+def test_house_load_battery_adjustment_handles_charge_and_discharge() -> None:
+    assert (
+        derive_house_load_power_w(
+            inverter_power_w=4200,
+            grid_import_power_w=1800,
+            grid_export_power_w=300,
+            battery_power_w=700,
+            include_battery_flow=True,
+        )
+        == 5000
+    )
+    assert (
+        derive_house_load_power_w(
+            inverter_power_w=4200,
+            grid_import_power_w=1800,
+            grid_export_power_w=300,
+            battery_power_w=-500,
+            include_battery_flow=True,
+        )
+        == 6200
+    )
+
+
+def test_house_load_does_not_assume_missing_inputs_are_zero() -> None:
+    assert (
+        derive_house_load_power_w(
+            inverter_power_w=4200,
+            grid_import_power_w=None,
+            grid_export_power_w=300,
+        )
+        is None
+    )
+    assert (
+        derive_house_load_power_w(
+            inverter_power_w=4200,
+            grid_import_power_w=0,
+            grid_export_power_w=5000,
+        )
+        is None
+    )
 
 
 def test_quarter_hour_bucket_is_utc_aligned() -> None:

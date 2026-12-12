@@ -10,6 +10,8 @@ from .const import (
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
     ROLE_EV_SOC,
+    ROLE_GRID_EXPORT_POWER,
+    ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
     ROLE_PV_ENERGY_TOTAL,
     ROLE_PV_POWER,
@@ -63,7 +65,15 @@ def get_installation_status(hass: HomeAssistant) -> dict[str, Any]:
         },
         "fronius": {
             "installed": fronius_installed,
-            "mapped_grid_power": bool(discovered.get(ROLE_GRID_POWER)),
+            "mapped_grid_power": bool(
+                discovered.get(ROLE_GRID_POWER)
+                or (
+                    discovered.get(ROLE_GRID_IMPORT_POWER)
+                    and discovered.get(ROLE_GRID_EXPORT_POWER)
+                )
+            ),
+            "mapped_grid_import": bool(discovered.get(ROLE_GRID_IMPORT_POWER)),
+            "mapped_grid_export": bool(discovered.get(ROLE_GRID_EXPORT_POWER)),
             "mapped_pv_power": bool(discovered.get(ROLE_PV_POWER)),
             "mapped_battery_soc": bool(discovered.get(ROLE_BATTERY_SOC)),
             "status": "detected" if fronius_installed else "not_detected",
