@@ -65,7 +65,13 @@ def get_installation_status(hass: HomeAssistant) -> dict[str, Any]:
         },
         "fronius": {
             "installed": fronius_installed,
-            "mapped_grid_power": bool(discovered.get(ROLE_GRID_POWER) or (discovered.get(ROLE_GRID_IMPORT_POWER) and discovered.get(ROLE_GRID_EXPORT_POWER))),
+            "mapped_grid_power": bool(
+                discovered.get(ROLE_GRID_POWER)
+                or (
+                    discovered.get(ROLE_GRID_IMPORT_POWER)
+                    and discovered.get(ROLE_GRID_EXPORT_POWER)
+                )
+            ),
             "mapped_grid_import": bool(discovered.get(ROLE_GRID_IMPORT_POWER)),
             "mapped_grid_export": bool(discovered.get(ROLE_GRID_EXPORT_POWER)),
             "mapped_pv_power": bool(discovered.get(ROLE_PV_POWER)),
