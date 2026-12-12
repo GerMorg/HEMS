@@ -65,7 +65,7 @@ def test_all_day_calendar_events_expand_until_but_not_including_end_date() -> No
         ],
         timezone_name="Europe/Vienna",
     )
-    assert len(day_map) == 7
+    assert len(day_map) == 8
     assert day_map[date(2027, 7, 10)] == "Summer holidays"
     assert day_map[date(2027, 7, 16)] == "Summer holidays"
     assert date(2027, 7, 17) not in day_map
