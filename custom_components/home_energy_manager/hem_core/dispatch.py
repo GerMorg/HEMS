@@ -1,0 +1,366 @@
+"""Conservative 24-hour battery dispatch planner used only for Shadow estimates.
+
+This module is deliberately independent of Home Assistant and never sends commands.
+It solves a small deterministic dynamic-programming problem in 15-minute steps.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from math import ceil, floor, isfinite, sqrt
+from typing import Any
+
+HORIZON_SLOTS = 96
+SLOT_HOURS = 0.25
+MAX_BATTERY_STATE_BINS = 400
+MIN_BATTERY_STATE_BINS = 20
+
+
+def _parse_aware(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else None
+    if not isinstance(value, str):
+        return None
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return result if result.tzinfo is not None else None
+
+
+def _finite_nonnegative(value: Any) -> float | None:
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if isfinite(result) and result >= 0 else None
+
+
+def _validate_profile(
+    profile: list[dict[str, Any]], *, name: str
+) -> tuple[list[datetime], list[float]] | dict[str, Any]:
+    if len(profile) != HORIZON_SLOTS:
+        return {
+            "status": f"insufficient_{name}_forecast",
+            "reason": f"{name.capitalize()} forecast must contain 96 quarter-hour values.",
+        }
+    timestamps: list[datetime] = []
+    values: list[float] = []
+    for index, item in enumerate(profile):
+        stamp = _parse_aware(item.get("datetime"))
+        watts = _finite_nonnegative(item.get("watts"))
+        if stamp is None or watts is None:
+            return {
+                "status": f"invalid_{name}_forecast",
+                "reason": f"{name.capitalize()} forecast slot {index + 1} is missing or invalid.",
+            }
+        timestamps.append(stamp)
+        values.append(watts)
+    return timestamps, values
+
+
+def optimize_battery_dispatch(
+    load_profile: list[dict[str, Any]],
+    pv_profile: list[dict[str, Any]],
+    *,
+    battery_soc_pct: float | None,
+    battery_capacity_kwh: float,
+    max_charge_kw: float,
+    max_discharge_kw: float,
+    reserve_soc_pct: float,
+    round_trip_efficiency_pct: float,
+    import_price_eur_kwh: float,
+    export_price_eur_kwh: float,
+    variable_grid_fee_eur_kwh: float = 0.0,
+    battery_wear_cost_eur_kwh: float = 0.0,
+    min_learning_confidence_pct: float = 40.0,
+) -> dict[str, Any]:
+    """Estimate a minimum-cost 24-hour battery schedule with no device actuation.
+
+    Prices are constant across the horizon in this first model. Import price
+    must be the all-in supplier energy price; variable grid charges can be
+    entered separately. Wear cost is charged per kWh of battery-side throughput.
+    Terminal SoC cannot fall below the initial SoC, preventing the planner from
+    treating stored energy at the start of the horizon as free energy.
+    """
+    load_valid = _validate_profile(load_profile, name="load")
+    if isinstance(load_valid, dict):
+        return load_valid
+    pv_valid = _validate_profile(pv_profile, name="pv")
+    if isinstance(pv_valid, dict):
+        return pv_valid
+
+    load_times, load_watts = load_valid
+    pv_times, pv_watts = pv_valid
+    for index, (load_time, pv_time) in enumerate(zip(load_times, pv_times, strict=True)):
+        if abs((load_time - pv_time).total_seconds()) > 60:
+            return {
+                "status": "forecast_time_mismatch",
+                "reason": f"Load and PV forecasts do not align in slot {index + 1}.",
+            }
+
+    confidence_values = []
+    for item in load_profile:
+        confidence = _finite_nonnegative(item.get("confidence_pct"))
+        if confidence is None or confidence > 100:
+            return {
+                "status": "invalid_load_confidence",
+                "reason": "The load forecast contains an invalid confidence value.",
+            }
+        confidence_values.append(confidence)
+    min_confidence = min(confidence_values)
+    if min_confidence < min_learning_confidence_pct:
+        return {
+            "status": "learning_warming_up",
+            "reason": (
+                "The learned household-load forecast is not sufficiently established "
+                "for an economic dispatch estimate."
+            ),
+            "minimum_learning_confidence_pct": round(min_confidence, 1),
+        }
+
+    soc = _finite_nonnegative(battery_soc_pct)
+    capacity = _finite_nonnegative(battery_capacity_kwh)
+    charge_limit = _finite_nonnegative(max_charge_kw)
+    discharge_limit = _finite_nonnegative(max_discharge_kw)
+    reserve = _finite_nonnegative(reserve_soc_pct)
+    efficiency = _finite_nonnegative(round_trip_efficiency_pct)
+    import_price = _finite_nonnegative(import_price_eur_kwh)
+    export_price = _finite_nonnegative(export_price_eur_kwh)
+    grid_fee = _finite_nonnegative(variable_grid_fee_eur_kwh)
+    wear_cost = _finite_nonnegative(battery_wear_cost_eur_kwh)
+
+    if soc is None or soc > 100:
+        return {"status": "battery_soc_unavailable", "reason": "A valid battery SoC is required."}
+    if capacity is None or not 0.1 <= capacity <= 100:
+        return {"status": "battery_capacity_not_configured", "reason": "Configure battery usable capacity between 0.1 and 100 kWh."}
+    if charge_limit is None or not 0.1 <= charge_limit <= 50:
+        return {"status": "battery_charge_limit_not_configured", "reason": "Configure the battery's permitted AC charge power."}
+    if discharge_limit is None or not 0.1 <= discharge_limit <= 50:
+        return {"status": "battery_discharge_limit_not_configured", "reason": "Configure the battery's permitted AC discharge power."}
+    if reserve is None or reserve > 80 or reserve > soc:
+        return {"status": "invalid_battery_reserve", "reason": "The soft HEMS reserve must be between 0% and 80% and not exceed current SoC."}
+    if efficiency is None or not 60 <= efficiency <= 100:
+        return {"status": "invalid_battery_efficiency", "reason": "Round-trip efficiency must be between 60% and 100%."}
+    if import_price is None or import_price <= 0:
+        return {"status": "import_price_not_configured", "reason": "Configure the all-in variable import energy price above zero."}
+    if export_price is None or grid_fee is None or wear_cost is None:
+        return {"status": "invalid_tariff", "reason": "Tariff and battery wear costs must be finite non-negative values."}
+    if export_price > 2 or import_price > 2 or grid_fee > 1 or wear_cost > 1:
+        return {"status": "tariff_out_of_range", "reason": "One or more price inputs exceed the supported plausibility range."}
+
+    charge_efficiency = sqrt(efficiency / 100.0)
+    discharge_efficiency = charge_efficiency
+    state_bins = max(
+        MIN_BATTERY_STATE_BINS,
+        min(MAX_BATTERY_STATE_BINS, ceil(capacity / 0.25)),
+    )
+    state_step_kwh = capacity / state_bins
+    initial_bin = round((soc / 100.0 * capacity) / state_step_kwh)
+    initial_bin = max(0, min(state_bins, initial_bin))
+    reserve_bin = ceil((reserve / 100.0 * capacity) / state_step_kwh)
+
+    max_charge_bins = floor(
+        charge_limit * SLOT_HOURS * charge_efficiency / state_step_kwh + 1e-9
+    )
+    max_discharge_bins = floor(
+        discharge_limit * SLOT_HOURS / discharge_efficiency / state_step_kwh + 1e-9
+    )
+    max_charge_bins = max(0, max_charge_bins)
+    max_discharge_bins = max(0, max_discharge_bins)
+
+    all_in_import_price = import_price + grid_fee
+    baseline_cost = 0.0
+    baseline_import_kwh = 0.0
+    baseline_export_kwh = 0.0
+    for load_w, pv_w in zip(load_watts, pv_watts, strict=True):
+        net_kwh = (load_w - pv_w) * SLOT_HOURS / 1000.0
+        imported = max(0.0, net_kwh)
+        exported = max(0.0, -net_kwh)
+        baseline_import_kwh += imported
+        baseline_export_kwh += exported
+        baseline_cost += imported * all_in_import_price - exported * export_price
+
+    # Dynamic programming: every state is stored battery energy in a 15-minute step.
+    infinity = float("inf")
+    costs = [infinity] * (state_bins + 1)
+    costs[initial_bin] = 0.0
+    parents: list[list[int]] = []
+
+    for load_w, pv_w in zip(load_watts, pv_watts, strict=True):
+        next_costs = [infinity] * (state_bins + 1)
+        parent_for_state = [-1] * (state_bins + 1)
+        base_net_kwh = (load_w - pv_w) * SLOT_HOURS / 1000.0
+        for current_bin, accumulated_cost in enumerate(costs):
+            if not isfinite(accumulated_cost):
+                continue
+            low_bin = max(reserve_bin, current_bin - max_discharge_bins)
+            high_bin = min(state_bins, current_bin + max_charge_bins)
+            for next_bin in range(low_bin, high_bin + 1):
+                battery_delta_kwh = (next_bin - current_bin) * state_step_kwh
+                if battery_delta_kwh > 0:
+                    charge_from_bus_kwh = battery_delta_kwh / charge_efficiency
+                    discharge_to_bus_kwh = 0.0
+                elif battery_delta_kwh < 0:
+                    charge_from_bus_kwh = 0.0
+                    discharge_to_bus_kwh = -battery_delta_kwh * discharge_efficiency
+                else:
+                    charge_from_bus_kwh = 0.0
+                    discharge_to_bus_kwh = 0.0
+
+                net_grid_kwh = (
+                    base_net_kwh + charge_from_bus_kwh - discharge_to_bus_kwh
+                )
+                imported = max(0.0, net_grid_kwh)
+                exported = max(0.0, -net_grid_kwh)
+                slot_cost = (
+                    imported * all_in_import_price
+                    - exported * export_price
+                    + abs(battery_delta_kwh) * wear_cost
+                )
+                candidate = accumulated_cost + slot_cost
+                if candidate < next_costs[next_bin]:
+                    next_costs[next_bin] = candidate
+                    parent_for_state[next_bin] = current_bin
+        costs = next_costs
+        parents.append(parent_for_state)
+
+    feasible_terminal_bins = [
+        index
+        for index, cost in enumerate(costs)
+        if isfinite(cost) and index >= initial_bin
+    ]
+    if not feasible_terminal_bins:
+        return {
+            "status": "no_feasible_schedule",
+            "reason": "No 24-hour battery schedule satisfies the configured reserve and terminal SoC constraints.",
+        }
+    terminal_bin = min(feasible_terminal_bins, key=lambda index: costs[index])
+    chosen_bins = [terminal_bin]
+    cursor = terminal_bin
+    for parent_for_state in reversed(parents):
+        cursor = parent_for_state[cursor]
+        if cursor < 0:
+            return {"status": "optimizer_path_error", "reason": "The dispatch path could not be reconstructed."}
+        chosen_bins.append(cursor)
+    chosen_bins.reverse()
+
+    slot_results: list[dict[str, Any]] = []
+    optimized_import_kwh = 0.0
+    optimized_export_kwh = 0.0
+    charge_bus_total = 0.0
+    discharge_bus_total = 0.0
+    battery_throughput = 0.0
+    total_wear_cost = 0.0
+    peak_import_kw = 0.0
+    for index, (load_w, pv_w) in enumerate(zip(load_watts, pv_watts, strict=True)):
+        delta = (chosen_bins[index + 1] - chosen_bins[index]) * state_step_kwh
+        charge_bus = delta / charge_efficiency if delta > 0 else 0.0
+        discharge_bus = -delta * discharge_efficiency if delta < 0 else 0.0
+        base_net = (load_w - pv_w) * SLOT_HOURS / 1000.0
+        net = base_net + charge_bus - discharge_bus
+        imported = max(0.0, net)
+        exported = max(0.0, -net)
+        optimized_import_kwh += imported
+        optimized_export_kwh += exported
+        charge_bus_total += charge_bus
+        discharge_bus_total += discharge_bus
+        battery_throughput += abs(delta)
+        slot_wear_cost = abs(delta) * wear_cost
+        total_wear_cost += slot_wear_cost
+        peak_import_kw = max(peak_import_kw, imported / SLOT_HOURS)
+        slot_results.append(
+            {
+                "datetime": load_times[index].isoformat(),
+                "battery_charge_power_w": round(charge_bus * 1000 / SLOT_HOURS, 1),
+                "battery_discharge_power_w": round(discharge_bus * 1000 / SLOT_HOURS, 1),
+                "grid_import_power_w": round(imported * 1000 / SLOT_HOURS, 1),
+                "grid_export_power_w": round(exported * 1000 / SLOT_HOURS, 1),
+                "soc_start_pct": round(chosen_bins[index] * state_step_kwh / capacity * 100, 1),
+                "soc_end_pct": round(chosen_bins[index + 1] * state_step_kwh / capacity * 100, 1),
+                "energy_cost_eur": round(
+                    imported * all_in_import_price - exported * export_price,
+                    5,
+                ),
+                "battery_wear_cost_eur": round(slot_wear_cost, 5),
+            }
+        )
+
+    optimized_energy_cost = (
+        optimized_import_kwh * all_in_import_price
+        - optimized_export_kwh * export_price
+    )
+    optimized_total_cost = optimized_energy_cost + total_wear_cost
+    hourly: list[dict[str, Any]] = []
+    for hour in range(24):
+        quarter_hours = slot_results[hour * 4 : hour * 4 + 4]
+        hourly.append(
+            {
+                "datetime": quarter_hours[0]["datetime"],
+                "grid_import_kwh": round(
+                    sum(item["grid_import_power_w"] for item in quarter_hours)
+                    * SLOT_HOURS
+                    / 1000.0,
+                    3,
+                ),
+                "grid_export_kwh": round(
+                    sum(item["grid_export_power_w"] for item in quarter_hours)
+                    * SLOT_HOURS
+                    / 1000.0,
+                    3,
+                ),
+                "battery_charge_power_w": round(
+                    sum(item["battery_charge_power_w"] for item in quarter_hours) / 4,
+                    1,
+                ),
+                "battery_discharge_power_w": round(
+                    sum(item["battery_discharge_power_w"] for item in quarter_hours) / 4,
+                    1,
+                ),
+                "soc_start_pct": quarter_hours[0]["soc_start_pct"],
+                "soc_end_pct": quarter_hours[-1]["soc_end_pct"],
+                "energy_cost_eur": round(
+                    sum(item["energy_cost_eur"] for item in quarter_hours), 4
+                ),
+            }
+        )
+
+    return {
+        "status": "ready",
+        "reason": "24-hour Shadow schedule calculated; no device commands were sent.",
+        "horizon_hours": 24,
+        "slot_minutes": 15,
+        "load_forecast_confidence_min_pct": round(min_confidence, 1),
+        "battery_soc_start_pct": round(soc, 1),
+        "battery_soc_end_pct": round(
+            chosen_bins[-1] * state_step_kwh / capacity * 100, 1
+        ),
+        "battery_reserve_soc_pct": round(reserve, 1),
+        "battery_charge_energy_kwh": round(charge_bus_total, 3),
+        "battery_discharge_energy_kwh": round(discharge_bus_total, 3),
+        "battery_throughput_kwh": round(battery_throughput, 3),
+        "battery_wear_cost_eur": round(total_wear_cost, 3),
+        "baseline_import_kwh": round(baseline_import_kwh, 3),
+        "baseline_export_kwh": round(baseline_export_kwh, 3),
+        "optimized_import_kwh": round(optimized_import_kwh, 3),
+        "optimized_export_kwh": round(optimized_export_kwh, 3),
+        "baseline_energy_cost_eur": round(baseline_cost, 3),
+        "optimized_energy_cost_eur": round(optimized_energy_cost, 3),
+        "optimized_total_cost_eur": round(optimized_total_cost, 3),
+        "estimated_savings_eur": round(baseline_cost - optimized_total_cost, 3),
+        "peak_grid_import_kw": round(peak_import_kw, 3),
+        "hourly_schedule": hourly,
+        "price_assumptions": {
+            "all_in_import_price_eur_kwh": round(import_price, 4),
+            "variable_grid_fee_eur_kwh": round(grid_fee, 4),
+            "export_compensation_eur_kwh": round(export_price, 4),
+            "battery_wear_cost_eur_kwh_throughput": round(wear_cost, 4),
+            "round_trip_efficiency_pct": round(efficiency, 1),
+        },
+        "model_limitations": [
+            "Constant energy prices over the 24-hour horizon; time-varying tariffs are not yet modelled.",
+            "No monthly capacity-charge or tax bracket optimization is included.",
+            "Load forecast P10/P90 are empirical historical ranges, not probability guarantees.",
+            "Forecast and battery constraints are planning inputs, not verified actuator limits.",
+        ],
+    }
