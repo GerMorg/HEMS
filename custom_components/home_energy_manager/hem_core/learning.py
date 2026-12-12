@@ -60,6 +60,7 @@ def _archive_training_rows(
     zone: ZoneInfo,
     retention_days: int,
     recent_days: set[str],
+    load_kind: str,
 ) -> list[tuple[datetime, float, str, bool]]:
     """Expand compact daily averages into one weighted observation per day/slot."""
     cutoff = now.timestamp() - max(1, retention_days) * 86400
@@ -78,9 +79,12 @@ def _archive_training_rows(
         for slot_index, values in enumerate(slots[:96]):
             if not isinstance(values, (list, tuple)) or len(values) < 2:
                 continue
+            value_index, count_index = (2, 3) if load_kind == "total" else (0, 1)
+            if len(values) <= count_index:
+                continue
             try:
-                total_w = float(values[0])
-                count = int(values[1])
+                total_w = float(values[value_index])
+                count = int(values[count_index])
             except (TypeError, ValueError, OverflowError):
                 continue
             if count <= 0 or not 0 <= total_w <= 100_000 * count:
@@ -104,6 +108,7 @@ def predict_quarter_hour_load(
     retention_days: int = RECENT_SAMPLE_RETENTION_DAYS,
     daily_profiles: list[dict[str, Any]] | None = None,
     region_code: str = "AT-12",
+    load_kind: str = "base",
 ) -> list[dict[str, Any]]:
     """Forecast 15-minute base load from detailed recent samples and compact history.
 
@@ -148,12 +153,15 @@ def predict_quarter_hour_load(
         recent_days.add(day_key)
         recent_rows.append((timestamp, value, day_key, False))
 
+    if load_kind not in {"base", "total"}:
+        raise ValueError("load_kind must be 'base' or 'total'")
     archived_rows = _archive_training_rows(
         daily_profiles or [],
         now=now,
         zone=zone,
         retention_days=ARCHIVE_PROFILE_RETENTION_DAYS,
         recent_days=recent_days,
+        load_kind=load_kind,
     )
     if not recent_rows and not archived_rows:
         return []
