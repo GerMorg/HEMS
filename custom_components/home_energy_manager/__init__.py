@@ -25,8 +25,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: HEMSConfigEntry) -> bool
 async def async_unload_entry(hass: HomeAssistant, entry: HEMSConfigEntry) -> bool:
     """Unload HEMS and persist its local history."""
     coordinator: HEMSCoordinator = hass.data[DOMAIN][entry.entry_id]
-    await coordinator.history.async_save(force=True)
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
+        await coordinator.async_shutdown()
+        await coordinator.history.async_save(force=True)
         hass.data[DOMAIN].pop(entry.entry_id)
+    else:
+        await coordinator.history.async_save(force=True)
     return unloaded

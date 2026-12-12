@@ -274,8 +274,10 @@ class PVForecastProvider:
         self.hass = hass
         self._helios_points: list[dict[str, Any]] = []
         self._helios_attempt = 0.0
+        self._helios_updated_at: str | None = None
         self._geosphere_points: dict[str, list[dict[str, Any]]] = {}
         self._geosphere_attempt: dict[str, float] = {}
+        self._geosphere_updated_at: dict[str, str] = {}
         self._last_status = "not_requested"
         self._last_error: str | None = None
 
@@ -291,6 +293,7 @@ class PVForecastProvider:
         if not self.hass.services.has_service("helios_forecast", "get_forecast"):
             self._last_error = "Helios Forecast service is not loaded."
             self._helios_points = []
+            self._helios_updated_at = None
             return []
 
         entries = self.hass.config_entries.async_entries("helios_forecast")
@@ -300,6 +303,7 @@ class PVForecastProvider:
                 "before HEMS can request a unique forecast."
             )
             self._helios_points = []
+            self._helios_updated_at = None
             return []
         service_data: dict[str, Any] = {}
         if len(entries) == 1:
@@ -316,14 +320,21 @@ class PVForecastProvider:
             self._last_error = (
                 None if self._helios_points else "Helios returned no forecast points."
             )
+            self._helios_updated_at = (
+                datetime.fromtimestamp(now_ts, UTC).isoformat()
+                if self._helios_points
+                else None
+            )
         except (TimeoutError, ValueError, RuntimeError) as err:
             _LOGGER.warning("Unable to read Helios Forecast: %s", err)
             self._last_error = f"Helios service failed: {err}"
             self._helios_points = []
+            self._helios_updated_at = None
         except Exception as err:  # noqa: BLE001 - custom integrations may return varied errors
             _LOGGER.warning("Helios Forecast request failed: %s", err)
             self._last_error = f"Helios service failed: {err}"
             self._helios_points = []
+            self._helios_updated_at = None
         return self._helios_points
 
     async def _async_geosphere_weather(
@@ -374,15 +385,20 @@ class PVForecastProvider:
             for point in points:
                 point["weather_model"] = model
             self._geosphere_points[model] = points
+            self._geosphere_updated_at[model] = datetime.fromtimestamp(
+                now_ts, UTC
+            ).isoformat()
             self._last_error = None
         except (TimeoutError, ValueError, OSError) as err:
             _LOGGER.warning("GeoSphere forecast %s unavailable: %s", model, err)
             self._last_error = f"GeoSphere request failed ({model}): {err}"
             self._geosphere_points[model] = []
+            self._geosphere_updated_at.pop(model, None)
         except Exception as err:  # noqa: BLE001 - aiohttp and provider errors vary
             _LOGGER.warning("GeoSphere forecast %s request failed: %s", model, err)
             self._last_error = f"GeoSphere request failed ({model}): {err}"
             self._geosphere_points[model] = []
+            self._geosphere_updated_at.pop(model, None)
         return self._geosphere_points[model]
 
     async def async_get_forecast(
@@ -405,15 +421,17 @@ class PVForecastProvider:
                     points, now=now, timezone_name=timezone_name
                 )
                 self._last_status = "helios_ready"
+                issued_at = _as_datetime(self._helios_updated_at) or now
                 return {
                     **details,
                     "pv_forecast_source": "helios_forecast",
                     "pv_forecast_status": self._last_status,
                     "pv_forecast_attribution": "Helios Forecast (local integration)",
                     "pv_forecast_error": None,
+                    "pv_forecast_retrieved_at": self._helios_updated_at,
                     "pv_forecast_verification_points": build_pv_verification_snapshots(
                         points,
-                        issued_at=now,
+                        issued_at=issued_at,
                         source="helios_forecast",
                     ),
                 }
@@ -507,6 +525,7 @@ class PVForecastProvider:
             point["model"] = source_name
         details = _integrate_forecast(pv_points, now=now, timezone_name=timezone_name)
         self._last_status = f"geosphere_{source_suffix}_fallback"
+        issued_at = _as_datetime(self._geosphere_updated_at.get(geosphere_model)) or now
         return {
             **details,
             "pv_forecast_source": source_name,
@@ -515,12 +534,19 @@ class PVForecastProvider:
                 "Weather data: GeoSphere Austria, C-LAEF AlpeAdria, CC BY 4.0"
             ),
             "pv_forecast_error": self._last_error,
+            "pv_forecast_retrieved_at": self._geosphere_updated_at.get(geosphere_model),
             "pv_forecast_verification_points": build_pv_verification_snapshots(
                 pv_points,
-                issued_at=now,
+                issued_at=issued_at,
                 source=source_name,
             ),
         }
+
+    def unavailable_result(self, error: Exception | str) -> dict[str, Any]:
+        """Build a safe unavailable result after an unexpected provider error."""
+        self._last_status = "provider_error"
+        self._last_error = str(error)[:500]
+        return self._empty_result()
 
     def _empty_result(self) -> dict[str, Any]:
         """Return a visibly unavailable result rather than synthetic forecast values."""
@@ -534,11 +560,13 @@ class PVForecastProvider:
             "pv_forecast_tomorrow_p10_kwh": None,
             "pv_forecast_tomorrow_p90_kwh": None,
             "pv_forecast_next_hour_w": None,
+            "pv_forecast_next_hour_coverage_pct": 0.0,
             "pv_forecast_points": 0,
             "pv_forecast_has_confidence_band": False,
             "pv_forecast_source": "unavailable",
             "pv_forecast_status": self._last_status,
             "pv_forecast_attribution": None,
             "pv_forecast_error": self._last_error,
+            "pv_forecast_retrieved_at": None,
             "pv_forecast_verification_points": [],
         }

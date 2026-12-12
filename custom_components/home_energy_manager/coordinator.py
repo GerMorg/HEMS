@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from math import isfinite
@@ -52,6 +53,7 @@ from .const import (
     UPDATE_INTERVAL_SECONDS,
 )
 from .discovery import discover_entities, resolve_entity_map
+from .forecast_provider import PVForecastProvider
 from .hem_core.energy import (
     derive_house_load_power_w,
     monthly_peak_kw,
@@ -61,7 +63,7 @@ from .hem_core.energy import (
     to_percent,
     to_watts,
 )
-from .hem_core.learning import predict_hourly_load
+from .hem_core.learning import predict_quarter_hour_load
 from .history import EnergyHistory
 
 _LOGGER = logging.getLogger(__name__)
@@ -219,6 +221,11 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.entry = entry
         self.options = dict(entry.options)
         self.history = EnergyHistory(hass, entry.entry_id)
+        self.forecast_provider = PVForecastProvider(hass)
+        self._pv_forecast_result = self.forecast_provider._empty_result()
+        self._pv_forecast_task: asyncio.Task | None = None
+        self._pv_forecast_generation = 0
+        self._last_pv_forecast_poll = 0.0
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
@@ -243,8 +250,67 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
 
     def update_options(self, options: dict) -> None:
         """Apply changed options without restarting the integration."""
-        self.options = dict(options)
+        updated_options = dict(options)
+        if updated_options != self.options:
+            self._pv_forecast_generation += 1
+            if self._pv_forecast_task is not None and not self._pv_forecast_task.done():
+                self._pv_forecast_task.cancel()
+            self._pv_forecast_task = None
+            self._last_pv_forecast_poll = 0.0
+            self._pv_forecast_result = self.forecast_provider._empty_result()
+            self.forecast_provider.reset_cache()
+        self.options = updated_options
         self.refresh_entity_map()
+
+    def _schedule_pv_forecast_refresh(
+        self, now: datetime, timezone_name: str
+    ) -> None:
+        """Schedule a cache-aware forecast poll without delaying live telemetry."""
+        if self._pv_forecast_task is not None and not self._pv_forecast_task.done():
+            return
+        if now.timestamp() - self._last_pv_forecast_poll < 60:
+            return
+        self._last_pv_forecast_poll = now.timestamp()
+        generation = self._pv_forecast_generation
+        self._pv_forecast_task = self.hass.async_create_task(
+            self._async_refresh_pv_forecast(now, timezone_name, generation)
+        )
+
+    async def _async_refresh_pv_forecast(
+        self,
+        now: datetime,
+        timezone_name: str,
+        generation: int,
+    ) -> None:
+        """Refresh PV forecast asynchronously and atomically publish a complete result."""
+        try:
+            result = await self.forecast_provider.async_get_forecast(
+                options=self.options,
+                now=now,
+                timezone_name=timezone_name,
+            )
+        except Exception as err:  # noqa: BLE001 - provider errors must not affect metering
+            _LOGGER.exception("PV forecast update failed; retaining live metering")
+            result = self.forecast_provider.unavailable_result(err)
+
+        if generation != self._pv_forecast_generation:
+            return
+        self._pv_forecast_result = result
+        snapshots = result.get("pv_forecast_verification_points", [])
+        if isinstance(snapshots, list) and snapshots:
+            self.history.record_pv_forecast_snapshots(snapshots)
+
+    async def async_shutdown(self) -> None:
+        """Cancel an outstanding forecast request when the config entry is unloaded."""
+        self._pv_forecast_generation += 1
+        task = self._pv_forecast_task
+        self._pv_forecast_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
     async def _async_update_data(self) -> dict:
         now = datetime.now(UTC)
@@ -434,13 +500,22 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             )
             self._last_learning_sample = now.timestamp()
 
-        await self.history.async_save()
-
         timezone_name = self.hass.config.time_zone or "UTC"
         try:
             zone = ZoneInfo(timezone_name)
         except (ZoneInfoNotFoundError, TypeError):
             zone = ZoneInfo("UTC")
+
+        # The metering coordinator never waits for a network forecast request.
+        # It publishes the last complete forecast and schedules refreshes separately.
+        pv_forecast = self._pv_forecast_result
+        newly_verified_forecasts = self.history.verify_pv_forecasts(now)
+        pv_forecast_metrics = self.history.pv_forecast_metrics()
+        verified_forecast_count = sum(
+            item.get("actual_w") is not None for item in self.history.pv_forecasts
+        )
+        await self.history.async_save()
+
         month_key = now.astimezone(zone).strftime("%Y-%m")
         intervals_for_month = []
         for interval in self.history.intervals:
@@ -459,13 +534,61 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             for sample in self.history.samples
             if sample.get("normalization_version") == 3
         ]
-        forecasts = predict_hourly_load(
-            clean_samples,
+        # A stored sample can be useful for PV verification even when the
+        # household-load balance was unavailable. Count/train only valid loads.
+        valid_learning_samples = []
+        for sample in clean_samples:
+            value = sample.get("house_load_w")
+            try:
+                numeric_value = float(value)
+            except (TypeError, ValueError):
+                continue
+            if value is not None and isfinite(numeric_value) and 0 <= numeric_value <= 100_000:
+                valid_learning_samples.append(sample)
+
+        quarter_hour_forecasts = predict_quarter_hour_load(
+            valid_learning_samples,
             now,
-            hours=24,
+            slots=4,
             timezone_name=timezone_name,
         )
-        next_hour = forecasts[0]["power_w"] if forecasts else None
+        if len(quarter_hour_forecasts) == 4:
+            next_hour = round(
+                sum(float(item["power_w"]) for item in quarter_hour_forecasts) / 4,
+                1,
+            )
+            next_hour_p10 = round(
+                sum(float(item["p10_w"]) for item in quarter_hour_forecasts) / 4,
+                1,
+            )
+            next_hour_p90 = round(
+                sum(float(item["p90_w"]) for item in quarter_hour_forecasts) / 4,
+                1,
+            )
+            learning_confidence = round(
+                min(float(item["confidence_pct"]) for item in quarter_hour_forecasts),
+                1,
+            )
+            learning_support_days = min(
+                int(item["support_days"]) for item in quarter_hour_forecasts
+            )
+            statuses = {str(item["status"]) for item in quarter_hour_forecasts}
+            if statuses == {"established"}:
+                learning_status = "established"
+            elif "warming_up" in statuses:
+                learning_status = "warming_up"
+            else:
+                learning_status = "learning"
+            sources = {str(item["source"]) for item in quarter_hour_forecasts}
+            learning_source = next(iter(sources)) if len(sources) == 1 else "mixed_sources"
+        else:
+            next_hour = None
+            next_hour_p10 = None
+            next_hour_p90 = None
+            learning_confidence = None
+            learning_support_days = 0
+            learning_status = "warming_up"
+            learning_source = None
 
         grid_limit = float(
             self.options.get(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
@@ -532,6 +655,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         }
         available[ROLE_HOUSE_LOAD_POWER] = house_load_w is not None
 
+        self._schedule_pv_forecast_refresh(now, timezone_name)
+
         return {
             "updated_at": now.isoformat(),
             "update_count": self._update_count,
@@ -567,12 +692,46 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             ),
             "ev_soc_pct": ev_soc,
             "ev_charging_power_w": ev_charging_w,
+            # Keep mapped external forecasts separate from the HEMS PV model.
             "pv_forecast_today_kwh": normalized.get(ROLE_PV_FORECAST_TODAY),
             "pv_forecast_tomorrow_kwh": normalized.get(ROLE_PV_FORECAST_TOMORROW),
+            "pv_model_forecast_today_kwh": pv_forecast.get("pv_forecast_today_kwh"),
+            "pv_model_forecast_tomorrow_kwh": pv_forecast.get("pv_forecast_tomorrow_kwh"),
+            "pv_model_forecast_today_p10_kwh": pv_forecast.get("pv_forecast_today_p10_kwh"),
+            "pv_model_forecast_today_p90_kwh": pv_forecast.get("pv_forecast_today_p90_kwh"),
+            "pv_model_forecast_tomorrow_p10_kwh": pv_forecast.get("pv_forecast_tomorrow_p10_kwh"),
+            "pv_model_forecast_tomorrow_p90_kwh": pv_forecast.get("pv_forecast_tomorrow_p90_kwh"),
+            "pv_forecast_today_coverage_pct": pv_forecast.get("pv_forecast_today_coverage_pct"),
+            "pv_forecast_tomorrow_coverage_pct": pv_forecast.get(
+                "pv_forecast_tomorrow_coverage_pct"
+            ),
+            "pv_forecast_next_hour_w": pv_forecast.get("pv_forecast_next_hour_w"),
+            "pv_forecast_next_hour_coverage_pct": pv_forecast.get(
+                "pv_forecast_next_hour_coverage_pct"
+            ),
+            "pv_forecast_source": pv_forecast.get("pv_forecast_source", "unavailable"),
+            "pv_forecast_status": pv_forecast.get("pv_forecast_status", "unavailable"),
+            "pv_forecast_attribution": pv_forecast.get("pv_forecast_attribution"),
+            "pv_forecast_error": pv_forecast.get("pv_forecast_error"),
+            "pv_forecast_points": pv_forecast.get("pv_forecast_points", 0),
+            "pv_forecast_has_confidence_band": pv_forecast.get(
+                "pv_forecast_has_confidence_band", False
+            ),
+            "pv_forecast_retrieved_at": pv_forecast.get("pv_forecast_retrieved_at"),
+            "pv_forecast_evaluated_at": now.isoformat(),
+            "pv_forecast_verified_count": verified_forecast_count,
+            "pv_forecast_newly_verified_count": newly_verified_forecasts,
+            "pv_forecast_verification_metrics": pv_forecast_metrics,
             "current_quarter_import_kw": self.history.current_average_kw(),
             "monthly_peak_import_kw": peak,
             "learned_house_load_next_hour_w": next_hour,
-            "learned_samples": len(clean_samples),
+            "learned_house_load_next_hour_p10_w": next_hour_p10,
+            "learned_house_load_next_hour_p90_w": next_hour_p90,
+            "learning_confidence_pct": learning_confidence,
+            "learning_status": learning_status,
+            "learning_source": learning_source,
+            "learning_support_days": learning_support_days,
+            "learned_samples": len(valid_learning_samples),
             "completed_quarter_hours": len(self.history.intervals),
             "grid_limit_kw": grid_limit,
             "safety_margin_pct": margin,

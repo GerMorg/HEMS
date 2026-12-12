@@ -1,5 +1,14 @@
 # Development roadmap
 
+## v0.4.4 — Activate PV forecast runtime and strengthen learning diagnostics
+
+- [x] Connect the cache-aware Helios/GeoSphere provider to every coordinator cycle without coupling forecast failures to live metering.
+- [x] Expose calculated PV forecast values separately from user-mapped external forecast sensors.
+- [x] Publish forecast source, status, attribution, coverage, next-hour power and only genuinely available P10/P90 bands.
+- [x] Tie forecast-verification snapshots to stable source retrieval times to prevent repeated polls from creating duplicate samples.
+- [x] Verify stored forecasts against local PV measurements and expose source/lead-time accuracy metrics.
+- [x] Report only valid household-load observations as learning samples and expose next-hour empirical ranges, confidence and support days.
+
 ## v0.4.3 — Battery telemetry reliability
 
 - [x] Give battery power an independent freshness limit (default 15 minutes) so slower battery telemetry is not rejected by the 120-second grid/PV/EV threshold.
@@ -52,8 +61,8 @@
 - [x] Direct GeoSphere C-LAEF forecast ingestion with cached requests and deterministic fallback.
 - [x] Physics-based PV conversion with two roof-plane configurations and inverter constraints.
 - [x] Optional Helios Forecast service integration.
-- [x] Fixed-lead forecast snapshots and local PV measurement verification.
-- [x] MAE, RMSE, bias and WAPE metrics grouped by source and forecast horizon.
+- [x] Fixed-lead forecast snapshots and local PV measurement verification, now wired into the live coordinator.
+- [x] MAE, RMSE, bias and WAPE metrics grouped by source and forecast horizon, exposed as runtime sensor diagnostics.
 - [ ] Convert GeoSphere ensemble percentiles into calibrated PV P10/P50/P90 scenarios.
 - [ ] Add real-data residual calibration after sufficient verified samples.
 - [ ] Validate forecast values against the actual Fronius PV measurements and installation geometry.

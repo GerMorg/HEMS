@@ -6,6 +6,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import probatio
 from homeassistant.config_entries import OptionsFlowWithReload
@@ -23,10 +24,12 @@ from custom_components.home_energy_manager.const import (
     VERSION,
 )
 from custom_components.home_energy_manager.coordinator import (
+    HEMSCoordinator,
     _max_age_for_role,
     _normalise_value,
     _read_numeric_state,
 )
+from custom_components.home_energy_manager.sensor import SENSORS
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
 
@@ -376,3 +379,48 @@ def test_behavior_form_only_shows_relevant_grid_and_optional_sensor_settings() -
         assert "house_load_includes_ev_charger" in optional_sensors
 
     asyncio.run(verify_forms())
+
+
+def test_active_pv_forecast_and_learning_sensors_are_registered() -> None:
+    """The runtime model exposes forecast provenance and honest learning ranges."""
+    keys = {description.key for description in SENSORS}
+    assert {
+        "pv_model_forecast_today_kwh",
+        "pv_model_forecast_tomorrow_kwh",
+        "pv_model_forecast_today_p10_kwh",
+        "pv_model_forecast_today_p90_kwh",
+        "pv_forecast_next_hour_w",
+        "pv_forecast_today_coverage_pct",
+        "pv_forecast_status",
+        "pv_forecast_verified_count",
+        "learned_house_load_next_hour_p10_w",
+        "learned_house_load_next_hour_p90_w",
+        "learning_confidence_pct",
+        "learning_status",
+        "learning_support_days",
+    } <= keys
+
+
+def test_forecast_refresh_is_scheduled_without_waiting_for_provider() -> None:
+    """The 15-second metering loop only schedules one background provider task."""
+    async def exercise() -> None:
+        coordinator = HEMSCoordinator.__new__(HEMSCoordinator)
+        coordinator.hass = SimpleNamespace(async_create_task=asyncio.create_task)
+        coordinator._pv_forecast_task = None
+        coordinator._pv_forecast_generation = 0
+        coordinator._last_pv_forecast_poll = 0.0
+        coordinator._async_refresh_pv_forecast = AsyncMock()
+        now = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+
+        coordinator._schedule_pv_forecast_refresh(now, "UTC")
+        first_task = coordinator._pv_forecast_task
+        assert first_task is not None
+        coordinator._schedule_pv_forecast_refresh(
+            now + timedelta(seconds=15), "UTC"
+        )
+        assert coordinator._pv_forecast_task is first_task
+
+        await first_task
+        await coordinator.async_shutdown()
+
+    asyncio.run(exercise())
