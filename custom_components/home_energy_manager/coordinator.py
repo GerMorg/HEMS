@@ -9,15 +9,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
-from .hem_core.energy import (
-    import_power_w,
-    monthly_peak_kw,
-    shadow_peak_recommendation,
-    to_percent,
-    to_watts,
-)
-from .hem_core.learning import predict_hourly_load
-
 from .const import (
     CONF_GRID_LIMIT_KW,
     CONF_GRID_POWER_SIGN,
@@ -41,6 +32,14 @@ from .const import (
     UPDATE_INTERVAL_SECONDS,
 )
 from .discovery import discover_entities
+from .hem_core.energy import (
+    import_power_w,
+    monthly_peak_kw,
+    shadow_peak_recommendation,
+    to_percent,
+    to_watts,
+)
+from .hem_core.learning import predict_hourly_load
 from .history import EnergyHistory
 
 _LOGGER = logging.getLogger(__name__)
