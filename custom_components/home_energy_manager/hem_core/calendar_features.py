@@ -160,10 +160,10 @@ def _standard_school_holidays(year: int, state: str) -> dict[date, str]:
             current += timedelta(days=1)
 
     early_summer = state in {"burgenland", "niederoesterreich", "wien"}
-    summer_start = _first_weekday_on_or_after(
-        date(year, 6, 28 if early_summer else 7, 1 if early_summer else 5),
-        5,
+    summer_start_anchor = (
+        date(year, 6, 28) if early_summer else date(year, 7, 5)
     )
+    summer_start = _first_weekday_on_or_after(summer_start_anchor, 5)
     september_monday = _nth_weekday_of_month(
         year, 9, 0, 1 if early_summer else 2
     )
