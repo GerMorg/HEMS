@@ -647,7 +647,9 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     CONF_AUSTRIAN_STATE,
                     default=self._options.get(
                         CONF_AUSTRIAN_STATE, defaults[CONF_AUSTRIAN_STATE]
+                    ) or defaults[CONF_AUSTRIAN_STATE],
                     ),
+
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=["unknown", *AUSTRIAN_STATES],
