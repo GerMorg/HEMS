@@ -50,10 +50,16 @@ class EnergyHistory:
         self.daily_profiles: list[dict[str, Any]] = []
         self.current_interval: dict[str, Any] | None = None
         self._daily_profile_index: dict[str, dict[str, Any]] = {}
+        self._daily_profiles_migrated = False
         self._last_save: datetime | None = None
 
-    async def async_load(self) -> None:
-        """Load stored history, tolerating absent or older storage files."""
+    async def async_load(
+        self,
+        *,
+        timezone_name: str = "Europe/Vienna",
+        region_code: str = "AT-12",
+    ) -> None:
+        """Load history and backfill the compact archive from recent v0.4.5 samples."""
         stored = await self._store.async_load()
         if not isinstance(stored, dict):
             return
@@ -71,10 +77,35 @@ class EnergyHistory:
             if isinstance(stored.get("daily_profiles"), list)
             else []
         )
+        self._daily_profiles_migrated = bool(
+            stored.get("daily_profiles_migrated", "daily_profiles" in stored)
+        )
         current = stored.get("current_interval")
         self.current_interval = current if isinstance(current, dict) else None
         self._rebuild_daily_profile_index()
+        if not self._daily_profiles_migrated:
+            self._backfill_daily_profiles(
+                timezone_name=timezone_name,
+                region_code=region_code,
+            )
+            self._daily_profiles_migrated = True
         self._trim()
+
+    def _backfill_daily_profiles(
+        self, *, timezone_name: str, region_code: str
+    ) -> None:
+        """Build the archive once from recent normalized samples on upgrade."""
+        samples = self.samples
+        self.samples = []
+        for sample in samples:
+            if sample.get("normalization_version") != 3:
+                continue
+            self._accumulate_learning_sample(
+                sample,
+                timezone_name=timezone_name,
+                region_code=region_code,
+            )
+        self.samples = samples
 
     def _rebuild_daily_profile_index(self) -> None:
         """Index valid loaded profiles; malformed entries are ignored."""
@@ -111,15 +142,14 @@ class EnergyHistory:
             self._daily_profile_index[day_key] = profile
         return profile
 
-    def add_learning_sample(
+    def _accumulate_learning_sample(
         self,
         sample: dict[str, Any],
         *,
-        timezone_name: str = "Europe/Vienna",
-        region_code: str = "AT-12",
+        timezone_name: str,
+        region_code: str,
     ) -> None:
-        """Store a recent sample and fold valid values into its 15-minute archive slot."""
-        self.samples.append(sample)
+        """Fold one compatible sample into its local-day quarter-hour profile."""
         raw_timestamp = sample.get("timestamp")
         try:
             timestamp = (
@@ -128,7 +158,6 @@ class EnergyHistory:
                 else datetime.fromisoformat(str(raw_timestamp).replace("Z", "+00:00"))
             )
         except (TypeError, ValueError):
-            self._trim()
             return
         if timestamp.tzinfo is None:
             timestamp = timestamp.replace(tzinfo=UTC)
@@ -152,6 +181,21 @@ class EnergyHistory:
         if ev is not None:
             slot[4] = float(slot[4]) + ev
             slot[5] = int(slot[5]) + 1
+
+    def add_learning_sample(
+        self,
+        sample: dict[str, Any],
+        *,
+        timezone_name: str = "Europe/Vienna",
+        region_code: str = "AT-12",
+    ) -> None:
+        """Store a recent sample and fold valid values into its 15-minute archive slot."""
+        self.samples.append(sample)
+        self._accumulate_learning_sample(
+            sample,
+            timezone_name=timezone_name,
+            region_code=region_code,
+        )
         self._trim()
 
     def record_grid_sample(self, timestamp: datetime, import_power_w: float) -> None:
@@ -319,6 +363,7 @@ class EnergyHistory:
                 "intervals": self.intervals,
                 "pv_forecasts": self.pv_forecasts,
                 "daily_profiles": self.daily_profiles,
+                "daily_profiles_migrated": self._daily_profiles_migrated,
                 "current_interval": self.current_interval,
             }
         )
