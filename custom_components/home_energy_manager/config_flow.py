@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from math import isfinite
 from typing import Any
 
@@ -72,6 +73,8 @@ from .const import (
 )
 from .discovery import discover_entities
 from .installation import get_installation_status, installation_summary
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
@@ -381,7 +384,13 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             if ROLE_EV_CHARGING_POWER not in mapped_roles:
                 self._options[CONF_HOUSE_LOAD_INCLUDES_EV] = False
             self._options = normalise_options(self._options)
-            return await self.async_step_forecast()
+            try:
+                return await self.async_step_forecast()
+            except Exception:
+                _LOGGER.exception(
+                    "Failed to build the HEMS forecast options step after behavior submission"
+                )
+                raise
 
         # Keep legacy installations compatible, but do not display its sign option
         # alongside the two independent signs used by dedicated import/export sensors.
@@ -590,10 +599,10 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     )
                 ),
                 probatio.Required(CONF_LATITUDE, default=latitude): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=-90, max=90, step=0.0001, mode="box")
+                    selector.NumberSelectorConfig(min=-90, max=90, step="any", mode="box")
                 ),
                 probatio.Required(CONF_LONGITUDE, default=longitude): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=-180, max=180, step=0.0001, mode="box")
+                    selector.NumberSelectorConfig(min=-180, max=180, step="any", mode="box")
                 ),
                 probatio.Required(
                     CONF_PV_ARRAY_1_KWP,

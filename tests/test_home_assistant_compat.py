@@ -4,9 +4,12 @@ import asyncio
 import importlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import probatio
 from homeassistant.config_entries import OptionsFlowWithReload
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
 from custom_components.home_energy_manager.config_flow import (
@@ -192,6 +195,64 @@ def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> 
     assert options["max_power_sanity_kw"] == 100.0
     assert options["pv_array_1_kwp"] == 0.0
     assert options["mode"] == "monitor"
+
+
+
+def test_behavior_submission_builds_serializable_forecast_form() -> None:
+    """Exercise the HAR-reported transition and serialize it as Home Assistant does."""
+    async def exercise_flow() -> None:
+        flow = HEMSOptionsFlow()
+        flow.flow_id = "test-flow"
+        flow.handler = "test-entry"
+        flow.context = {}
+        flow.hass = SimpleNamespace(
+            config=SimpleNamespace(latitude=47.1234, longitude=9.8765)
+        )
+        flow._options = {
+            "auto_discover_entities": False,
+            "grid_import_power_entity": "sensor.grid_import",
+            "grid_export_power_entity": "sensor.grid_export",
+            "pv_power_entity": "sensor.pv_power",
+            "pv_energy_total_entity": "sensor.pv_energy",
+            "battery_soc_entity": "sensor.battery_soc",
+            "battery_power_entity": "sensor.battery_power",
+            "ev_soc_entity": "sensor.ev_soc",
+            "ev_charging_power_entity": "sensor.ev_power",
+        }
+
+        behavior_form = await flow.async_step_behavior()
+        submitted_values = {
+            "grid_import_power_sign": "positive_import",
+            "grid_export_power_sign": "positive_flow",
+            "battery_power_sign": "positive_charging",
+            "house_load_include_battery_flow": False,
+            "ev_charging_power_sign": "positive_consumption",
+            "house_load_includes_ev_charger": True,
+            "power_sensor_max_age_seconds": 120,
+            "soc_sensor_max_age_seconds": 86400,
+            "forecast_sensor_max_age_seconds": 21600,
+            "max_power_sanity_kw": 100,
+            "mode": "monitor",
+        }
+
+        # Home Assistant validates the POST body against the current step schema
+        # before invoking async_step_behavior; model that validation explicitly.
+        validated_values = behavior_form["data_schema"](submitted_values)
+        forecast_form = await flow.async_step_behavior(validated_values)
+
+        assert forecast_form["type"] is FlowResultType.FORM
+        assert forecast_form["step_id"] == "forecast"
+
+        # This is the same serializer used by Home Assistant's flow HTTP view.
+        serialized_fields = probatio.to_field_list(
+            forecast_form["data_schema"],
+            custom_serializer=cv.custom_serializer,
+        )
+        encoded = json.dumps(serialized_fields)
+        assert "latitude" in encoded
+        assert "longitude" in encoded
+
+    asyncio.run(exercise_flow())
 
 
 def test_final_options_submission_returns_create_entry_data() -> None:
