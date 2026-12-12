@@ -1,6 +1,10 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 from custom_components.home_energy_manager.forecast_provider import (
+    PVForecastProvider,
     _integrate_forecast,
     _normalize_helios_forecast,
     parse_geosphere_timeseries,
@@ -112,3 +116,47 @@ def test_incomplete_helios_coverage_does_not_publish_daily_energy() -> None:
     )
     assert result["pv_forecast_today_kwh"] is None
     assert result["pv_forecast_tomorrow_kwh"] is None
+
+
+def test_cached_helios_poll_reuses_original_forecast_issue_time() -> None:
+    """A 15-second coordinator poll must not manufacture new forecast snapshots."""
+    async def exercise() -> None:
+        provider = PVForecastProvider(SimpleNamespace())
+        issued_at = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+        provider._helios_updated_at = issued_at.isoformat()
+        provider._async_helios = AsyncMock(
+            return_value=[
+                {
+                    "datetime": (issued_at + timedelta(hours=lead)).isoformat(),
+                    "watts": 1000,
+                    "model": "Helios Forecast",
+                }
+                for lead in (1, 6, 24, 48)
+            ]
+        )
+        first = await provider.async_get_forecast(
+            options={"pv_forecast_source": "auto"},
+            now=issued_at,
+            timezone_name="UTC",
+        )
+        second = await provider.async_get_forecast(
+            options={"pv_forecast_source": "auto"},
+            now=issued_at + timedelta(seconds=15),
+            timezone_name="UTC",
+        )
+        assert first["pv_forecast_verification_points"]
+        assert first["pv_forecast_verification_points"] == second["pv_forecast_verification_points"]
+        assert second["pv_forecast_retrieved_at"] == issued_at.isoformat()
+
+    asyncio.run(exercise())
+
+
+def test_unexpected_provider_error_returns_explicit_unavailable_result() -> None:
+    """A provider error is visible and never filled with synthetic zero forecasts."""
+    provider = PVForecastProvider(SimpleNamespace())
+    result = provider.unavailable_result("simulated provider failure")
+    assert result["pv_forecast_status"] == "provider_error"
+    assert result["pv_forecast_error"] == "simulated provider failure"
+    assert result["pv_forecast_today_kwh"] is None
+    assert result["pv_forecast_tomorrow_kwh"] is None
+    assert result["pv_forecast_retrieved_at"] is None
