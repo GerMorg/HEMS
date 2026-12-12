@@ -353,7 +353,10 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                     "note": (
                         "Derived from inverter production + grid import - grid export."
                         if key == "house_load_power_w"
-                        else "Derived house load less EV charging for the learned base-load profile."
+                        else (
+                            "Derived house load less EV charging for the learned "
+                            "base-load profile."
+                        )
                     ),
                 }
             return {
