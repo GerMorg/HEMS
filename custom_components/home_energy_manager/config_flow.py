@@ -51,11 +51,6 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     ENTITY_ROLES,
-    ROLE_BATTERY_POWER,
-    ROLE_EV_CHARGING_POWER,
-    ROLE_GRID_EXPORT_POWER,
-    ROLE_GRID_IMPORT_POWER,
-    ROLE_GRID_POWER,
     FORECAST_SOURCE_AUTO,
     FORECAST_SOURCE_GEOSPHERE_ONLY,
     FORECAST_SOURCE_HELIOS_ONLY,
@@ -69,6 +64,11 @@ from .const import (
     HOUSE_LOAD_SIGN_POSITIVE,
     MODE_MONITOR,
     MODE_SHADOW,
+    ROLE_BATTERY_POWER,
+    ROLE_EV_CHARGING_POWER,
+    ROLE_GRID_EXPORT_POWER,
+    ROLE_GRID_IMPORT_POWER,
+    ROLE_GRID_POWER,
 )
 from .discovery import discover_entities
 from .installation import get_installation_status, installation_summary
@@ -268,7 +268,8 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             self._options[CONF_AUTO_DISCOVERY] = bool(
                 user_input.get(CONF_AUTO_DISCOVERY, False)
             )
-            # An omitted optional selector means that the user left it empty.
+            # An omitted optional selector means it is blank. Preserve the legacy
+            # mapping only when that selector was hidden on the submitted form.
             for role in ENTITY_ROLES:
                 if role == ROLE_GRID_POWER and legacy_selector_hidden:
                     continue
