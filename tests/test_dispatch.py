@@ -91,3 +91,31 @@ def test_shadow_dispatch_does_not_run_without_confirmed_battery_model() -> None:
         export_price_eur_kwh=0.08,
     )
     assert result["status"] == "battery_capacity_not_configured"
+
+
+def test_low_power_limits_are_represented_by_finer_state_bins() -> None:
+    """Sub-kW battery limits must not round every quarter-hour action to zero."""
+    loads, pv = _profiles()
+    for index in range(32, 40):
+        pv[index]["watts"] = 1000.0
+    for index in range(72, 80):
+        loads[index]["watts"] = 1500.0
+
+    result = optimize_battery_dispatch(
+        loads,
+        pv,
+        battery_soc_pct=50,
+        battery_capacity_kwh=4,
+        max_charge_kw=0.5,
+        max_discharge_kw=0.5,
+        reserve_soc_pct=20,
+        round_trip_efficiency_pct=90,
+        import_price_eur_kwh=0.30,
+        export_price_eur_kwh=0.08,
+        variable_grid_fee_eur_kwh=0.04,
+        battery_wear_cost_eur_kwh=0.05,
+    )
+
+    assert result["status"] == "ready"
+    assert result["battery_charge_energy_kwh"] > 0
+    assert result["battery_discharge_energy_kwh"] > 0
