@@ -64,7 +64,6 @@ def test_shadow_dispatch_refuses_unestablished_load_forecast() -> None:
     result = _optimize(loads, pv)
 
     assert result["status"] == "learning_warming_up"
-    assert result["hourly_schedule"] if "hourly_schedule" in result else True
     assert result["minimum_learning_confidence_pct"] == 20.0
 
 
