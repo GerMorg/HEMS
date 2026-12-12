@@ -81,7 +81,11 @@ from .hem_core.energy import (
     to_percent,
     to_watts,
 )
-from .hem_core.learning import predict_quarter_hour_load, summarise_daily_forecast
+from .hem_core.learning import (
+    predict_quarter_hour_load,
+    summarise_daily_forecast,
+    summarise_hourly_forecast,
+)
 from .history import EnergyHistory
 
 _LOGGER = logging.getLogger(__name__)
@@ -293,7 +297,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
 
     async def async_initialize(self) -> None:
         """Load history and resolve entities before the first coordinator update."""
-        await self.history.async_load()
+        await self.history.async_load(
+            timezone_name=self.hass.config.time_zone or "Europe/Vienna",
+            region_code=self.options.get(
+                CONF_CALENDAR_REGION, DEFAULTS[CONF_CALENDAR_REGION]
+            ),
+        )
         self.refresh_entity_map()
 
     def refresh_entity_map(self) -> None:
@@ -686,6 +695,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
 
         horizon_forecasts = self._learning_horizon_cache
         quarter_hour_forecasts = horizon_forecasts[:4]
+        learning_forecast_72h = summarise_hourly_forecast(horizon_forecasts)
         learning_forecast_7d = summarise_daily_forecast(
             horizon_forecasts, timezone_name=timezone_name
         )
@@ -1032,6 +1042,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 }
                 for item in horizon_forecasts[:96]
             ],
+            "learning_forecast_72h": learning_forecast_72h,
             "learning_forecast_7d": learning_forecast_7d,
             "learning_calendar_region": calendar_region,
             "learning_archive_days": len(self.history.daily_profiles),
