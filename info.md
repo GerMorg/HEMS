@@ -1,6 +1,6 @@
 # Home Energy Manager
 
-**Version 0.4.3 — read-only alpha**
+**Version 0.4.4 — read-only alpha**
 
 HEMS brings Fronius, go-e, Volkswagen and PV forecast data into one local-first Home Assistant integration. It includes a household-load learner, quarter-hour grid-import monitoring, GeoSphere C-LAEF PV forecasting with configurable installation geometry, optional Helios Forecast input and local forecast-verification metrics.
 
