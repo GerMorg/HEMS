@@ -81,7 +81,7 @@ def _academic_year_holidays(
     summer_start = _first_weekday_on_or_after(summer_start_anchor, 5)
     school_start_week = 1 if early_summer else 2
     next_school_year = _nth_weekday_of_month(
-        start_year + 1, 9, 0, school_start_week
+        start_year, 9, 0, school_start_week
     )
     add_range(summer_start, next_school_year - timedelta(days=1))
 
