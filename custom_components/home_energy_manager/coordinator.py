@@ -274,7 +274,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             update_interval=timedelta(seconds=UPDATE_INTERVAL_SECONDS),
         )
         self.entry = entry
-        self.options = dict(entry.options)
+        self.options = {**DEFAULTS, **dict(entry.options)}
+        if self.options.get(CONF_AUSTRIAN_STATE) == "unknown":
+            self.options[CONF_AUSTRIAN_STATE] = DEFAULTS[CONF_AUSTRIAN_STATE]
         self.history = EnergyHistory(hass, entry.entry_id)
         self.forecast_provider = PVForecastProvider(hass)
         self._pv_forecast_result = self.forecast_provider._empty_result()
