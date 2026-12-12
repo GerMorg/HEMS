@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.4.0 alpha / read-only**
+> **Current status — v0.4.1 alpha / read-only**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus inverter AC production power; household demand is derived from the energy balance. A legacy signed grid sensor remains a fallback.
@@ -33,7 +33,7 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 2. Add **https://github.com/GerMorg/HEMS** with category **Integration**.
 3. Install **Home Energy Manager** and restart Home Assistant.
 4. Open **Settings → Devices & services → Add integration** and search for **Home Energy Manager**.
-5. Complete the setup. Open the integration's **Configure** dialog to map grid import, grid export and inverter AC power, review flow directions, configure freshness/plausibility limits, tariffs and PV geometry. Automatic entity discovery is disabled until explicitly enabled.
+5. Complete the setup. Open the integration's **Configure** dialog to map grid import, grid export and inverter AC power, review flow directions, configure grid reference, freshness/plausibility limits and PV geometry. Automatic entity discovery is disabled until explicitly enabled.
 
 The repository is not yet in the default HACS catalog. Install it as a custom repository until it is published there.
 
@@ -45,7 +45,7 @@ Copy the folder **custom_components/home_energy_manager** into the Home Assistan
 
 The initial setup does not require credentials or direct device API access. HEMS reads existing Home Assistant entities. Its setup assistant reports whether HACS, Fronius, go-e, Volkswagen and optional forecast components are detected; it provides guidance for optional components but does not silently install third-party integrations or add-ons.
 
-Map the dedicated grid-import sensor, grid-export sensor and inverter AC production-power sensor. HEMS calculates household demand as **inverter production + grid import − grid export**; a separate household-load sensor is no longer required. The former single signed grid sensor remains available as a compatibility fallback. Each flow direction, freshness limit and power plausibility threshold is configurable. An optional battery-flow correction subtracts positive battery charging power and adds discharging power when the inverter measurement represents PV generation before battery flow. EV charging can be subtracted from the calculated household demand when learning the non-EV base load.
+Map the dedicated grid-import sensor, grid-export sensor and inverter AC production-power sensor. HEMS calculates household demand as **inverter production + grid import − grid export**; a separate household-load sensor is no longer required. The former single signed grid sensor remains available as a compatibility fallback. Each flow direction, freshness limit and power plausibility threshold is configurable. Options irrelevant to sensors that are not mapped are hidden; the old signed grid meter is shown only when separate import/export sensors are not used. An optional battery-flow correction subtracts positive battery charging power and adds discharging power when the inverter measurement represents PV generation before battery flow. EV charging can be subtracted from the calculated household demand when learning the non-EV base load.
 
 The initial 10 kW grid reference is a configurable planning placeholder, not a statement of the binding capacity assigned by the DSO. Confirm the value and tariff with the network operator before using cost calculations.
 
