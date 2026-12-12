@@ -1,4 +1,4 @@
-"""Import and metadata checks against the current supported Home Assistant runtime."""
+"""Import, metadata and translation checks against the supported HA runtime."""
 
 import importlib
 import json
@@ -8,6 +8,7 @@ from homeassistant.config_entries import OptionsFlowWithReload
 from homeassistant.helpers import selector
 
 from custom_components.home_energy_manager.config_flow import HEMSOptionsFlow
+from custom_components.home_energy_manager.const import VERSION
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
 
@@ -22,7 +23,9 @@ def test_all_home_assistant_modules_import() -> None:
         "coordinator",
         "diagnostics",
         "discovery",
+        "forecast_provider",
         "history",
+        "installation",
         "select",
         "sensor",
     )
@@ -53,12 +56,36 @@ def test_selector_configurations_are_valid() -> None:
 
 
 def test_manifest_and_translations_are_valid_json() -> None:
-    """Validate metadata and ensure both UI translation files parse."""
+    """Validate metadata and ensure every setup/options step is translated."""
     manifest = json.loads((INTEGRATION / "manifest.json").read_text())
     assert manifest["domain"] == "home_energy_manager"
     assert manifest["config_flow"] is True
-    assert manifest["version"] == "0.1.0"
+    assert manifest["version"] == VERSION
     assert manifest["single_config_entry"] is True
 
+    required_steps = {"install", "entities", "tariffs", "behavior", "forecast"}
+    required_forecast_fields = {
+        "pv_forecast_source",
+        "geosphere_model",
+        "latitude",
+        "longitude",
+        "pv_array_1_kwp",
+        "pv_array_1_tilt_deg",
+        "pv_array_1_azimuth_deg",
+        "pv_array_2_kwp",
+        "pv_array_2_tilt_deg",
+        "pv_array_2_azimuth_deg",
+        "pv_system_losses_pct",
+        "pv_temperature_coefficient_pct_per_c",
+        "pv_inverter_max_ac_kw",
+        "pv_noct_c",
+        "pv_ground_albedo",
+    }
     for filename in ("strings.json", "translations/de.json", "translations/en.json"):
-        json.loads((INTEGRATION / filename).read_text())
+        translations = json.loads((INTEGRATION / filename).read_text())
+        options = translations["options"]["step"]
+        assert required_steps <= options.keys()
+        assert required_forecast_fields <= options["forecast"]["data"].keys()
+        assert "pv_energy_total_entity" in options["entities"]["data"]
+        assert "house_load_power_sign" in options["behavior"]["data"]
+        assert "house_load_includes_ev" in options["behavior"]["data"]

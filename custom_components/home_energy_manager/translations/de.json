@@ -18,13 +18,18 @@
   },
   "options": {
     "step": {
+      "install": {
+        "title": "Vorhandene Integrationen prüfen",
+        "description": "HEMS erkennt vorhandene Integrationen und zeigt Hinweise für optionale Forecast-Komponenten. Bestehende Fronius-, go-e- und Volkswagen-Integrationen werden weiterverwendet; HEMS installiert keine Fremdkomponenten automatisch."
+      },
       "entities": {
         "title": "Geräte und Sensoren zuordnen",
         "description": "HEMS hat {discovered_count} passende Sensoren automatisch erkannt und vorausgewählt. Prüfe insbesondere den Netzleistungssensor und die Vorzeichenrichtung. Nicht verfügbare Sensoren können leer bleiben und später ergänzt werden.",
         "data": {
           "grid_power_entity": "Netzleistung am Netzanschlusspunkt",
           "pv_power_entity": "PV-Leistung",
-          "house_load_power_entity": "Hausverbrauch ohne Wallbox",
+          "pv_energy_total_entity": "Kumulierte PV-Energie (kWh)",
+          "house_load_power_entity": "Hausverbrauch",
           "battery_soc_entity": "Speicher-Ladezustand",
           "battery_power_entity": "Speicherleistung",
           "ev_soc_entity": "ID.4 Ladezustand",
@@ -49,7 +54,30 @@
         "description": "Monitor zeigt Messwerte. Shadow berechnet zusätzlich unverbindliche Empfehlungen. In dieser Version werden keine Geräte geschaltet.",
         "data": {
           "grid_power_sign": "Vorzeichen des Netzleistungssensors",
+          "house_load_power_sign": "Vorzeichen des Hausverbrauchssensors",
+          "house_load_includes_ev": "Enthält der Hausverbrauchssensor bereits die go-e Ladeleistung?",
           "mode": "Betriebsart"
+        }
+      },
+      "forecast": {
+        "title": "PV-Prognose und Anlagendaten",
+        "description": "Wähle die Datenquelle und trage die tatsächliche Anlagengeometrie ein. Die zweite Dachfläche kann bei einer einheitlichen Ausrichtung auf 0 kWp bleiben. GeoSphere benötigt die Standortkoordinaten, aber keine API-Zugangsdaten.",
+        "data": {
+          "pv_forecast_source": "PV-Prognosequelle",
+          "geosphere_model": "GeoSphere-Wettermodell",
+          "latitude": "Breitengrad der Anlage",
+          "longitude": "Längengrad der Anlage",
+          "pv_array_1_kwp": "Dachfläche 1 – Leistung (kWp)",
+          "pv_array_1_tilt_deg": "Dachfläche 1 – Neigung (°)",
+          "pv_array_1_azimuth_deg": "Dachfläche 1 – Azimut (°)",
+          "pv_array_2_kwp": "Dachfläche 2 – Leistung (kWp)",
+          "pv_array_2_tilt_deg": "Dachfläche 2 – Neigung (°)",
+          "pv_array_2_azimuth_deg": "Dachfläche 2 – Azimut (°)",
+          "pv_system_losses_pct": "Systemverluste (%, ohne separat modellierte Verschattung)",
+          "pv_temperature_coefficient_pct_per_c": "Temperaturkoeffizient des Moduls (%/°C)",
+          "pv_inverter_max_ac_kw": "Maximale AC-Leistung des Wechselrichters (kW; 0 = unbegrenzt)",
+          "pv_noct_c": "NOCT-Modultemperatur (°C)",
+          "pv_ground_albedo": "Bodenreflexion / Albedo"
         }
       }
     }

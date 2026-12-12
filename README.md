@@ -2,26 +2,28 @@
 
 **A local-first, forecast-aware Home Assistant energy-management integration.**
 
-HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e flex charging station and Volkswagen vehicle telemetry. Its goal is to optimize the combined electricity, grid-capacity and mobility costs while keeping device-level protection inside the native Fronius and go-e systems.
+HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.1.0 foundation / alpha**
+> **Current status — v0.2.0 alpha / read-only**
 >
-> - Home Assistant UI setup and guided options flow.
-> - Best-effort discovery of Fronius, go-e and VW-related sensor entities.
-> - Centralized energy snapshot and local measurement history.
-> - Quarter-hour grid-import averaging and monthly peak tracking.
-> - A transparent weekday/hour household-load baseline learner.
+> - Home Assistant UI setup with German and English guided configuration.
+> - Best-effort discovery and editable mapping of Fronius, go-e, Volkswagen and forecast entities.
+> - Centralized data collection, local 45-day history and quarter-hour grid-import estimates.
+> - A data-driven household-load profile using 15-minute time slots, recency weighting, confidence and warm-up status.
+> - Two configurable PV array planes, installation coordinates, tilt/azimuth, system losses, module temperature coefficient, NOCT and inverter AC clipping.
+> - Direct GeoSphere Austria C-LAEF weather ingestion with an ensemble-median model and deterministic fallback; optional Helios Forecast integration when its service is installed.
+> - Fixed-lead PV forecast verification against locally measured PV power, with source/horizon MAE, RMSE, bias and WAPE metrics once sufficient samples exist.
 > - Monitor and Shadow modes.
-> - **No device control is enabled in this version.** Wallbox and inverter entities are read-only inputs.
+> - **No device control is enabled.** Fronius, go-e and Volkswagen entities are read-only inputs.
 
 ## Design principles
 
 1. **One writer per control point.** HEMS will be the sole high-level controller for each writable entity. Native inverter, battery, backup and EVSE protections remain authoritative.
-2. **Local-first and failure-safe.** A cloud or forecast provider outage must not compromise local electrical protections.
+2. **Local-first and failure-safe.** A forecast provider outage must not compromise local electrical protections.
 3. **Measure before controlling.** Sign conventions, sensor freshness, 15-minute aggregation and device capabilities must be validated before enabling automation.
 4. **Optimize total cost, not self-consumption alone.** Import energy, feed-in remuneration, monthly capacity charges, battery wear and mobility requirements belong in one objective.
 5. **Learn transparently.** Baselines and later ML models must be measurable, versioned and promoted only after time-ordered backtests.
-6. **Keep setup simple.** A short first-run flow is followed by auto-detected, prefilled sensor mapping and tariff options.
+6. **Keep setup simple.** A short first-run flow is followed by auto-detected, prefilled sensor mapping and configuration for tariffs and PV geometry.
 
 ## Installation
 
@@ -31,7 +33,7 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 2. Add **https://github.com/GerMorg/HEMS** with category **Integration**.
 3. Install **Home Energy Manager** and restart Home Assistant.
 4. Open **Settings → Devices & services → Add integration** and search for **Home Energy Manager**.
-5. Complete the short setup. Then open the new integration's **Configure** dialog to review detected sensor mappings, grid-power sign and tariff inputs.
+5. Complete the short setup. Then open the new integration's **Configure** dialog to review detected sensor mappings, grid-power sign, tariffs and PV geometry.
 
 The repository is not yet in the default HACS catalog. Install it as a custom repository until it is published there.
 
@@ -41,57 +43,43 @@ Copy the folder **custom_components/home_energy_manager** into the Home Assistan
 
 ## First configuration
 
-The initial setup does not require credentials or device API access. HEMS reads existing Home Assistant entities.
+The initial setup does not require credentials or direct device API access. HEMS reads existing Home Assistant entities. Its setup assistant reports whether HACS, Fronius, go-e, Volkswagen and optional forecast components are detected; it provides guidance for optional components but does not silently install third-party integrations or add-ons.
 
-The options flow can map:
-
-| Role | Typical source |
-|---|---|
-| Grid power | Fronius Smart Meter / grid power sensor |
-| PV power | Fronius inverter |
-| House load | Fronius power-flow / house-consumption sensor |
-| Battery SoC and power | Fronius Reserva |
-| Vehicle SoC | Volkswagen EU Data Act integration |
-| EV charging power | go-e APIv2 Connect integration |
-| PV forecast today/tomorrow | A forecast integration such as Helios, when matching sensors exist |
-
-Automatic discovery is heuristic. Confirm each selected entity, especially the grid power sensor. Import may be represented as a positive or negative number depending on the source; choose the matching sign in the options flow. Do not rely on the default until it has been checked against a known import and export event.
+Map the sensors that exist in the installation. Automatic discovery is heuristic, so confirm every selected entity, especially the grid power sensor. Import may be represented as a positive or negative number depending on the source; choose the matching sign in the options flow. The household-load settings also identify whether the selected house-load sensor already includes EV charging, preventing a double count when learning the non-EV base load.
 
 The initial 10 kW grid reference is a configurable planning placeholder, not a statement of the binding capacity assigned by the DSO. Confirm the value and tariff with the network operator before using cost calculations.
+
+## PV forecast model
+
+The direct GeoSphere source uses the current C-LAEF AlpeAdria forecast models. HEMS converts global horizontal irradiance into plane-of-array irradiance for up to two separately configured roof planes, estimates module temperature using ambient temperature and NOCT, applies the configured temperature coefficient and system losses, sums the arrays and optionally clips output to the inverter's AC limit. The calculation is an engineering model, not a guarantee of actual production; shading, snow, soiling, curtailment and site-specific effects still matter.
+
+The ensemble route currently uses the median weather inputs for the PV point forecast and falls back to the deterministic model if the ensemble endpoint is unavailable. It does **not** yet turn GeoSphere P10/P90 weather members into calibrated PV confidence bounds. P10/P90 PV energy is shown only when the selected Helios source actually provides valid bounds. Forecast snapshots are later checked against locally measured PV power; error metrics are descriptive and are not yet used to automatically bias-correct forecasts.
+
+Helios Forecast is optional. When available and source mode is set to Auto, HEMS prefers its local Home Assistant service; otherwise it requests GeoSphere directly. GeoSphere requests use the configured installation coordinates. The forecast source, update status, coverage and any provider error are exposed for diagnosis.
 
 ## Operating modes
 
 - **Monitor:** collect data and expose measurements.
 - **Shadow:** additionally calculate non-binding peak-shaving recommendations.
-- **Automatic control:** intentionally unavailable in v0.1.x.
+- **Automatic control:** intentionally unavailable in v0.2.0.
 
 The current quarter-hour figure is a live estimate based on HEMS sensor samples. Completed intervals are retained for HEMS-observed peak tracking only when sample coverage is sufficient and there is no material sampling gap. This avoids treating a partial interval after a restart as a valid HEMS interval. It is not an official DSO billing value: the monthly maximum may have occurred before HEMS was installed, and legally relevant settlement values must come from the network operator's smart-meter data.
 
 ## Entities
 
-HEMS creates a single Home Assistant device containing:
-
-- Grid power and positive-only grid import.
-- PV and household load power.
-- Home battery SoC and power.
-- Vehicle SoC and EV charging power.
-- Optional PV forecast values selected in the options.
-- Current quarter-hour average and monthly peak grid import.
-- Learned next-hour household-load baseline.
-- Learning sample count, setup status and operating mode.
-- An entity-discovery refresh button and Monitor/Shadow selector.
+HEMS creates a single Home Assistant device containing grid, PV, household load, battery and vehicle measurements; PV forecast outputs and provenance; current quarter-hour average and HEMS-observed monthly peak; the learned next-hour household-load baseline; learning sample count; forecast verification status/metrics; setup status; operating mode; and maintenance controls.
 
 ## Data retention and privacy
 
-HEMS stores a compact local history in Home Assistant's storage directory. The current default retention window is 45 days. No external HEMS cloud service is used. Sensor values are not transmitted to third parties by this foundation version.
+HEMS stores compact measurement and forecast-verification history locally in Home Assistant's storage directory. The default retention window is 45 days. No HEMS-operated cloud service is used. PV forecast requests send the configured location coordinates to GeoSphere Austria; household sensor histories and device credentials are not sent to GeoSphere by HEMS.
 
 ## Development
 
-- Pure calculation and learning logic lives in **hem_core/** so it can be tested independently of Home Assistant.
+- Pure calculation, solar modelling and forecast verification live in **hem_core/** so they can be tested independently of Home Assistant.
 - Home Assistant-specific code lives in **custom_components/home_energy_manager/**.
 - Run **pip install -r requirements-test.txt**, then **ruff check .** and **pytest**.
 - See **docs/ARCHITECTURE.md** and **docs/ROADMAP.md**.
 
 ## Current limitations
 
-This is the safe foundation, not yet the complete energy optimizer. Direct GeoSphere API ingestion, Helios forecast comparison/calibration, EMHASS optimization, import/export cost simulation, historical Recorder backfill, ID.4 trip planning and device actuation are planned follow-on increments. None of those capabilities should be inferred from the presence of the current entities.
+This is a safe read-only foundation, not yet the full autonomous energy optimizer. Historical Home Assistant Recorder backfill, a validated installation-specific entity map, ID.4 trip planning, an Austrian total-cost optimizer, weather-ensemble-derived PV confidence bands, automatic PV forecast calibration and device actuation remain future work. The initial real installation must be checked for correct entity IDs, units, sign conventions, sensor freshness, PV geometry and DSO limits before using Shadow recommendations as operational guidance.

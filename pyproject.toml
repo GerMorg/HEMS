@@ -1,7 +1,7 @@
 [project]
 name = "home-energy-manager"
-version = "0.1.0"
-description = "Local-first Home Assistant energy management integration"
+version = "0.2.0"
+description = "Local-first Home Assistant energy-management integration"
 requires-python = ">=3.12"
 
 [tool.pytest.ini_options]
