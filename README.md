@@ -4,17 +4,18 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.4.3 alpha / read-only**
+> **Current status — v0.4.4 alpha / read-only**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus inverter AC production power; household demand is derived from the energy balance. A legacy signed grid sensor remains a fallback.
 > - Centralized data collection, local 45-day history and quarter-hour grid-import estimates.
 > - A data-driven household-load profile using 15-minute time slots, recency weighting, confidence and warm-up status.
 > - Two configurable PV array planes, installation coordinates, tilt/azimuth, system losses, module temperature coefficient, NOCT and inverter AC clipping.
-> - Direct GeoSphere Austria C-LAEF weather ingestion with an ensemble-median model and deterministic fallback; optional Helios Forecast integration when its service is installed.
+> - Active Helios/GeoSphere PV forecast runtime, separate from optional mapped forecast sensors, with source, coverage, provenance, next-hour output and available confidence bands.
+- Direct GeoSphere Austria C-LAEF weather ingestion with an ensemble-median model and deterministic fallback; optional Helios Forecast integration when its service is installed.
 > - Fixed-lead PV forecast verification against locally measured PV power, with source/horizon MAE, RMSE, bias and WAPE metrics once sufficient samples exist.
 > - Explicit per-entity mapping, opt-in discovery, independent flow directions, configurable freshness and plausibility limits, and runtime health diagnostics.
-- Independent battery-power freshness (default 15 minutes) for slower Fronius battery telemetry, with source status, unit and age exposed on the battery entities.
+> - Independent battery-power freshness (default 15 minutes) for slower Fronius battery telemetry, with source status, unit and age exposed on the battery entities.
 > - **No device control is enabled.** Fronius, go-e and Volkswagen entities are read-only inputs.
 
 ## Design principles
@@ -52,9 +53,11 @@ The initial 10 kW grid reference is a configurable planning placeholder for Shad
 
 ## PV forecast model
 
+The PV forecast provider is now called by the live HEMS coordinator. It runs in the normal refresh cycle, while its source adapters retain their own longer refresh intervals (15 minutes for Helios; up to 150 minutes for GeoSphere). A provider timeout or outage does not block grid, battery or household measurements.
+
 The direct GeoSphere source uses the current C-LAEF AlpeAdria forecast models. HEMS converts global horizontal irradiance into plane-of-array irradiance for up to two separately configured roof planes, estimates module temperature using ambient temperature and NOCT, applies the configured temperature coefficient and system losses, sums the arrays and optionally clips output to the inverter's AC limit. The calculation is an engineering model, not a guarantee of actual production; shading, snow, soiling, curtailment and site-specific effects still matter.
 
-The ensemble route currently uses the median weather inputs for the PV point forecast and falls back to the deterministic model if the ensemble endpoint is unavailable. It does **not** yet turn GeoSphere P10/P90 weather members into calibrated PV confidence bounds. P10/P90 PV energy is shown only when the selected Helios source actually provides valid bounds. Forecast snapshots are later checked against locally measured PV power; error metrics are descriptive and are not yet used to automatically bias-correct forecasts.
+The ensemble route currently uses the median weather inputs for the PV point forecast and falls back to the deterministic model if the ensemble endpoint is unavailable. It does **not** yet turn GeoSphere P10/P90 weather members into calibrated PV confidence bounds. P10/P90 PV energy is shown only when the selected Helios source actually provides valid bounds. Forecast snapshots are checked against locally measured PV power; repeated 15-second coordinator polls reuse the source retrieval timestamp so the same forecast is not stored repeatedly. Source/horizon MAE, RMSE, bias and WAPE are exposed after sufficient verified samples, but are not used to automatically bias-correct forecasts.
 
 Helios Forecast is optional. When available and source mode is set to Auto, HEMS prefers its local Home Assistant service; otherwise it requests GeoSphere directly. GeoSphere requests use the configured installation coordinates. The forecast source, update status, coverage and any provider error are exposed for diagnosis.
 
@@ -68,7 +71,7 @@ The current quarter-hour figure is a live estimate based on fresh, validated HEM
 
 ## Entities
 
-HEMS creates a single Home Assistant device containing net grid power, separate grid import/export power, inverter production, calculated household load, battery and vehicle measurements; PV forecast outputs and provenance; current quarter-hour average and HEMS-observed monthly peak; the learned next-hour household-load baseline; learning sample count; forecast verification status/metrics; setup status; operating mode; and maintenance controls.
+HEMS creates a single Home Assistant device containing net grid power, separate grid import/export power, inverter production, calculated household load, battery and vehicle measurements; mapped external PV forecasts and separate HEMS-calculated today/tomorrow forecasts; next-hour PV output, coverage, provenance and available Helios confidence bands; current quarter-hour average and HEMS-observed monthly peak; the learned next-hour household-load median and empirical P10/P90 range; learning confidence/support; forecast verification status/metrics; setup status; operating mode; and maintenance controls.
 
 ## Data retention and privacy
 
