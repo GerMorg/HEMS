@@ -18,6 +18,16 @@
 - [x] Move freshness and plausibility controls into the behavior page, removing the separate page that failed during setup.
 - [x] Add regression coverage for household-load balance and missing-input handling.
 
+## v0.4.1 — Configuration cleanup and reliability
+
+- [x] Remove duplicate legacy-grid sign settings when dedicated import/export sensors are mapped.
+- [x] Show battery and EV-specific corrections only when the corresponding power sensor is mapped.
+- [x] Disable EV baseline subtraction by default and guard optional corrections against missing sensors.
+- [x] Remove tariff inputs that are not yet used by an implemented calculation.
+- [x] Normalize and validate persisted numeric, enum and entity options before saving.
+- [x] Replace the final options step with the documented data-only create-entry result and reload lifecycle.
+- [x] Add German and English field-level explanations for units, sign conventions, calculation effects and safe defaults.
+
 ## v0.1.0 — Safe foundation
 
 - [x] Home Assistant UI setup and post-setup options flow.

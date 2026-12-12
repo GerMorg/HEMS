@@ -20,11 +20,11 @@
     "step": {
       "install": {
         "title": "Vorhandene Integrationen prüfen",
-        "description": "Erkannte Integrationen: {installation_summary}. HACS: {hacs_status}. PV-Energiezähler für Helios: {helios_energy_sensor_status}. HEMS verwendet vorhandene Fronius-, go-e- und Volkswagen-Integrationen und zeigt Hinweise für optionale Komponenten; es installiert keine Fremdkomponenten automatisch."
+        "description": "Erkannte Integrationen: {installation_summary}. HACS: {hacs_status}. PV-Energiezähler für Helios: {helios_energy_sensor_status}. HEMS verwendet vorhandene Home-Assistant-Integrationen und installiert keine Fremdkomponenten."
       },
       "entities": {
-        "title": "Geräte und Sensoren zuordnen",
-        "description": "HEMS zeigt {discovered_count} mögliche Sensorzuordnungen als unverbindliche Hinweise an: {discovered_summary}. Sensoren werden nur verwendet, wenn du sie hier auswählst oder die automatische Erkennung ausdrücklich aktivierst. Weise Netzbezug, Netzeinspeisung und Wechselrichterleistung zu. Ein alter bidirektionaler Netzsensor bleibt als Fallback möglich.",
+        "title": "Geräte und Sensoren",
+        "description": "Ordne die Sensoren zu, die HEMS auslesen soll. Für den berechneten Hausverbrauch werden Wechselrichter-AC-Leistung, Netzbezug und Netzeinspeisung benötigt. Den alten bidirektionalen Netzsensor nur verwenden, wenn keine getrennten Bezugs- und Einspeisesensoren zugeordnet sind. Erkannte Kandidaten (Rolle: Entitäts-ID): {discovered_summary}. Diese sind nur Vorschläge und werden erst bei aktivierter automatischer Erkennung zur Laufzeit verwendet.",
         "data": {
           "auto_discover_entities": "Automatische Sensorerkennung aktivieren (nur passende Vorschläge verwenden)",
           "grid_import_power_entity": "Netzbezug-Leistung (eigener Import-Sensor)",
@@ -38,22 +38,37 @@
           "ev_charging_power_entity": "go-e Ladeleistung",
           "pv_forecast_today_entity": "PV-Prognose heute (kWh)",
           "pv_forecast_tomorrow_entity": "PV-Prognose morgen (kWh)"
+        },
+        "data_description": {
+          "auto_discover_entities": "Wenn aktiviert, darf HEMS nicht zugeordnete Rollen anhand passender Entitätsnamen und Einheiten automatisch ergänzen. Prüfe jede erkannte Entität, bevor du dich auf ihre Messwerte verlässt.",
+          "grid_import_power_entity": "Leistungssensor für den Strombezug aus dem Netz (W oder kW). Das Vorzeichen wird weiter unten festgelegt: positiv, wenn Bezug als positiver Wert erscheint, negativ bei negativem Wert.",
+          "grid_export_power_entity": "Leistungssensor für die Einspeisung ins Netz (W oder kW). Das Vorzeichen wird weiter unten festgelegt: positiv, wenn Einspeisung als positiver Wert erscheint, negativ bei negativem Wert.",
+          "grid_power_entity": "Nur verwenden, wenn keine getrennten Sensoren für Bezug und Einspeisung zugeordnet sind. Der Sensor muss ein vorzeichenbehafteter Wert sein: Bezug in die eine, Einspeisung in die andere Richtung.",
+          "pv_power_entity": "AC-Ausgangsleistung des Wechselrichters in W oder kW. Nicht den kumulierten Energiezähler (kWh) auswählen. Dieser Sensor ist eine der drei Grundlagen für den berechneten Hausverbrauch.",
+          "pv_energy_total_entity": "Optionaler kumulierter PV-Energiezähler in kWh. Für Energiesummen und Diagnose, nicht für die momentane Hausverbrauchsberechnung.",
+          "battery_soc_entity": "Optionaler Ladezustand des Hausspeichers in Prozent.",
+          "battery_power_entity": "Optionale Batterieleistung in W oder kW. Die Vorzeichenrichtung wird nur angezeigt, wenn dieser Sensor zugeordnet ist.",
+          "ev_soc_entity": "Optionaler Ladezustand des Fahrzeugs in Prozent.",
+          "ev_charging_power_entity": "Optionale Ladeleistung der Wallbox in W oder kW. Die Vorzeichenrichtung wird nur angezeigt, wenn dieser Sensor zugeordnet ist.",
+          "pv_forecast_today_entity": "Optionaler externer Prognosesensor für die PV-Energie von heute in kWh.",
+          "pv_forecast_tomorrow_entity": "Optionaler externer Prognosesensor für die PV-Energie von morgen in kWh."
         }
       },
-      "tariffs": {
-        "title": "Netzgrenze und Tarife",
-        "description": "Die 10-kW-Vorgabe ist nur ein anfänglicher Planungswert. Trage hier den für deinen Netzanschluss bestätigten Wert und die tatsächlich geltenden Preise ein. Null bedeutet: noch nicht hinterlegt.",
+      "grid": {
+        "title": "Netzanschluss und Bezugsgrenze",
+        "description": "Lege die Bezugsgrenze fest, die HEMS für unverbindliche Empfehlungen im Shadow-Modus verwendet. Sie ist ein Planungswert und keine bestätigte Netzbetreibergrenze. Es werden keine Geräte gesteuert.",
         "data": {
           "grid_limit_kw": "Netzwirksame Bezugsleistung (kW)",
-          "safety_margin_pct": "Sicherheitsabstand zur Bezugsgrenze (%)",
-          "import_price_eur_kwh": "Variabler Bezugspreis gesamt (EUR/kWh)",
-          "export_price_eur_kwh": "Einspeisevergütung (EUR/kWh)",
-          "capacity_price_eur_kw_month": "Leistungspreis (EUR/kW und Monat)"
+          "safety_margin_pct": "Sicherheitsabstand zur Bezugsgrenze (%)"
+        },
+        "data_description": {
+          "grid_limit_kw": "Bezugsleistungsgrenze deines Netzanschlusses in kW. Den gültigen Wert beim Netzbetreiber oder Elektriker bestätigen.",
+          "safety_margin_pct": "Ab diesem Prozentsatz unterhalb der eingestellten Bezugsgrenze gibt HEMS im Shadow-Modus einen Hinweis. Die Einstellung verändert weder Wechselrichter noch Wallbox."
         }
       },
       "behavior": {
         "title": "Energiefluss, Datenqualität und Betriebsart",
-        "description": "Der Hausverbrauch wird automatisch berechnet: Wechselrichterleistung + Netzbezug − Netzeinspeisung. Die Einstellungen für Aktualität und Plausibilität befinden sich jetzt auf derselben Seite, damit der Assistent ohne separaten Datenaktualitätsschritt fortgesetzt wird. Die optionale Batteriekorrektur benötigt einen gültigen Batteriesensor.",
+        "description": "Der Hausverbrauch wird berechnet als Wechselrichter-AC-Erzeugung + Netzbezug − Netzeinspeisung. Es werden nur Einstellungen angezeigt, die zu den oben zugeordneten Sensoren passen. Monitor misst nur; Shadow berechnet zusätzlich unverbindliche Empfehlungen und steuert keine Geräte.",
         "data": {
           "grid_import_power_sign": "Vorzeichen des Netzbezugssensors (positiv/negativ)",
           "grid_export_power_sign": "Vorzeichen des Netzeinspeisesensors (positiv/negativ)",
@@ -67,11 +82,25 @@
           "forecast_sensor_max_age_seconds": "Maximales Alter für Prognosesensoren (Sekunden)",
           "max_power_sanity_kw": "Plausibilitätsgrenze je Leistungssensor (kW)",
           "mode": "Betriebsart"
+        },
+        "data_description": {
+          "grid_import_power_sign": "Positiv wählen, wenn der Netzbezugssensor den Strombezug als positive Zahl ausgibt. Negativ wählen, wenn der Bezug als negative Zahl erscheint.",
+          "grid_export_power_sign": "Positiv wählen, wenn der Einspeisesensor die Netzeinspeisung als positive Zahl ausgibt. Negativ wählen, wenn die Einspeisung als negative Zahl erscheint.",
+          "grid_power_sign": "Vorzeichenrichtung des alten bidirektionalen Netzsensors. Die Auswahl muss bewirken, dass Netzbezug nach der Normalisierung positiv ist.",
+          "battery_power_sign": "Positiv wählen, wenn Laden als positiver Wert angezeigt wird; negativ, wenn Laden als negativer Wert angezeigt wird.",
+          "ev_charging_power_sign": "Positiv wählen, wenn die Ladeleistung als positiver Wert angezeigt wird; negativ bei negativem Messwert.",
+          "house_load_includes_ev_charger": "Zieht die Wallbox-Leistung nur vom gelernten Grundverbrauch ohne E-Auto ab. Der angezeigte gesamte Hausverbrauch bleibt unverändert. Benötigt einen gültigen Wallbox-Leistungssensor.",
+          "house_load_include_battery_flow": "Optionale Korrektur für PV-Erzeugungssensoren, deren Messwert vor Berücksichtigung des Batterie-Ladens/Entladens liegt. Positive Batterieleistung bedeutet Laden und wird abgezogen; Entladen wird addiert. Nur aktivieren, wenn die Wechselrichterleistung genau diese Messbedeutung hat.",
+          "power_sensor_max_age_seconds": "Maximales Alter eines Leistungsmesswerts, bevor HEMS ihn als veraltet einstuft. Kürzere Werte erkennen Ausfälle schneller; wähle einen Wert etwas oberhalb des normalen Aktualisierungsintervalls des Sensors.",
+          "soc_sensor_max_age_seconds": "Maximales Alter eines Batterie- oder Fahrzeug-Ladezustands, bevor HEMS ihn als veraltet einstuft. Diese Sensoren aktualisieren sich oft seltener als Leistungssensoren.",
+          "forecast_sensor_max_age_seconds": "Maximales Alter eines externen Prognosewerts, bevor HEMS ihn als veraltet einstuft. Prognosen werden normalerweise seltener aktualisiert als Live-Leistungsdaten.",
+          "max_power_sanity_kw": "Maximal plausibler Betrag je Leistungssensor. Größere Werte werden verworfen. Der Grenzwert muss über der maximal möglichen Leistung von Wechselrichter, Netz, Batterie und Wallbox liegen.",
+          "mode": "Monitor erfasst nur Messwerte. Shadow berechnet zusätzlich unverbindliche Vorschläge zur Lastspitzenreduktion. Beide Betriebsarten steuern keine Geräte."
         }
       },
       "forecast": {
         "title": "PV-Prognose und Anlagendaten",
-        "description": "Wähle die Datenquelle und trage die tatsächliche Anlagengeometrie ein. Die zweite Dachfläche kann bei einer einheitlichen Ausrichtung auf 0 kWp bleiben. GeoSphere benötigt die Standortkoordinaten, aber keine API-Zugangsdaten.",
+        "description": "Wähle die Prognosequelle und beschreibe die tatsächliche PV-Anlage. Der Standort wird für die GeoSphere-Wetterdaten verwendet. Dachfläche 2 bei nur einer Ausrichtung auf 0 kWp belassen.",
         "data": {
           "pv_forecast_source": "PV-Prognosequelle",
           "geosphere_model": "GeoSphere-Wettermodell",
@@ -88,8 +117,60 @@
           "pv_inverter_max_ac_kw": "Maximale AC-Leistung des Wechselrichters (kW; 0 = unbegrenzt)",
           "pv_noct_c": "NOCT-Modultemperatur (°C)",
           "pv_ground_albedo": "Bodenreflexion / Albedo"
+        },
+        "data_description": {
+          "pv_forecast_source": "Auto bevorzugt die lokale Helios-Forecast-Integration, wenn sie verfügbar ist, und verwendet sonst GeoSphere. Die anderen Optionen erzwingen eine bestimmte Quelle.",
+          "geosphere_model": "GeoSphere-Wettermodell, wenn GeoSphere verwendet wird. Ensemble nutzt die Medianwerte der Prognoseeingaben, deterministisch einen einzelnen Modelllauf.",
+          "latitude": "Breitengrad der PV-Anlage in Dezimalgrad. Der Home-Assistant-Standort wird, sofern vorhanden, vorausgefüllt.",
+          "longitude": "Längengrad der PV-Anlage in Dezimalgrad. Der Home-Assistant-Standort wird, sofern vorhanden, vorausgefüllt.",
+          "pv_array_1_kwp": "Installierte DC-Spitzenleistung der Dachfläche 1 in kWp.",
+          "pv_array_1_tilt_deg": "Neigung der Dachfläche gegenüber der Horizontalen: 0° ist flach, 90° senkrecht.",
+          "pv_array_1_azimuth_deg": "Azimut der Dachfläche: 0° Norden, 90° Osten, 180° Süden, 270° Westen.",
+          "pv_array_2_kwp": "Installierte DC-Spitzenleistung der Dachfläche 2. Bei nur einer Dachausrichtung auf 0 belassen.",
+          "pv_array_2_tilt_deg": "Neigung der Dachfläche 2. Nur relevant, wenn Dachfläche 2 mehr als 0 kWp hat.",
+          "pv_array_2_azimuth_deg": "Azimut der Dachfläche 2: 0° Norden, 90° Osten, 180° Süden, 270° Westen.",
+          "pv_system_losses_pct": "Gesamte Wechselrichter-, Leitungs- und sonstige Systemverluste in Prozent. Verschattung nicht zusätzlich einrechnen, wenn sie hier bereits enthalten ist.",
+          "pv_temperature_coefficient_pct_per_c": "Temperaturkoeffizient der Modulleistung. Den Wert aus dem Moduldatenblatt verwenden; er ist normalerweise negativ.",
+          "pv_inverter_max_ac_kw": "Maximale AC-Ausgangsleistung des Wechselrichters in kW. 0 verwenden, wenn keine Begrenzung berücksichtigt werden soll.",
+          "pv_noct_c": "NOCT-Modultemperatur (Nominal Operating Cell Temperature) aus dem Moduldatenblatt in °C.",
+          "pv_ground_albedo": "Bodenreflexion: 0 für dunkle Flächen, etwa 0,2 für normalen Untergrund und höhere Werte für helle Flächen wie Schnee."
         }
       }
+    }
+  },
+  "selector": {
+    "grid_import_direction": {
+      "positive_import": "Bezug wird positiv angezeigt",
+      "negative_import": "Bezug wird negativ angezeigt"
+    },
+    "grid_export_direction": {
+      "positive_flow": "Einspeisung wird positiv angezeigt",
+      "negative_flow": "Einspeisung wird negativ angezeigt"
+    },
+    "legacy_grid_direction": {
+      "negative_import": "Bezug negativ / Einspeisung positiv",
+      "positive_import": "Bezug positiv / Einspeisung negativ"
+    },
+    "battery_direction": {
+      "positive_charging": "Laden wird positiv angezeigt",
+      "negative_charging": "Laden wird negativ angezeigt"
+    },
+    "ev_direction": {
+      "positive_consumption": "Ladeleistung wird positiv angezeigt",
+      "negative_consumption": "Ladeleistung wird negativ angezeigt"
+    },
+    "operating_mode": {
+      "monitor": "Monitor — nur Messwerte",
+      "shadow": "Shadow — Empfehlungen ohne Steuerung"
+    },
+    "forecast_source": {
+      "auto": "Automatisch (Helios, falls verfügbar, sonst GeoSphere)",
+      "helios_only": "Nur Helios Forecast",
+      "geosphere_only": "Nur GeoSphere Austria"
+    },
+    "geosphere_model": {
+      "ensemble-v2-1h-1km": "Ensemble-Median",
+      "nwp-v2-1h-1km": "Deterministisches Modell"
     }
   }
 }

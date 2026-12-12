@@ -1,13 +1,18 @@
 """Import, metadata and translation checks against the supported HA runtime."""
 
+import asyncio
 import importlib
 import json
 from pathlib import Path
 
 from homeassistant.config_entries import OptionsFlowWithReload
+from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import selector
 
-from custom_components.home_energy_manager.config_flow import HEMSOptionsFlow
+from custom_components.home_energy_manager.config_flow import (
+    HEMSOptionsFlow,
+    normalise_options,
+)
 from custom_components.home_energy_manager.const import VERSION
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
@@ -69,7 +74,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
     assert manifest["version"] == VERSION
     assert manifest["single_config_entry"] is True
 
-    required_steps = {"install", "entities", "tariffs", "behavior", "forecast"}
+    required_steps = {"install", "entities", "grid", "behavior", "forecast"}
     required_forecast_fields = {
         "pv_forecast_source",
         "geosphere_model",
@@ -91,6 +96,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
         translations = json.loads((INTEGRATION / filename).read_text())
         options = translations["options"]["step"]
         assert required_steps <= options.keys()
+        assert "tariffs" not in options
         assert all(
             placeholder in options["install"]["description"]
             for placeholder in (
@@ -100,6 +106,25 @@ def test_manifest_and_translations_are_valid_json() -> None:
             )
         )
         assert required_forecast_fields <= options["forecast"]["data"].keys()
+        for step in options.values():
+            assert set(step.get("data_description", {})) <= set(step.get("data", {}))
+        selector_keys = {
+            "grid_import_direction",
+            "grid_export_direction",
+            "legacy_grid_direction",
+            "battery_direction",
+            "ev_direction",
+            "operating_mode",
+            "forecast_source",
+            "geosphere_model",
+        }
+        assert selector_keys <= translations["selector"].keys()
+        assert {"grid_limit_kw", "safety_margin_pct"} <= options["grid"]["data"].keys()
+        assert not {
+            "import_price_eur_kwh",
+            "export_price_eur_kwh",
+            "capacity_price_eur_kw_month",
+        } & options["grid"]["data"].keys()
         assert "pv_energy_total_entity" in options["entities"]["data"]
         assert "grid_import_power_entity" in options["entities"]["data"]
         assert "grid_export_power_entity" in options["entities"]["data"]
@@ -120,3 +145,114 @@ def test_manifest_and_translations_are_valid_json() -> None:
             "forecast_sensor_max_age_seconds",
             "max_power_sanity_kw",
         } <= options["behavior"]["data"].keys()
+
+
+def test_option_normalisation_removes_retired_and_duplicate_settings() -> None:
+    """Keep the saved options minimal and prefer dedicated grid-flow sensors."""
+    options = normalise_options(
+        {
+            "grid_import_power_entity": "sensor.grid_import",
+            "grid_export_power_entity": "sensor.grid_export",
+            "grid_power_entity": "sensor.legacy_grid",
+            "house_load_power_entity": "sensor.old_house_load",
+            "house_load_power_sign": "negative_consumption",
+            "import_price_eur_kwh": 0.32,
+            "export_price_eur_kwh": 0.08,
+            "capacity_price_eur_kw_month": 3.5,
+        }
+    )
+
+    assert options["grid_import_power_entity"] == "sensor.grid_import"
+    assert options["grid_export_power_entity"] == "sensor.grid_export"
+    assert options["grid_power_entity"] is None
+    assert "house_load_power_entity" not in options
+    assert "house_load_power_sign" not in options
+    assert "import_price_eur_kwh" not in options
+    assert "export_price_eur_kwh" not in options
+    assert "capacity_price_eur_kw_month" not in options
+    assert options["house_load_includes_ev_charger"] is False
+
+
+def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> None:
+    """Validate retained numeric values and preserve the signed-meter migration path."""
+    options = normalise_options(
+        {
+            "grid_power_entity": "sensor.legacy_grid",
+            "power_sensor_max_age_seconds": 999999,
+            "soc_sensor_max_age_seconds": -1,
+            "max_power_sanity_kw": float("nan"),
+            "pv_array_1_kwp": "not-a-number",
+            "mode": "automatic",
+        }
+    )
+
+    assert options["grid_power_entity"] == "sensor.legacy_grid"
+    assert options["power_sensor_max_age_seconds"] == 3600
+    assert options["soc_sensor_max_age_seconds"] == 60
+    assert options["max_power_sanity_kw"] == 100.0
+    assert options["pv_array_1_kwp"] == 0.0
+    assert options["mode"] == "monitor"
+
+
+def test_final_options_submission_returns_create_entry_data() -> None:
+    """Exercise the last form submit and ensure HA receives normalized options."""
+    async def submit_options() -> None:
+        flow = HEMSOptionsFlow()
+        flow.flow_id = "test-flow"
+        flow.handler = "test-entry"
+        flow.context = {}
+        result = await flow.async_step_forecast(user_input={})
+
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert "title" not in result
+        assert result["data"]["mode"] == "monitor"
+        assert result["data"]["power_sensor_max_age_seconds"] == 120
+        assert result["data"]["house_load_includes_ev_charger"] is False
+
+    asyncio.run(submit_options())
+
+
+def test_behavior_form_only_shows_relevant_grid_and_optional_sensor_settings() -> None:
+    """Prevent duplicate grid signs and hide corrections without matching sensors."""
+    async def build_form(options: dict[str, object]) -> set[str]:
+        flow = HEMSOptionsFlow()
+        flow.flow_id = "test-flow"
+        flow.handler = "test-entry"
+        flow.context = {}
+        flow._options = options
+        result = await flow.async_step_behavior()
+        return {
+            getattr(key, "schema", key)
+            for key in result["data_schema"].schema
+        }
+
+    async def verify_forms() -> None:
+        separate = await build_form(
+            {
+                "grid_import_power_entity": "sensor.grid_import",
+                "grid_export_power_entity": "sensor.grid_export",
+            }
+        )
+        assert "grid_import_power_sign" in separate
+        assert "grid_export_power_sign" in separate
+        assert "grid_power_sign" not in separate
+        assert "battery_power_sign" not in separate
+        assert "ev_charging_power_sign" not in separate
+
+        legacy = await build_form({"grid_power_entity": "sensor.grid"})
+        assert "grid_power_sign" in legacy
+        assert "grid_import_power_sign" not in legacy
+        assert "grid_export_power_sign" not in legacy
+
+        optional_sensors = await build_form(
+            {
+                "battery_power_entity": "sensor.battery_power",
+                "ev_charging_power_entity": "sensor.ev_power",
+            }
+        )
+        assert "battery_power_sign" in optional_sensors
+        assert "house_load_include_battery_flow" in optional_sensors
+        assert "ev_charging_power_sign" in optional_sensors
+        assert "house_load_includes_ev_charger" in optional_sensors
+
+    asyncio.run(verify_forms())

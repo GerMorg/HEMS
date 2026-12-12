@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Any
 
 try:
@@ -18,9 +19,7 @@ from .const import (
     BATTERY_SIGN_POSITIVE_CHARGING,
     CONF_AUTO_DISCOVERY,
     CONF_BATTERY_POWER_SIGN,
-    CONF_CAPACITY_PRICE,
     CONF_EV_CHARGING_POWER_SIGN,
-    CONF_EXPORT_PRICE,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
     CONF_FORECAST_SOURCE,
     CONF_GEOSPHERE_MODEL,
@@ -30,7 +29,6 @@ from .const import (
     CONF_GRID_POWER_SIGN,
     CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
     CONF_HOUSE_LOAD_INCLUDES_EV,
-    CONF_IMPORT_PRICE,
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_MAX_POWER_SANITY_KW,
@@ -66,9 +64,116 @@ from .const import (
     HOUSE_LOAD_SIGN_POSITIVE,
     MODE_MONITOR,
     MODE_SHADOW,
+    ROLE_BATTERY_POWER,
+    ROLE_EV_CHARGING_POWER,
+    ROLE_GRID_EXPORT_POWER,
+    ROLE_GRID_IMPORT_POWER,
+    ROLE_GRID_POWER,
 )
 from .discovery import discover_entities
 from .installation import get_installation_status, installation_summary
+
+
+def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
+    """Return a serialisable, range-checked options dictionary for the entry."""
+    entity_keys = {f"{role}_entity" for role in ENTITY_ROLES}
+    allowed_keys = set(DEFAULTS) | entity_keys
+    cleaned = {key: value for key, value in options.items() if key in allowed_keys}
+    cleaned = {**DEFAULTS, **cleaned}
+
+    numeric_specs = {
+        CONF_GRID_LIMIT_KW: (1, 100, False),
+        CONF_SAFETY_MARGIN_PCT: (0, 50, False),
+        CONF_POWER_SENSOR_MAX_AGE_SECONDS: (15, 3600, True),
+        CONF_SOC_SENSOR_MAX_AGE_SECONDS: (60, 86400, True),
+        CONF_FORECAST_SENSOR_MAX_AGE_SECONDS: (60, 86400, True),
+        CONF_MAX_POWER_SANITY_KW: (5, 500, False),
+        CONF_LATITUDE: (-90, 90, False),
+        CONF_LONGITUDE: (-180, 180, False),
+        CONF_PV_ARRAY_1_KWP: (0, 100, False),
+        CONF_PV_ARRAY_1_TILT: (0, 90, True),
+        CONF_PV_ARRAY_1_AZIMUTH: (0, 359, True),
+        CONF_PV_ARRAY_2_KWP: (0, 100, False),
+        CONF_PV_ARRAY_2_TILT: (0, 90, True),
+        CONF_PV_ARRAY_2_AZIMUTH: (0, 359, True),
+        CONF_PV_SYSTEM_LOSSES: (0, 40, False),
+        CONF_PV_TEMP_COEFFICIENT: (-1, 0, False),
+        CONF_PV_INVERTER_MAX_AC: (0, 100, False),
+        CONF_PV_NOCT: (25, 65, False),
+        CONF_PV_ALBEDO: (0, 0.9, False),
+    }
+    for key, (lower, upper, integer) in numeric_specs.items():
+        default = DEFAULTS.get(key, 0.0)
+        try:
+            value = float(cleaned.get(key, default))
+        except (TypeError, ValueError, OverflowError):
+            value = float(default)
+        if not isfinite(value):
+            value = float(default)
+        value = min(float(upper), max(float(lower), value))
+        cleaned[key] = int(value) if integer else value
+
+    for key in (
+        CONF_AUTO_DISCOVERY,
+        CONF_HOUSE_LOAD_INCLUDES_EV,
+        CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
+    ):
+        value = cleaned.get(key, DEFAULTS[key])
+        if isinstance(value, str):
+            cleaned[key] = value.strip().lower() in {"1", "true", "yes", "on"}
+        else:
+            cleaned[key] = bool(value)
+
+    allowed_values = {
+        CONF_MODE: {MODE_MONITOR, MODE_SHADOW},
+        CONF_FORECAST_SOURCE: {
+            FORECAST_SOURCE_AUTO,
+            FORECAST_SOURCE_HELIOS_ONLY,
+            FORECAST_SOURCE_GEOSPHERE_ONLY,
+        },
+        CONF_GEOSPHERE_MODEL: {
+            GEOSPHERE_MODEL_DETERMINISTIC,
+            GEOSPHERE_MODEL_ENSEMBLE_MEDIAN,
+        },
+        CONF_GRID_IMPORT_POWER_SIGN: {
+            GRID_SIGN_POSITIVE_IMPORT,
+            GRID_SIGN_NEGATIVE_IMPORT,
+        },
+        CONF_GRID_EXPORT_POWER_SIGN: {
+            GRID_SIGN_POSITIVE_FLOW,
+            GRID_SIGN_NEGATIVE_FLOW,
+        },
+        CONF_GRID_POWER_SIGN: {
+            GRID_SIGN_NEGATIVE_IMPORT,
+            GRID_SIGN_POSITIVE_IMPORT,
+        },
+        CONF_BATTERY_POWER_SIGN: {
+            BATTERY_SIGN_POSITIVE_CHARGING,
+            BATTERY_SIGN_NEGATIVE_CHARGING,
+        },
+        CONF_EV_CHARGING_POWER_SIGN: {
+            HOUSE_LOAD_SIGN_POSITIVE,
+            HOUSE_LOAD_SIGN_NEGATIVE,
+        },
+    }
+    for key, values in allowed_values.items():
+        if cleaned.get(key) not in values:
+            cleaned[key] = DEFAULTS[key]
+
+    for key in entity_keys:
+        entity_id = cleaned.get(key)
+        cleaned[key] = (
+            entity_id.strip() if isinstance(entity_id, str) and entity_id.strip() else None
+        )
+
+    # Dedicated import/export channels supersede the legacy signed meter.
+    if cleaned.get(f"{ROLE_GRID_IMPORT_POWER}_entity") or cleaned.get(
+        f"{ROLE_GRID_EXPORT_POWER}_entity"
+    ):
+        cleaned[f"{ROLE_GRID_POWER}_entity"] = None
+
+    # Retired source mapping and currently unused price settings are dropped.
+    return cleaned
 
 
 class HEMSConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -155,14 +260,29 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
     ) -> config_entries.ConfigFlowResult:
         """Configure explicit entity mappings and opt-in best-effort discovery."""
         if user_input is not None:
+            previous_roles = self._mapped_roles()
+            legacy_selector_hidden = (
+                ROLE_GRID_IMPORT_POWER in previous_roles
+                or ROLE_GRID_EXPORT_POWER in previous_roles
+            )
             self._options[CONF_AUTO_DISCOVERY] = bool(
                 user_input.get(CONF_AUTO_DISCOVERY, False)
             )
-            # Blank selectors intentionally clear old mappings rather than silently
-            # falling back to an automatically guessed entity.
+            # An omitted optional selector means it is blank. Preserve the legacy
+            # mapping only when that selector was hidden on the submitted form.
             for role in ENTITY_ROLES:
-                self._options[f"{role}_entity"] = user_input.get(f"{role}_entity") or None
-            return await self.async_step_tariffs()
+                if role == ROLE_GRID_POWER and legacy_selector_hidden:
+                    continue
+                self._options[f"{role}_entity"] = (
+                    user_input.get(f"{role}_entity") or None
+                )
+            mapped_separate = bool(
+                self._options.get(f"{ROLE_GRID_IMPORT_POWER}_entity")
+                or self._options.get(f"{ROLE_GRID_EXPORT_POWER}_entity")
+            )
+            if mapped_separate:
+                self._options[f"{ROLE_GRID_POWER}_entity"] = None
+            return await self.async_step_grid()
 
         discovered = discover_entities(self.hass)
         suggested = {
@@ -170,6 +290,18 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             for role in ENTITY_ROLES
             if self._options.get(f"{role}_entity")
         }
+        mapped_roles = self._mapped_roles()
+        visible_roles = [
+            role
+            for role in ENTITY_ROLES
+            if not (
+                role == ROLE_GRID_POWER
+                and (
+                    ROLE_GRID_IMPORT_POWER in mapped_roles
+                    or ROLE_GRID_EXPORT_POWER in mapped_roles
+                )
+            )
+        ]
         schema = probatio.Schema(
             {
                 probatio.Required(
@@ -180,7 +312,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     probatio.Optional(f"{role}_entity"): selector.EntitySelector(
                         selector.EntitySelectorConfig(domain="sensor")
                     )
-                    for role in ENTITY_ROLES
+                    for role in visible_roles
                 },
             }
         )
@@ -196,13 +328,14 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             },
         )
 
-    async def async_step_tariffs(
+    async def async_step_grid(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        """Configure the economic parameters used by shadow planning."""
+        """Configure the connection reference used by Shadow recommendations."""
         if user_input is not None:
             self._options.update(user_input)
             return await self.async_step_behavior()
+
         schema = probatio.Schema(
             {
                 probatio.Required(
@@ -221,152 +354,142 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=0, max=50, step=1, mode="slider")
                 ),
-                probatio.Required(
-                    CONF_IMPORT_PRICE,
-                    default=self._options.get(CONF_IMPORT_PRICE, 0.0),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=0, max=5, step=0.001, mode="box")
-                ),
-                probatio.Required(
-                    CONF_EXPORT_PRICE,
-                    default=self._options.get(CONF_EXPORT_PRICE, 0.0),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=0, max=5, step=0.001, mode="box")
-                ),
-                probatio.Required(
-                    CONF_CAPACITY_PRICE,
-                    default=self._options.get(CONF_CAPACITY_PRICE, 0.0),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=0, max=100, step=0.1, mode="box")
-                ),
             }
         )
-        return self.async_show_form(step_id="tariffs", data_schema=schema)
+        return self.async_show_form(step_id="grid", data_schema=schema)
+
+    def _mapped_roles(self) -> set[str]:
+        """Return explicitly mapped roles plus opt-in discovered roles."""
+        roles = {
+            role for role in ENTITY_ROLES if self._options.get(f"{role}_entity")
+        }
+        if self._options.get(CONF_AUTO_DISCOVERY, DEFAULTS[CONF_AUTO_DISCOVERY]):
+            roles.update(discover_entities(self.hass))
+        if ROLE_GRID_IMPORT_POWER in roles or ROLE_GRID_EXPORT_POWER in roles:
+            roles.discard(ROLE_GRID_POWER)
+        return roles
 
     async def async_step_behavior(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        """Configure energy-flow directions, data quality and the safe operating mode."""
+        """Configure only relevant flow directions, freshness limits and operating mode."""
         if user_input is not None:
             self._options.update(user_input)
-            for key, default in (
-                (CONF_POWER_SENSOR_MAX_AGE_SECONDS, DEFAULTS[CONF_POWER_SENSOR_MAX_AGE_SECONDS]),
-                (CONF_SOC_SENSOR_MAX_AGE_SECONDS, DEFAULTS[CONF_SOC_SENSOR_MAX_AGE_SECONDS]),
-                (
-                    CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
-                    DEFAULTS[CONF_FORECAST_SENSOR_MAX_AGE_SECONDS],
-                ),
-            ):
-                try:
-                    self._options[key] = int(float(self._options.get(key, default)))
-                except (TypeError, ValueError, OverflowError):
-                    self._options[key] = default
-            try:
-                self._options[CONF_MAX_POWER_SANITY_KW] = float(
-                    self._options.get(
-                        CONF_MAX_POWER_SANITY_KW, DEFAULTS[CONF_MAX_POWER_SANITY_KW]
-                    )
-                )
-            except (TypeError, ValueError, OverflowError):
-                self._options[CONF_MAX_POWER_SANITY_KW] = DEFAULTS[CONF_MAX_POWER_SANITY_KW]
+            mapped_roles = self._mapped_roles()
+            if ROLE_BATTERY_POWER not in mapped_roles:
+                self._options[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW] = False
+            if ROLE_EV_CHARGING_POWER not in mapped_roles:
+                self._options[CONF_HOUSE_LOAD_INCLUDES_EV] = False
+            self._options = normalise_options(self._options)
             return await self.async_step_forecast()
 
-        # Clamp retained v0.3.x options to the new selector ranges before
-        # rendering the combined page. This also handles users who previously
-        # saved the former seven-day SoC freshness maximum.
-        bounds = (
-            (CONF_POWER_SENSOR_MAX_AGE_SECONDS, 15, 3600),
-            (CONF_SOC_SENSOR_MAX_AGE_SECONDS, 60, 86400),
-            (CONF_FORECAST_SENSOR_MAX_AGE_SECONDS, 60, 86400),
-            (CONF_MAX_POWER_SANITY_KW, 5, 500),
-        )
-        for key, lower, upper in bounds:
-            default = DEFAULTS[key]
-            try:
-                value = float(self._options.get(key, default))
-            except (TypeError, ValueError, OverflowError):
-                value = float(default)
-            if value != value or value in (float("inf"), float("-inf")):
-                value = float(default)
-            value = min(float(upper), max(float(lower), value))
-            self._options[key] = (
-                float(value) if key == CONF_MAX_POWER_SANITY_KW else int(value)
+        # Keep legacy installations compatible, but do not display its sign option
+        # alongside the two independent signs used by dedicated import/export sensors.
+        mapped_roles = self._mapped_roles()
+        fields: dict[Any, Any] = {}
+        if ROLE_GRID_IMPORT_POWER in mapped_roles or ROLE_GRID_EXPORT_POWER in mapped_roles:
+            fields.update(
+                {
+                    probatio.Required(
+                        CONF_GRID_IMPORT_POWER_SIGN,
+                        default=self._options.get(
+                            CONF_GRID_IMPORT_POWER_SIGN,
+                            DEFAULTS[CONF_GRID_IMPORT_POWER_SIGN],
+                        ),
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[GRID_SIGN_POSITIVE_IMPORT, GRID_SIGN_NEGATIVE_IMPORT],
+                            translation_key="grid_import_direction",
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                    probatio.Required(
+                        CONF_GRID_EXPORT_POWER_SIGN,
+                        default=self._options.get(
+                            CONF_GRID_EXPORT_POWER_SIGN,
+                            DEFAULTS[CONF_GRID_EXPORT_POWER_SIGN],
+                        ),
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[GRID_SIGN_POSITIVE_FLOW, GRID_SIGN_NEGATIVE_FLOW],
+                            translation_key="grid_export_direction",
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    ),
+                }
             )
-
-        schema = probatio.Schema(
-            {
-                probatio.Required(
-                    CONF_GRID_IMPORT_POWER_SIGN,
-                    default=self._options.get(
-                        CONF_GRID_IMPORT_POWER_SIGN, DEFAULTS[CONF_GRID_IMPORT_POWER_SIGN]
-                    ),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=[GRID_SIGN_POSITIVE_IMPORT, GRID_SIGN_NEGATIVE_IMPORT],
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                probatio.Required(
-                    CONF_GRID_EXPORT_POWER_SIGN,
-                    default=self._options.get(
-                        CONF_GRID_EXPORT_POWER_SIGN, DEFAULTS[CONF_GRID_EXPORT_POWER_SIGN]
-                    ),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=[GRID_SIGN_POSITIVE_FLOW, GRID_SIGN_NEGATIVE_FLOW],
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
+        elif ROLE_GRID_POWER in mapped_roles:
+            fields[
                 probatio.Required(
                     CONF_GRID_POWER_SIGN,
                     default=self._options.get(
                         CONF_GRID_POWER_SIGN, DEFAULTS[CONF_GRID_POWER_SIGN]
                     ),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=[GRID_SIGN_NEGATIVE_IMPORT, GRID_SIGN_POSITIVE_IMPORT],
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                probatio.Required(
-                    CONF_BATTERY_POWER_SIGN,
-                    default=self._options.get(
-                        CONF_BATTERY_POWER_SIGN, DEFAULTS[CONF_BATTERY_POWER_SIGN]
+                )
+            ] = selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=[GRID_SIGN_NEGATIVE_IMPORT, GRID_SIGN_POSITIVE_IMPORT],
+                    translation_key="legacy_grid_direction",
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            )
+
+        if ROLE_BATTERY_POWER in mapped_roles:
+            fields.update(
+                {
+                    probatio.Required(
+                        CONF_BATTERY_POWER_SIGN,
+                        default=self._options.get(
+                            CONF_BATTERY_POWER_SIGN, DEFAULTS[CONF_BATTERY_POWER_SIGN]
+                        ),
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[
+                                BATTERY_SIGN_POSITIVE_CHARGING,
+                                BATTERY_SIGN_NEGATIVE_CHARGING,
+                            ],
+                            translation_key="battery_direction",
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
                     ),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=[
-                            BATTERY_SIGN_POSITIVE_CHARGING,
-                            BATTERY_SIGN_NEGATIVE_CHARGING,
-                        ],
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                probatio.Required(
-                    CONF_EV_CHARGING_POWER_SIGN,
-                    default=self._options.get(
-                        CONF_EV_CHARGING_POWER_SIGN,
-                        DEFAULTS[CONF_EV_CHARGING_POWER_SIGN],
-                    ),
-                ): selector.SelectSelector(
-                    selector.SelectSelectorConfig(
-                        options=[HOUSE_LOAD_SIGN_POSITIVE, HOUSE_LOAD_SIGN_NEGATIVE],
-                        mode=selector.SelectSelectorMode.DROPDOWN,
-                    )
-                ),
-                probatio.Required(
-                    CONF_HOUSE_LOAD_INCLUDES_EV,
-                    default=self._options.get(
-                        CONF_HOUSE_LOAD_INCLUDES_EV, DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV]
-                    ),
-                ): selector.BooleanSelector(),
-                probatio.Required(
-                    CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
-                    default=self._options.get(
+                    probatio.Required(
                         CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
-                        DEFAULTS[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW],
+                        default=self._options.get(
+                            CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
+                            DEFAULTS[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW],
+                        ),
+                    ): selector.BooleanSelector(),
+                }
+            )
+
+        if ROLE_EV_CHARGING_POWER in mapped_roles:
+            fields.update(
+                {
+                    probatio.Required(
+                        CONF_EV_CHARGING_POWER_SIGN,
+                        default=self._options.get(
+                            CONF_EV_CHARGING_POWER_SIGN,
+                            DEFAULTS[CONF_EV_CHARGING_POWER_SIGN],
+                        ),
+                    ): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=[HOUSE_LOAD_SIGN_POSITIVE, HOUSE_LOAD_SIGN_NEGATIVE],
+                            translation_key="ev_direction",
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
                     ),
-                ): selector.BooleanSelector(),
+                    probatio.Required(
+                        CONF_HOUSE_LOAD_INCLUDES_EV,
+                        default=self._options.get(
+                            CONF_HOUSE_LOAD_INCLUDES_EV,
+                            DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
+                        ),
+                    ): selector.BooleanSelector(),
+                }
+            )
+
+        fields.update(
+            {
                 probatio.Required(
                     CONF_POWER_SENSOR_MAX_AGE_SECONDS,
                     default=self._options.get(
@@ -408,12 +531,13 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[MODE_MONITOR, MODE_SHADOW],
+                        translation_key="operating_mode",
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
             }
         )
-        return self.async_show_form(step_id="behavior", data_schema=schema)
+        return self.async_show_form(step_id="behavior", data_schema=probatio.Schema(fields))
 
     async def async_step_forecast(
         self, user_input: dict[str, Any] | None = None
@@ -421,7 +545,8 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         """Configure the physical PV model and local forecast coordinates."""
         if user_input is not None:
             self._options.update(user_input)
-            return self.async_create_entry(title="", data=self._options)
+            options = normalise_options(self._options)
+            return self.async_create_entry(data=options)
         defaults = DEFAULTS
         try:
             latitude = float(
@@ -445,6 +570,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                             FORECAST_SOURCE_HELIOS_ONLY,
                             FORECAST_SOURCE_GEOSPHERE_ONLY,
                         ],
+                        translation_key="forecast_source",
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
@@ -459,6 +585,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                             GEOSPHERE_MODEL_ENSEMBLE_MEDIAN,
                             GEOSPHERE_MODEL_DETERMINISTIC,
                         ],
+                        translation_key="geosphere_model",
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
