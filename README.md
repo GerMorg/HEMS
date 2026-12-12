@@ -53,7 +53,7 @@ The initial 10 kW grid reference is a configurable planning placeholder for Shad
 
 ## PV forecast model
 
-The PV forecast provider is now called by the live HEMS coordinator. It runs in the normal refresh cycle, while its source adapters retain their own longer refresh intervals (15 minutes for Helios; up to 150 minutes for GeoSphere). A provider timeout or outage does not block grid, battery or household measurements.
+The live HEMS coordinator schedules PV forecast retrieval as a separate background task at most once per minute; it never waits for the weather network request. Source adapters retain their longer refresh intervals (15 minutes for Helios; up to 150 minutes for GeoSphere). A provider timeout or outage therefore does not delay grid, battery or household measurements.
 
 The direct GeoSphere source uses the current C-LAEF AlpeAdria forecast models. HEMS converts global horizontal irradiance into plane-of-array irradiance for up to two separately configured roof planes, estimates module temperature using ambient temperature and NOCT, applies the configured temperature coefficient and system losses, sums the arrays and optionally clips output to the inverter's AC limit. The calculation is an engineering model, not a guarantee of actual production; shading, snow, soiling, curtailment and site-specific effects still matter.
 
