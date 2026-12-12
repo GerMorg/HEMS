@@ -129,3 +129,21 @@ def test_shadow_dispatch_rejects_non_contiguous_forecast_timeline() -> None:
     result = _optimize(loads, pv)
 
     assert result["status"] == "invalid_load_timeline"
+
+
+def test_shadow_dispatch_reports_battery_resolution_limit_instead_of_zero_actions() -> None:
+    loads, pv = _profiles()
+    result = optimize_battery_dispatch(
+        loads,
+        pv,
+        battery_soc_pct=50,
+        battery_capacity_kwh=100,
+        max_charge_kw=0.1,
+        max_discharge_kw=0.1,
+        reserve_soc_pct=20,
+        round_trip_efficiency_pct=90,
+        import_price_eur_kwh=0.30,
+        export_price_eur_kwh=0.08,
+    )
+    assert result["status"] == "battery_power_below_state_resolution"
+    assert result["state_step_kwh"] > 0
