@@ -75,7 +75,9 @@ def test_shadow_dispatch_requires_complete_aligned_profiles() -> None:
     loads, pv = _profiles()
     assert _optimize(loads[:-1], pv)["status"] == "insufficient_load_forecast"
 
-    pv[12]["datetime"] = (datetime(2026, 12, 12, 0, 0, tzinfo=UTC) + timedelta(hours=5)).isoformat()
+    for point in pv:
+        original = datetime.fromisoformat(point["datetime"])
+        point["datetime"] = (original + timedelta(minutes=5)).isoformat()
     result = _optimize(loads, pv)
     assert result["status"] == "forecast_time_mismatch"
 
