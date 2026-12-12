@@ -489,7 +489,6 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         healthy_count = sum(item.get("status") == "ok" for item in mapped_diagnostics)
         issue_count = sum(item.get("status") != "ok" for item in mapped_diagnostics)
 
-        inverter_ready = pv_power_w is not None
         if grid_status == "ok":
             if house_load_status == "derived":
                 setup_status = "ready_for_monitoring"
