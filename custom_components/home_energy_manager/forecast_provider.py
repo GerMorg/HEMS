@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, time, timedelta
-from math import ceil
+from math import ceil, isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -146,6 +146,49 @@ def _normalize_helios_forecast(response: Any) -> list[dict[str, Any]]:
             point["p90"] = p90
         result.append(point)
     return sorted(result, key=lambda item: item["datetime"])
+
+
+def _build_quarter_hour_profile(
+    points: list[dict[str, Any]],
+    *,
+    now: datetime,
+    slots: int = 96,
+) -> list[dict[str, Any]]:
+    """Expand native forecast intervals into an aligned quarter-hour PV profile."""
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    start_epoch = int(now.timestamp() // 900) * 900 + 900
+    parsed: list[tuple[datetime, datetime, float]] = []
+    for point in points:
+        timestamp = _as_datetime(point.get("datetime"))
+        watts = point.get("watts")
+        try:
+            power = float(watts)
+        except (TypeError, ValueError):
+            continue
+        if timestamp is None or not isfinite(power) or not 0 <= power <= 100_000:
+            continue
+        interval_hours = 0.25 if point.get("model") == "Helios Forecast" else 1.0
+        parsed.append((timestamp, timestamp + timedelta(hours=interval_hours), power))
+
+    profile: list[dict[str, Any]] = []
+    for index in range(slots):
+        timestamp = datetime.fromtimestamp(start_epoch + index * 900, UTC)
+        power = next(
+            (
+                watts
+                for start, end, watts in parsed
+                if start <= timestamp < end
+            ),
+            None,
+        )
+        profile.append(
+            {
+                "datetime": timestamp.isoformat(),
+                "watts": round(power, 1) if power is not None else None,
+            }
+        )
+    return profile
 
 
 def _integrate_forecast(
@@ -429,6 +472,9 @@ class PVForecastProvider:
                     "pv_forecast_attribution": "Helios Forecast (local integration)",
                     "pv_forecast_error": None,
                     "pv_forecast_retrieved_at": self._helios_updated_at,
+                    "pv_forecast_profile_24h": _build_quarter_hour_profile(
+                        points, now=now
+                    ),
                     "pv_forecast_verification_points": build_pv_verification_snapshots(
                         points,
                         issued_at=issued_at,
@@ -535,6 +581,9 @@ class PVForecastProvider:
             ),
             "pv_forecast_error": self._last_error,
             "pv_forecast_retrieved_at": self._geosphere_updated_at.get(geosphere_model),
+            "pv_forecast_profile_24h": _build_quarter_hour_profile(
+                pv_points, now=now
+            ),
             "pv_forecast_verification_points": build_pv_verification_snapshots(
                 pv_points,
                 issued_at=issued_at,
@@ -568,5 +617,6 @@ class PVForecastProvider:
             "pv_forecast_attribution": None,
             "pv_forecast_error": self._last_error,
             "pv_forecast_retrieved_at": None,
+            "pv_forecast_profile_24h": [],
             "pv_forecast_verification_points": [],
         }

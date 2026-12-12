@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -14,9 +15,16 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
     CONF_AUTO_DISCOVERY,
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_MAX_CHARGE,
+    CONF_BATTERY_MAX_DISCHARGE,
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
     CONF_BATTERY_POWER_SIGN,
+    CONF_BATTERY_RESERVE_SOC,
+    CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
+    CONF_BATTERY_WEAR_COST,
     CONF_EV_CHARGING_POWER_SIGN,
+    CONF_EXPORT_COMPENSATION,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
     CONF_GRID_EXPORT_POWER_SIGN,
     CONF_GRID_IMPORT_POWER_SIGN,
@@ -24,11 +32,14 @@ from .const import (
     CONF_GRID_POWER_SIGN,
     CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
     CONF_HOUSE_LOAD_INCLUDES_EV,
+    CONF_IMPORT_ENERGY_PRICE,
     CONF_MAX_POWER_SANITY_KW,
     CONF_MODE,
     CONF_POWER_SENSOR_MAX_AGE_SECONDS,
     CONF_SAFETY_MARGIN_PCT,
+    CONF_SHADOW_ECONOMICS_ENABLED,
     CONF_SOC_SENSOR_MAX_AGE_SECONDS,
+    CONF_VARIABLE_GRID_FEE,
     DEFAULTS,
     DOMAIN,
     ENTITY_ROLES,
@@ -54,6 +65,12 @@ from .const import (
 )
 from .discovery import discover_entities, resolve_entity_map
 from .forecast_provider import PVForecastProvider
+from .hem_core.dispatch import (
+    MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS,
+    MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
+    MAX_DISPATCH_SOC_AGE_SECONDS,
+    optimize_battery_dispatch,
+)
 from .hem_core.energy import (
     derive_house_load_power_w,
     monthly_peak_kw,
@@ -208,6 +225,39 @@ def _normalise_value(
     return None, "unsupported_role"
 
 
+def _latest_total_load_sample_age_seconds(
+    samples: list[dict],
+    *,
+    now: datetime,
+    house_load_includes_ev: bool,
+) -> float | None:
+    """Return the age of the latest valid total-household-load training sample."""
+    for sample in reversed(samples):
+        value = sample.get("total_house_load_w")
+        if value is None and not house_load_includes_ev:
+            value = sample.get("house_load_w")
+        try:
+            numeric_value = float(value)
+        except (TypeError, ValueError):
+            continue
+        if value is None or not isfinite(numeric_value) or not 0 <= numeric_value <= 100_000:
+            continue
+        raw_timestamp = sample.get("timestamp")
+        try:
+            timestamp = datetime.fromisoformat(
+                str(raw_timestamp).replace("Z", "+00:00")
+            )
+        except (TypeError, ValueError):
+            continue
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=UTC)
+        age_seconds = (now - timestamp.astimezone(UTC)).total_seconds()
+        if age_seconds < -300:
+            return None
+        return max(0.0, age_seconds)
+    return None
+
+
 class HEMSCoordinator(DataUpdateCoordinator[dict]):
     """Collect configured inputs, derive household load and expose diagnostics."""
 
@@ -229,6 +279,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
+        self._last_shadow_dispatch_calculation = 0.0
+        self._shadow_dispatch_generation = 0
+        self._shadow_dispatch_plan: dict = {
+            "status": "disabled",
+            "reason": "Enable 24-hour Shadow economics in the HEMS options.",
+        }
         self._update_count = 0
 
     async def async_initialize(self) -> None:
@@ -252,12 +308,18 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         """Apply changed options without restarting the integration."""
         updated_options = dict(options)
         if updated_options != self.options:
+            self._shadow_dispatch_generation += 1
             self._pv_forecast_generation += 1
             if self._pv_forecast_task is not None and not self._pv_forecast_task.done():
                 self._pv_forecast_task.cancel()
             self._pv_forecast_task = None
             self._last_pv_forecast_poll = 0.0
             self._pv_forecast_result = self.forecast_provider._empty_result()
+            self._shadow_dispatch_plan = {
+                "status": "recalibrating",
+                "reason": "Settings changed; the Shadow plan is being recalculated.",
+            }
+            self._last_shadow_dispatch_calculation = 0.0
             self.forecast_provider.reset_cache()
         self.options = updated_options
         self.refresh_entity_map()
@@ -296,6 +358,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if generation != self._pv_forecast_generation:
             return
         self._pv_forecast_result = result
+        self._last_shadow_dispatch_calculation = 0.0
         snapshots = result.get("pv_forecast_verification_points", [])
         if isinstance(snapshots, list) and snapshots:
             self.history.record_pv_forecast_snapshots(snapshots)
@@ -492,6 +555,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 {
                     "timestamp": now.isoformat(),
                     "house_load_w": house_base_load_w,
+                    "total_house_load_w": house_load_w,
                     "pv_power_w": pv_power_w,
                     "ev_charging_power_w": ev_charging_w,
                     "battery_soc_pct": battery_soc,
@@ -509,6 +573,34 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         # The metering coordinator never waits for a network forecast request.
         # It publishes the last complete forecast and schedules refreshes separately.
         pv_forecast = self._pv_forecast_result
+        battery_soc_age_seconds = diagnostics.get(ROLE_BATTERY_SOC, {}).get(
+            "age_seconds"
+        )
+        retrieved_at = pv_forecast.get("pv_forecast_retrieved_at")
+        try:
+            if isinstance(retrieved_at, datetime):
+                retrieved_stamp = retrieved_at
+            elif isinstance(retrieved_at, str):
+                retrieved_stamp = datetime.fromisoformat(
+                    retrieved_at.replace("Z", "+00:00")
+                )
+            else:
+                retrieved_stamp = None
+            if retrieved_stamp is not None:
+                if retrieved_stamp.tzinfo is None:
+                    retrieved_stamp = retrieved_stamp.replace(tzinfo=UTC)
+                pv_forecast_age_seconds = (
+                    now - retrieved_stamp.astimezone(UTC)
+                ).total_seconds()
+                if pv_forecast_age_seconds < -60:
+                    pv_forecast_age_seconds = None
+                else:
+                    pv_forecast_age_seconds = max(0.0, pv_forecast_age_seconds)
+            else:
+                pv_forecast_age_seconds = None
+        except (TypeError, ValueError, OverflowError):
+            pv_forecast_age_seconds = None
+
         newly_verified_forecasts = self.history.verify_pv_forecasts(now)
         pv_forecast_metrics = self.history.pv_forecast_metrics()
         verified_forecast_count = sum(
@@ -534,6 +626,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             for sample in self.history.samples
             if sample.get("normalization_version") == 3
         ]
+        latest_total_load_age_seconds = _latest_total_load_sample_age_seconds(
+            clean_samples,
+            now=now,
+            house_load_includes_ev=bool(
+                self.options.get(
+                    CONF_HOUSE_LOAD_INCLUDES_EV,
+                    DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
+                )
+            ),
+        )
         # A stored sample can be useful for PV verification even when the
         # household-load balance was unavailable. Count/train only valid loads.
         valid_learning_samples = []
@@ -552,34 +654,35 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             slots=4,
             timezone_name=timezone_name,
         )
-        if len(quarter_hour_forecasts) == 4:
+        first_hour_forecasts = quarter_hour_forecasts[:4]
+        if len(first_hour_forecasts) == 4:
             next_hour = round(
-                sum(float(item["power_w"]) for item in quarter_hour_forecasts) / 4,
+                sum(float(item["power_w"]) for item in first_hour_forecasts) / 4,
                 1,
             )
             next_hour_p10 = round(
-                sum(float(item["p10_w"]) for item in quarter_hour_forecasts) / 4,
+                sum(float(item["p10_w"]) for item in first_hour_forecasts) / 4,
                 1,
             )
             next_hour_p90 = round(
-                sum(float(item["p90_w"]) for item in quarter_hour_forecasts) / 4,
+                sum(float(item["p90_w"]) for item in first_hour_forecasts) / 4,
                 1,
             )
             learning_confidence = round(
-                min(float(item["confidence_pct"]) for item in quarter_hour_forecasts),
+                min(float(item["confidence_pct"]) for item in first_hour_forecasts),
                 1,
             )
             learning_support_days = min(
-                int(item["support_days"]) for item in quarter_hour_forecasts
+                int(item["support_days"]) for item in first_hour_forecasts
             )
-            statuses = {str(item["status"]) for item in quarter_hour_forecasts}
+            statuses = {str(item["status"]) for item in first_hour_forecasts}
             if statuses == {"established"}:
                 learning_status = "established"
             elif "warming_up" in statuses:
                 learning_status = "warming_up"
             else:
                 learning_status = "learning"
-            sources = {str(item["source"]) for item in quarter_hour_forecasts}
+            sources = {str(item["source"]) for item in first_hour_forecasts}
             learning_source = next(iter(sources)) if len(sources) == 1 else "mixed_sources"
         else:
             next_hour = None
@@ -590,6 +693,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             learning_status = "warming_up"
             learning_source = None
 
+        planning_load_forecasts = []
+
         grid_limit = float(
             self.options.get(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
         )
@@ -597,6 +702,147 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             self.options.get(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
         )
         mode = self.options.get(CONF_MODE, DEFAULTS[CONF_MODE])
+        if not self.options.get(
+            CONF_SHADOW_ECONOMICS_ENABLED,
+            DEFAULTS[CONF_SHADOW_ECONOMICS_ENABLED],
+        ):
+            self._shadow_dispatch_plan = {
+                "status": "disabled",
+                "reason": "Enable 24-hour Shadow economics in the HEMS options.",
+            }
+        elif mode != MODE_SHADOW:
+            self._shadow_dispatch_plan = {
+                "status": "monitor_only",
+                "reason": (
+                    "Switch to Shadow mode to calculate a non-binding "
+                    "economic schedule."
+                ),
+            }
+        elif battery_soc is None:
+            self._shadow_dispatch_plan = {
+                "status": "battery_soc_unavailable",
+                "reason": "A valid battery state-of-charge sensor is required.",
+            }
+            self._last_shadow_dispatch_calculation = 0.0
+        elif (
+            battery_soc_age_seconds is None
+            or battery_soc_age_seconds > MAX_DISPATCH_SOC_AGE_SECONDS
+        ):
+            self._shadow_dispatch_plan = {
+                "status": "battery_soc_stale",
+                "reason": "Battery SoC must be updated within the previous 15 minutes.",
+                "battery_soc_age_seconds": battery_soc_age_seconds,
+            }
+            self._last_shadow_dispatch_calculation = 0.0
+        elif latest_total_load_age_seconds is None:
+            self._shadow_dispatch_plan = {
+                "status": "load_data_age_unavailable",
+                "reason": "A timestamped, valid total-household-load sample is required.",
+            }
+            self._last_shadow_dispatch_calculation = 0.0
+        elif latest_total_load_age_seconds > MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS:
+            self._shadow_dispatch_plan = {
+                "status": "load_data_stale",
+                "reason": "The latest valid household-load sample is older than one hour.",
+                "load_data_age_seconds": round(latest_total_load_age_seconds),
+            }
+            self._last_shadow_dispatch_calculation = 0.0
+        elif pv_forecast_age_seconds is None:
+            self._shadow_dispatch_plan = {
+                "status": "pv_forecast_age_unavailable",
+                "reason": "The PV forecast retrieval time is unavailable.",
+            }
+            self._last_shadow_dispatch_calculation = 0.0
+        elif pv_forecast_age_seconds > MAX_DISPATCH_PV_FORECAST_AGE_SECONDS:
+            self._shadow_dispatch_plan = {
+                "status": "pv_forecast_stale",
+                "reason": "The PV forecast is older than six hours.",
+                "pv_forecast_age_seconds": round(pv_forecast_age_seconds),
+            }
+            self._last_shadow_dispatch_calculation = 0.0
+        elif now.timestamp() - self._last_shadow_dispatch_calculation >= 60:
+            # Build the total-household profile only when an economic plan is
+            # actually requested; ordinary metering remains lightweight.
+            total_load_samples = []
+            for sample in clean_samples:
+                total_value = sample.get("total_house_load_w")
+                if total_value is None and not self.options.get(
+                    CONF_HOUSE_LOAD_INCLUDES_EV,
+                    DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
+                ):
+                    total_value = sample.get("house_load_w")
+                try:
+                    numeric_total = float(total_value)
+                except (TypeError, ValueError):
+                    continue
+                if (
+                    total_value is not None
+                    and isfinite(numeric_total)
+                    and 0 <= numeric_total <= 100_000
+                ):
+                    total_load_samples.append(
+                        {**sample, "house_load_w": numeric_total}
+                    )
+            planning_load_forecasts = predict_quarter_hour_load(
+                total_load_samples,
+                now,
+                slots=96,
+                timezone_name=timezone_name,
+            )
+            load_profile = [
+                {
+                    "datetime": item.get("datetime"),
+                    "watts": item.get("power_w"),
+                    "confidence_pct": item.get("confidence_pct"),
+                }
+                for item in planning_load_forecasts
+            ]
+            dispatch_generation = self._shadow_dispatch_generation
+            dispatch_job = partial(
+                optimize_battery_dispatch,
+                load_profile,
+                pv_forecast.get("pv_forecast_profile_24h", []),
+                battery_soc_pct=battery_soc,
+                battery_soc_age_seconds=battery_soc_age_seconds,
+                load_data_age_seconds=latest_total_load_age_seconds,
+                pv_forecast_age_seconds=pv_forecast_age_seconds,
+                battery_capacity_kwh=self.options.get(CONF_BATTERY_CAPACITY, 0.0),
+                max_charge_kw=self.options.get(CONF_BATTERY_MAX_CHARGE, 0.0),
+                max_discharge_kw=self.options.get(CONF_BATTERY_MAX_DISCHARGE, 0.0),
+                reserve_soc_pct=self.options.get(
+                    CONF_BATTERY_RESERVE_SOC, DEFAULTS[CONF_BATTERY_RESERVE_SOC]
+                ),
+                round_trip_efficiency_pct=self.options.get(
+                    CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
+                    DEFAULTS[CONF_BATTERY_ROUND_TRIP_EFFICIENCY],
+                ),
+                import_price_eur_kwh=self.options.get(CONF_IMPORT_ENERGY_PRICE, 0.0),
+                export_price_eur_kwh=self.options.get(CONF_EXPORT_COMPENSATION, 0.0),
+                variable_grid_fee_eur_kwh=self.options.get(CONF_VARIABLE_GRID_FEE, 0.0),
+                battery_wear_cost_eur_kwh=self.options.get(
+                    CONF_BATTERY_WEAR_COST, DEFAULTS[CONF_BATTERY_WEAR_COST]
+                ),
+            )
+            try:
+                dispatch_result = await self.hass.async_add_executor_job(dispatch_job)
+                if dispatch_generation == self._shadow_dispatch_generation:
+                    self._shadow_dispatch_plan = dispatch_result
+                else:
+                    self._shadow_dispatch_plan = {
+                        "status": "settings_changed",
+                        "reason": (
+                            "The settings changed during calculation; "
+                            "the old result was discarded."
+                        ),
+                    }
+            except Exception:  # noqa: BLE001 - keep planner failure away from telemetry
+                _LOGGER.exception("HEMS Shadow economic planning failed")
+                if dispatch_generation == self._shadow_dispatch_generation:
+                    self._shadow_dispatch_plan = {
+                        "status": "optimizer_error",
+                        "reason": "The economic planner failed; no plan was published.",
+                    }
+            self._last_shadow_dispatch_calculation = now.timestamp()
         recommendation = (
             shadow_peak_recommendation(
                 grid_import_power_w=grid_import_w,
@@ -718,6 +964,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 "pv_forecast_has_confidence_band", False
             ),
             "pv_forecast_retrieved_at": pv_forecast.get("pv_forecast_retrieved_at"),
+            "pv_forecast_age_seconds": pv_forecast_age_seconds,
+            "pv_forecast_profile_24h": pv_forecast.get("pv_forecast_profile_24h", []),
             "pv_forecast_evaluated_at": now.isoformat(),
             "pv_forecast_verified_count": verified_forecast_count,
             "pv_forecast_newly_verified_count": newly_verified_forecasts,
@@ -731,7 +979,39 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "learning_status": learning_status,
             "learning_source": learning_source,
             "learning_support_days": learning_support_days,
+            "learning_load_profile_24h": [
+                {
+                    "datetime": item.get("datetime"),
+                    "watts": item.get("power_w"),
+                    "confidence_pct": item.get("confidence_pct"),
+                }
+                for item in planning_load_forecasts
+            ],
             "learned_samples": len(valid_learning_samples),
+            "shadow_energy_plan_status": self._shadow_dispatch_plan.get("status"),
+            "shadow_energy_plan_reason": self._shadow_dispatch_plan.get("reason"),
+            "shadow_energy_plan": self._shadow_dispatch_plan,
+            "shadow_energy_cost_baseline_eur": self._shadow_dispatch_plan.get(
+                "baseline_energy_cost_eur"
+            ),
+            "shadow_energy_cost_optimized_eur": self._shadow_dispatch_plan.get(
+                "optimized_total_cost_eur"
+            ),
+            "shadow_energy_cost_savings_eur": self._shadow_dispatch_plan.get(
+                "estimated_savings_eur"
+            ),
+            "shadow_battery_charge_energy_kwh": self._shadow_dispatch_plan.get(
+                "battery_charge_energy_kwh"
+            ),
+            "shadow_battery_discharge_energy_kwh": self._shadow_dispatch_plan.get(
+                "battery_discharge_energy_kwh"
+            ),
+            "shadow_energy_peak_grid_import_kw": self._shadow_dispatch_plan.get(
+                "peak_grid_import_kw"
+            ),
+            "shadow_battery_terminal_soc_pct": self._shadow_dispatch_plan.get(
+                "battery_soc_end_pct"
+            ),
             "completed_quarter_hours": len(self.history.intervals),
             "grid_limit_kw": grid_limit,
             "safety_margin_pct": margin,

@@ -4,7 +4,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.4.4"
+VERSION = "0.4.5"
 PLATFORMS = (Platform.SENSOR, Platform.SELECT, Platform.BUTTON)
 
 CONF_NAME = "name"
@@ -39,6 +39,17 @@ CONF_PV_TEMP_COEFFICIENT = "pv_temperature_coefficient_pct_per_c"
 CONF_PV_INVERTER_MAX_AC = "pv_inverter_max_ac_kw"
 CONF_PV_NOCT = "pv_noct_c"
 CONF_PV_ALBEDO = "pv_ground_albedo"
+
+CONF_SHADOW_ECONOMICS_ENABLED = "shadow_economics_enabled"
+CONF_IMPORT_ENERGY_PRICE = "import_energy_price_eur_kwh"
+CONF_EXPORT_COMPENSATION = "export_compensation_eur_kwh"
+CONF_VARIABLE_GRID_FEE = "variable_grid_fee_eur_kwh"
+CONF_BATTERY_CAPACITY = "battery_capacity_kwh"
+CONF_BATTERY_MAX_CHARGE = "battery_max_charge_kw"
+CONF_BATTERY_MAX_DISCHARGE = "battery_max_discharge_kw"
+CONF_BATTERY_RESERVE_SOC = "battery_reserve_soc_pct"
+CONF_BATTERY_ROUND_TRIP_EFFICIENCY = "battery_round_trip_efficiency_pct"
+CONF_BATTERY_WEAR_COST = "battery_wear_cost_eur_kwh"
 
 MAX_STALE_POWER_SECONDS = 900
 
@@ -122,6 +133,18 @@ DEFAULTS = {
     CONF_PV_INVERTER_MAX_AC: 0.0,
     CONF_PV_NOCT: 45.0,
     CONF_PV_ALBEDO: 0.20,
+    # Economic planning is opt-in. Prices and battery limits must be confirmed
+    # for the actual tariff and installed battery before the schedule is useful.
+    CONF_SHADOW_ECONOMICS_ENABLED: False,
+    CONF_IMPORT_ENERGY_PRICE: 0.0,
+    CONF_EXPORT_COMPENSATION: 0.0,
+    CONF_VARIABLE_GRID_FEE: 0.0,
+    CONF_BATTERY_CAPACITY: 0.0,
+    CONF_BATTERY_MAX_CHARGE: 0.0,
+    CONF_BATTERY_MAX_DISCHARGE: 0.0,
+    CONF_BATTERY_RESERVE_SOC: 20.0,
+    CONF_BATTERY_ROUND_TRIP_EFFICIENCY: 90.0,
+    CONF_BATTERY_WEAR_COST: 0.05,
 }
 
 MAX_STALE_SOC_SECONDS = 86_400

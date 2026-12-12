@@ -1,0 +1,195 @@
+from datetime import UTC, datetime, timedelta
+
+from custom_components.home_energy_manager.hem_core.dispatch import (
+    MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS,
+    MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
+    MAX_DISPATCH_SOC_AGE_SECONDS,
+    optimize_battery_dispatch,
+)
+
+
+def _profiles(*, weak_confidence: bool = False):
+    start = datetime(2026, 12, 12, 0, 0, tzinfo=UTC)
+    loads = []
+    pv = []
+    for index in range(96):
+        timestamp = (start + timedelta(minutes=15 * index)).isoformat()
+        # Midday PV surplus is followed by a high evening load.
+        load_w = 500.0
+        pv_w = 2500.0 if 40 <= index < 48 else 0.0
+        if 72 <= index < 80:
+            load_w = 2500.0
+        loads.append(
+            {
+                "datetime": timestamp,
+                "watts": load_w,
+                "confidence_pct": 20.0 if weak_confidence else 85.0,
+            }
+        )
+        pv.append({"datetime": timestamp, "watts": pv_w})
+    return loads, pv
+
+
+def _optimize(
+    loads,
+    pv,
+    *,
+    soc_age: float = 60,
+    load_age: float = 300,
+    pv_age: float = 300,
+):
+    return optimize_battery_dispatch(
+        loads,
+        pv,
+        battery_soc_pct=50,
+        battery_soc_age_seconds=soc_age,
+        load_data_age_seconds=load_age,
+        pv_forecast_age_seconds=pv_age,
+        battery_capacity_kwh=4,
+        max_charge_kw=4,
+        max_discharge_kw=4,
+        reserve_soc_pct=20,
+        round_trip_efficiency_pct=90,
+        import_price_eur_kwh=0.30,
+        export_price_eur_kwh=0.08,
+        variable_grid_fee_eur_kwh=0.04,
+        battery_wear_cost_eur_kwh=0.05,
+    )
+
+
+def test_shadow_dispatch_shifts_pv_surplus_to_evening_load() -> None:
+    loads, pv = _profiles()
+    result = _optimize(loads, pv)
+
+    assert result["status"] == "ready"
+    assert result["horizon_hours"] == 24
+    assert len(result["hourly_schedule"]) == 24
+    assert result["battery_charge_energy_kwh"] > 0
+    assert result["battery_discharge_energy_kwh"] > 0
+    assert result["battery_soc_end_pct"] >= result["battery_soc_start_pct"] - 0.1
+    assert result["optimized_total_cost_eur"] <= result["baseline_energy_cost_eur"]
+    assert result["estimated_savings_eur"] > 0
+    assert "time-varying tariffs" in " ".join(result["model_limitations"])
+
+
+def test_shadow_dispatch_refuses_unestablished_load_forecast() -> None:
+    loads, pv = _profiles(weak_confidence=True)
+    result = _optimize(loads, pv)
+
+    assert result["status"] == "learning_warming_up"
+    assert result["minimum_learning_confidence_pct"] == 20.0
+
+
+def test_shadow_dispatch_requires_complete_aligned_profiles() -> None:
+    loads, pv = _profiles()
+    assert _optimize(loads[:-1], pv)["status"] == "insufficient_load_forecast"
+
+    for point in pv:
+        original = datetime.fromisoformat(point["datetime"])
+        point["datetime"] = (original + timedelta(minutes=5)).isoformat()
+    result = _optimize(loads, pv)
+    assert result["status"] == "forecast_time_mismatch"
+
+
+def test_shadow_dispatch_does_not_run_without_confirmed_battery_model() -> None:
+    loads, pv = _profiles()
+    result = optimize_battery_dispatch(
+        loads,
+        pv,
+        battery_soc_pct=50,
+        battery_soc_age_seconds=60,
+        load_data_age_seconds=300,
+        pv_forecast_age_seconds=300,
+        battery_capacity_kwh=0,
+        max_charge_kw=0,
+        max_discharge_kw=0,
+        reserve_soc_pct=20,
+        round_trip_efficiency_pct=90,
+        import_price_eur_kwh=0.30,
+        export_price_eur_kwh=0.08,
+    )
+    assert result["status"] == "battery_capacity_not_configured"
+
+
+def test_low_power_limits_are_represented_by_finer_state_bins() -> None:
+    """Sub-kW battery limits must not round every quarter-hour action to zero."""
+    loads, pv = _profiles()
+    for index in range(32, 40):
+        pv[index]["watts"] = 1000.0
+    for index in range(72, 80):
+        loads[index]["watts"] = 1500.0
+
+    result = optimize_battery_dispatch(
+        loads,
+        pv,
+        battery_soc_pct=50,
+        battery_soc_age_seconds=60,
+        load_data_age_seconds=300,
+        pv_forecast_age_seconds=300,
+        battery_capacity_kwh=4,
+        max_charge_kw=0.5,
+        max_discharge_kw=0.5,
+        reserve_soc_pct=20,
+        round_trip_efficiency_pct=90,
+        import_price_eur_kwh=0.30,
+        export_price_eur_kwh=0.08,
+        variable_grid_fee_eur_kwh=0.04,
+        battery_wear_cost_eur_kwh=0.05,
+    )
+
+    assert result["status"] == "ready"
+    assert result["battery_charge_energy_kwh"] > 0
+    assert result["battery_discharge_energy_kwh"] > 0
+
+
+def test_shadow_dispatch_rejects_non_contiguous_forecast_timeline() -> None:
+    loads, pv = _profiles()
+    original = datetime.fromisoformat(loads[20]["datetime"])
+    loads[20]["datetime"] = (original + timedelta(minutes=15)).isoformat()
+
+    result = _optimize(loads, pv)
+
+    assert result["status"] == "invalid_load_timeline"
+
+
+def test_shadow_dispatch_reports_battery_resolution_limit_instead_of_zero_actions() -> None:
+    loads, pv = _profiles()
+    result = optimize_battery_dispatch(
+        loads,
+        pv,
+        battery_soc_pct=50,
+        battery_soc_age_seconds=60,
+        load_data_age_seconds=300,
+        pv_forecast_age_seconds=300,
+        battery_capacity_kwh=100,
+        max_charge_kw=0.1,
+        max_discharge_kw=0.1,
+        reserve_soc_pct=20,
+        round_trip_efficiency_pct=90,
+        import_price_eur_kwh=0.30,
+        export_price_eur_kwh=0.08,
+    )
+    assert result["status"] == "battery_power_below_state_resolution"
+    assert result["state_step_kwh"] > 0
+
+
+def test_shadow_dispatch_rejects_stale_battery_state_of_charge() -> None:
+    loads, pv = _profiles()
+    result = _optimize(loads, pv, soc_age=MAX_DISPATCH_SOC_AGE_SECONDS + 1)
+    assert result["status"] == "battery_soc_stale"
+
+
+def test_shadow_dispatch_rejects_stale_pv_forecast() -> None:
+    loads, pv = _profiles()
+    result = _optimize(
+        loads, pv, pv_age=MAX_DISPATCH_PV_FORECAST_AGE_SECONDS + 1
+    )
+    assert result["status"] == "pv_forecast_stale"
+
+
+def test_shadow_dispatch_rejects_stale_household_load_training_data() -> None:
+    loads, pv = _profiles()
+    result = _optimize(
+        loads, pv, load_age=MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS + 1
+    )
+    assert result["status"] == "load_data_stale"

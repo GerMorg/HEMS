@@ -1,5 +1,19 @@
 # Development roadmap
 
+## v0.4.5 — 24-hour economic planning in Shadow
+
+- [x] Add an opt-in, read-only 24-hour battery dispatch planner with 96 quarter-hour steps.
+- [x] Align the learned total-household-load profile and quarter-hour PV forecast profile.
+- [x] Account for configured import price, feed-in compensation, variable grid fees, round-trip efficiency and battery-throughput wear.
+- [x] Enforce configured usable capacity, maximum AC charge/discharge rates, soft reserve and terminal SoC not below the initial SoC.
+- [x] Compare the schedule against a no-battery baseline and expose costs, savings, throughput, terminal SoC and an hourly schedule.
+- [x] Keep missing/invalid forecast and battery inputs explicit; no synthetic zero values or device commands.
+- [x] Require fresh total household-load samples (1 hour), battery SoC (15 minutes) and PV forecast retrieval (6 hours).
+- [x] Run the optimizer outside Home Assistant's event loop and discard results calculated with superseded settings.
+- [ ] Validate model assumptions against the actual Fronius GEN24/Reserva settings, measured usable capacity and manufacturer limits.
+- [ ] Add chronological replay/backtests against real household/PV history before trusting projected savings.
+- [ ] Add time-varying Austrian tariffs, tax/network-charge components and monthly capacity-charge optimization.
+
 ## v0.4.4 — Activate PV forecast runtime and strengthen learning diagnostics
 
 - [x] Connect the cache-aware Helios/GeoSphere provider to every coordinator cycle without coupling forecast failures to live metering.
@@ -76,14 +90,14 @@
 - [ ] Add manual trip entry with distance, departure time and target SoC.
 - [ ] Predict recurring travel without overriding explicit trips.
 
-## v0.4.0 — Cost optimizer in Shadow
+## Next — Austrian tariff and whole-home cost model
 
-- [ ] Add time-varying Austrian import and export tariffs.
+- [ ] Add time-varying hourly import/export price inputs and forecast confidence/staleness checks.
 - [ ] Model energy taxes and variable network charges separately from capacity charges.
-- [ ] Model the actual DSO-assigned grid capacity and monthly peak tariff.
-- [ ] Evaluate battery wear and round-trip efficiency.
-- [ ] Add 48–72-hour receding-horizon optimization.
-- [ ] Compare schedules with simple baselines using chronological replay/backtests.
+- [ ] Model the actual DSO-assigned grid capacity and monthly peak tariff, using verified billing intervals.
+- [ ] Backtest the battery planner against the measured household and PV history with chronological train/test splits.
+- [ ] Extend the horizon to 48–72 hours only after the 24-hour model is validated.
+- [ ] Add explicit EV charging demand, departure deadlines and ID.4 mobility requirements before optimizing wallbox energy.
 - [ ] Publish explainable schedules without device commands.
 
 ## v0.5.0 — EV-only automatic control

@@ -4,7 +4,7 @@
 
 - **Home Assistant integrations are read-only device adapters.** HEMS consumes states from Fronius, go-e and Volkswagen integrations. No service is called to change device settings.
 - **HEMS coordinator** resolves mappings, reads the latest state snapshot, feeds local history and updates the forecast provider.
-- **Pure core (`custom_components/home_energy_manager/hem_core/`)** contains unit normalization, demand calculations, solar geometry, PV conversion and forecast verification. It remains importable independently of Home Assistant.
+- **Pure core (`custom_components/home_energy_manager/hem_core/`)** contains unit normalization, demand calculations, solar geometry, PV conversion, forecast verification and the 24-hour battery dispatch solver. It remains importable independently of Home Assistant.
 - **Local history** is persisted using Home Assistant's Store; no separate database service is required.
 - **Platforms** publish sensors, one operating-mode selector and a safe rediscovery button.
 
@@ -19,14 +19,18 @@
 7. The coordinator schedules a separate, non-blocking PV forecast refresh at most once per minute. In Auto mode the provider prefers the local Helios Forecast service when available; otherwise it queries GeoSphere Austria's C-LAEF AlpeAdria weather endpoint using the configured latitude/longitude. Source adapters retain their own cache/refresh cadence, and weather requests never delay the 15-second metering loop. Obsolete requests are discarded on options changes and outstanding requests are cancelled on unload.
 8. GeoSphere irradiance and temperature are converted to AC-side PV estimates for up to two roof planes. The model includes solar position, irradiance transposition, NOCT module temperature, temperature derating, system losses and optional inverter clipping.
 9. Fixed forecast horizons are stored and later verified against local five-minute PV readings. Snapshot issue timestamps are tied to the source retrieval time, making repeated coordinator polls idempotent. MAE, RMSE, bias and WAPE are exposed by source and lead time after at least four verified intervals. These metrics are diagnostic only; automatic residual or ensemble calibration is not enabled.
-10. Monitor and Shadow modes publish validated measurements, status/diagnostic sensors and non-binding peak-shaving candidates. No command is sent to Fronius, go-e or the vehicle.
+10. The optional economic planner requires explicit tariff and battery parameters, timestamped battery SoC no older than 15 minutes, a valid household-load sample no older than one hour, a PV forecast retrieval no older than six hours, 96 load predictions and a complete aligned 24-hour PV profile. It uses 96 quarter-hour steps and dynamic programming over discretized battery energy states. Charging/discharging losses, a soft reserve, AC power limits, throughput wear cost and a terminal SoC at least equal to the initial SoC are included. Import, export and wear costs are compared with a no-battery baseline. The CPU-heavy solver runs through Home Assistant's executor; obsolete results are discarded if settings change during calculation.
+11. Import and export prices are held constant over the 24-hour horizon. Hourly schedule rows are exposed as diagnostics; no future command plan is persisted or sent to a device.
+12. Monitor and Shadow modes publish validated measurements, status/diagnostic sensors and non-binding peak-shaving/economic suggestions. No command is sent to Fronius, go-e or the vehicle.
 
 ## Safety model
 
-- Monitor and Shadow are the only available operating modes.
+- Monitor and Shadow are the only available operating modes. The economic planner is opt-in and runs only in Shadow.
 - Unknown/unavailable values remain null; they are not silently interpreted as zero.
 - Missing, stale, incorrectly typed or implausible grid telemetry disables peak recommendations. Household demand remains unavailable until inverter production and both grid flows are valid. Per-role source diagnostics and the derived calculation inputs are exposed in sensor attributes.
 - A configured grid reference is a planning input. It is not proof of the connection's legal or tariff capacity.
+- Economic planning must remain unavailable when required forecasts, SoC, tariffs or battery limits are invalid or incomplete. It must not infer missing data as zero.
+- The 24-hour planner uses flat prices and does not include monthly capacity charges, dynamic tariffs or vehicle departure constraints; its output must not be interpreted as a complete Austrian bill optimization.
 - A future control release must include stale-data guards, write ownership, actuator bounds, command acknowledgement, manual override and watchdog/fallback behavior.
 - Fronius backup switching and native inverter protection remain outside HEMS control.
 
@@ -35,7 +39,7 @@
 1. Backfill reliable historical data from Home Assistant Recorder.
 2. Add weather-ensemble-derived PV ranges and real-data residual calibration, with chronological validation and source/horizon-specific evaluation.
 3. Separate household base load, flexible loads and mobility demand; add an ID.4 trip planner.
-4. Add Austrian import/export tariff and monthly capacity-charge modelling, battery wear and a constrained receding-horizon optimizer.
+4. Extend the initial flat-price planner with hourly dynamic Austrian import/export tariffs, taxes, variable network charges and monthly capacity-charge modelling; then validate a 48–72-hour receding horizon using chronological backtests.
 5. Validate go-e APIv2 control capabilities, then introduce a guarded EVSE-only control loop after shadow-mode acceptance and hardware-in-the-loop tests.
 6. Consider Fronius reserve recommendations and, only much later, tightly bounded setpoint control after hardware-specific validation.
 

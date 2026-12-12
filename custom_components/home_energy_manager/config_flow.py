@@ -19,9 +19,16 @@ from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
     BATTERY_SIGN_POSITIVE_CHARGING,
     CONF_AUTO_DISCOVERY,
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_MAX_CHARGE,
+    CONF_BATTERY_MAX_DISCHARGE,
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
     CONF_BATTERY_POWER_SIGN,
+    CONF_BATTERY_RESERVE_SOC,
+    CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
+    CONF_BATTERY_WEAR_COST,
     CONF_EV_CHARGING_POWER_SIGN,
+    CONF_EXPORT_COMPENSATION,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
     CONF_FORECAST_SOURCE,
     CONF_GEOSPHERE_MODEL,
@@ -31,6 +38,7 @@ from .const import (
     CONF_GRID_POWER_SIGN,
     CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
     CONF_HOUSE_LOAD_INCLUDES_EV,
+    CONF_IMPORT_ENERGY_PRICE,
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_MAX_POWER_SANITY_KW,
@@ -49,7 +57,9 @@ from .const import (
     CONF_PV_SYSTEM_LOSSES,
     CONF_PV_TEMP_COEFFICIENT,
     CONF_SAFETY_MARGIN_PCT,
+    CONF_SHADOW_ECONOMICS_ENABLED,
     CONF_SOC_SENSOR_MAX_AGE_SECONDS,
+    CONF_VARIABLE_GRID_FEE,
     DEFAULTS,
     DOMAIN,
     ENTITY_ROLES,
@@ -88,6 +98,15 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     numeric_specs = {
         CONF_GRID_LIMIT_KW: (1, 100, False),
         CONF_SAFETY_MARGIN_PCT: (0, 50, False),
+        CONF_IMPORT_ENERGY_PRICE: (0, 2, False),
+        CONF_EXPORT_COMPENSATION: (0, 2, False),
+        CONF_VARIABLE_GRID_FEE: (0, 1, False),
+        CONF_BATTERY_CAPACITY: (0, 100, False),
+        CONF_BATTERY_MAX_CHARGE: (0, 50, False),
+        CONF_BATTERY_MAX_DISCHARGE: (0, 50, False),
+        CONF_BATTERY_RESERVE_SOC: (0, 80, False),
+        CONF_BATTERY_ROUND_TRIP_EFFICIENCY: (60, 100, False),
+        CONF_BATTERY_WEAR_COST: (0.001, 1, False),
         CONF_POWER_SENSOR_MAX_AGE_SECONDS: (15, 3600, True),
         CONF_BATTERY_POWER_MAX_AGE_SECONDS: (15, 3600, True),
         CONF_SOC_SENSOR_MAX_AGE_SECONDS: (60, 86400, True),
@@ -122,6 +141,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_AUTO_DISCOVERY,
         CONF_HOUSE_LOAD_INCLUDES_EV,
         CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
+        CONF_SHADOW_ECONOMICS_ENABLED,
     ):
         value = cleaned.get(key, DEFAULTS[key])
         if isinstance(value, str):
@@ -565,8 +585,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         """Configure the physical PV model and local forecast coordinates."""
         if user_input is not None:
             self._options.update(user_input)
-            options = normalise_options(self._options)
-            return self.async_create_entry(data=options)
+            return await self.async_step_economics()
         defaults = DEFAULTS
         try:
             latitude = float(
@@ -702,3 +721,108 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             }
         )
         return self.async_show_form(step_id="forecast", data_schema=schema)
+
+    async def async_step_economics(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Configure the optional read-only 24-hour cost and battery model."""
+        if user_input is not None:
+            self._options.update(user_input)
+            options = normalise_options(self._options)
+            return self.async_create_entry(data=options)
+
+        return self.async_show_form(
+            step_id="economics",
+            data_schema=probatio.Schema(
+                {
+                    probatio.Required(
+                        CONF_SHADOW_ECONOMICS_ENABLED,
+                        default=self._options.get(
+                            CONF_SHADOW_ECONOMICS_ENABLED,
+                            DEFAULTS[CONF_SHADOW_ECONOMICS_ENABLED],
+                        ),
+                    ): selector.BooleanSelector(),
+                    probatio.Required(
+                        CONF_IMPORT_ENERGY_PRICE,
+                        default=self._options.get(
+                            CONF_IMPORT_ENERGY_PRICE,
+                            DEFAULTS[CONF_IMPORT_ENERGY_PRICE],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0, max=2, step=0.001, mode="box")
+                    ),
+                    probatio.Required(
+                        CONF_EXPORT_COMPENSATION,
+                        default=self._options.get(
+                            CONF_EXPORT_COMPENSATION,
+                            DEFAULTS[CONF_EXPORT_COMPENSATION],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0, max=2, step=0.001, mode="box")
+                    ),
+                    probatio.Required(
+                        CONF_VARIABLE_GRID_FEE,
+                        default=self._options.get(
+                            CONF_VARIABLE_GRID_FEE,
+                            DEFAULTS[CONF_VARIABLE_GRID_FEE],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0, max=1, step=0.001, mode="box")
+                    ),
+                    probatio.Required(
+                        CONF_BATTERY_CAPACITY,
+                        default=self._options.get(
+                            CONF_BATTERY_CAPACITY,
+                            DEFAULTS[CONF_BATTERY_CAPACITY],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0, max=100, step=0.1, mode="box")
+                    ),
+                    probatio.Required(
+                        CONF_BATTERY_MAX_CHARGE,
+                        default=self._options.get(
+                            CONF_BATTERY_MAX_CHARGE,
+                            DEFAULTS[CONF_BATTERY_MAX_CHARGE],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0, max=50, step=0.1, mode="box")
+                    ),
+                    probatio.Required(
+                        CONF_BATTERY_MAX_DISCHARGE,
+                        default=self._options.get(
+                            CONF_BATTERY_MAX_DISCHARGE,
+                            DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0, max=50, step=0.1, mode="box")
+                    ),
+                    probatio.Required(
+                        CONF_BATTERY_RESERVE_SOC,
+                        default=self._options.get(
+                            CONF_BATTERY_RESERVE_SOC,
+                            DEFAULTS[CONF_BATTERY_RESERVE_SOC],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0, max=80, step=1, mode="slider")
+                    ),
+                    probatio.Required(
+                        CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
+                        default=self._options.get(
+                            CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
+                            DEFAULTS[CONF_BATTERY_ROUND_TRIP_EFFICIENCY],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=60, max=100, step=1, mode="slider")
+                    ),
+                    probatio.Required(
+                        CONF_BATTERY_WEAR_COST,
+                        default=self._options.get(
+                            CONF_BATTERY_WEAR_COST,
+                            DEFAULTS[CONF_BATTERY_WEAR_COST],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=0.001, max=1, step=0.005, mode="box")
+                    ),
+                }
+            ),
+        )

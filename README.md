@@ -4,14 +4,15 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.4.4 alpha / read-only**
+> **Current status — v0.4.5 alpha / read-only**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus inverter AC production power; household demand is derived from the energy balance. A legacy signed grid sensor remains a fallback.
 > - Centralized data collection, local 45-day history and quarter-hour grid-import estimates.
 > - A data-driven household-load profile using 15-minute time slots, recency weighting, confidence and warm-up status.
 > - Two configurable PV array planes, installation coordinates, tilt/azimuth, system losses, module temperature coefficient, NOCT and inverter AC clipping.
-> - Active Helios/GeoSphere PV forecast runtime, separate from optional mapped forecast sensors, with source, coverage, provenance, next-hour output and available confidence bands.
+> - Active Helios/GeoSphere PV forecast runtime, separate from optional mapped forecast sensors, with source, coverage, provenance, a 24-hour quarter-hour profile and available confidence bands.
+> - Opt-in 24-hour Shadow battery planning using a deterministic dynamic-programming optimizer, 96 quarter-hour steps, explicit tariff/battery assumptions, reserve and efficiency limits, and battery wear cost.
 > - Direct GeoSphere Austria C-LAEF weather ingestion with an ensemble-median model and deterministic fallback; optional Helios Forecast integration when its service is installed.
 > - Fixed-lead PV forecast verification against locally measured PV power, with source/horizon MAE, RMSE, bias and WAPE metrics once sufficient samples exist.
 > - Explicit per-entity mapping, opt-in discovery, independent flow directions, configurable freshness and plausibility limits, and runtime health diagnostics.
@@ -49,7 +50,7 @@ The initial setup does not require credentials or direct device API access. HEMS
 
 Map the dedicated grid-import sensor, grid-export sensor and inverter AC production-power sensor. HEMS calculates household demand as **inverter production + grid import − grid export**; a separate household-load sensor is no longer required. The former single signed grid sensor remains available as a compatibility fallback. Each flow direction, freshness limit and power plausibility threshold is configurable. Battery power has its own freshness limit (default 15 minutes), independently of grid/PV/EV power, because battery telemetry can update less frequently. Options irrelevant to sensors that are not mapped are hidden; the old signed grid meter is shown only when separate import/export sensors are not used. An optional battery-flow correction subtracts positive battery charging power and adds discharging power when the inverter measurement represents PV generation before battery flow. Optionally, EV charging can be subtracted from the learned non-EV base-load series only; the displayed total household demand is unchanged. This correction is off by default and is offered only when a wallbox power sensor is mapped.
 
-The initial 10 kW grid reference is a configurable planning placeholder for Shadow recommendations, not a statement of the binding capacity assigned by the DSO. Confirm the permitted value with the network operator; HEMS does not yet calculate electricity tariffs or costs.
+The initial 10 kW grid reference is a configurable planning placeholder for Shadow recommendations, not a statement of the binding capacity assigned by the DSO. Confirm the permitted value with the network operator. The economic planner is separately opt-in and requires contract-specific variable import price, feed-in compensation, variable grid fees and confirmed battery capacity/power limits.
 
 ## PV forecast model
 
@@ -61,17 +62,27 @@ The ensemble route currently uses the median weather inputs for the PV point for
 
 Helios Forecast is optional. When available and source mode is set to Auto, HEMS prefers its local Home Assistant service; otherwise it requests GeoSphere directly. GeoSphere requests use the configured installation coordinates. The forecast source, update status, coverage and any provider error are exposed for diagnosis.
 
+## 24-hour economic planning (Shadow only)
+
+The optional planner aligns a 24-hour learned household-load profile and PV production profile into 96 quarter-hour slots. A deterministic dynamic-programming model evaluates battery charge/discharge decisions under the configured usable capacity, maximum AC charge/discharge power, soft HEMS reserve, round-trip efficiency and battery-throughput wear cost. It compares a no-battery baseline with the planned schedule and exposes estimated energy costs, expected battery throughput, terminal state of charge, peak import and a 24-row hourly schedule.
+
+The planner is disabled by default. To enable it, open **Settings → Devices & services → Home Energy Manager → Configure → Shadow economics and battery model**. Use actual contract values: import energy price, net feed-in compensation and any additional variable grid charges. Enter usable battery capacity and the lower permitted AC power limits for the battery/inverter. The 0.05 €/kWh battery-wear default is only a placeholder and should be replaced with a supported estimate.
+
+A plan is published only when the latest valid total-household-load sample is no older than one hour, battery SoC is no older than 15 minutes, the PV forecast retrieval is no older than six hours, all 96 quarter-hour points are complete and aligned, and load-model confidence is at least 40%. Missing or stale inputs produce an explicit unavailable status rather than a schedule based on assumed zero values. The optimizer runs in Home Assistant's executor, not on the main event loop.
+
+The model currently assumes constant import/export prices across the 24-hour horizon. It does not yet model hourly dynamic tariffs, monthly capacity charges, fixed fees, tax tiers or explicit trip deadlines. The HEMS soft reserve is not the native Fronius backup reserve. The schedule is a cost estimate only: no service calls or device commands are generated, and the starting SoC must be restored by the end of the planning horizon.
+
 ## Operating modes
 
 - **Monitor:** collect data and expose measurements.
 - **Shadow:** additionally calculate non-binding peak-shaving recommendations.
-- **Automatic control:** intentionally unavailable in v0.4.1.
+- **Automatic control:** not implemented; all current releases are read-only.
 
 The current quarter-hour figure is a live estimate based on fresh, validated HEMS sensor samples. Completed intervals are retained for HEMS-observed peak tracking only when sample coverage is sufficient and there is no material sampling gap. This avoids treating a partial interval after a restart as a valid HEMS interval. It is not an official DSO billing value: the monthly maximum may have occurred before HEMS was installed, and legally relevant settlement values must come from the network operator's smart-meter data.
 
 ## Entities
 
-HEMS creates a single Home Assistant device containing net grid power, separate grid import/export power, inverter production, calculated household load, battery and vehicle measurements; mapped external PV forecasts and separate HEMS-calculated today/tomorrow forecasts; next-hour PV output, coverage, provenance and available Helios confidence bands; current quarter-hour average and HEMS-observed monthly peak; the learned next-hour household-load median and empirical P10/P90 range; learning confidence/support; forecast verification status/metrics; setup status; operating mode; and maintenance controls.
+HEMS creates a single Home Assistant device containing net grid power, separate grid import/export power, inverter production, calculated household load, battery and vehicle measurements; mapped external PV forecasts and separate HEMS-calculated today/tomorrow forecasts; next-hour PV output, 24-hour profile coverage, provenance and available Helios confidence bands; current quarter-hour average and HEMS-observed monthly peak; learned household-load forecasts and confidence; the 24-hour Shadow economic plan status, baseline/optimized costs, estimated cost difference, battery throughput, ending SoC and peak import; forecast verification metrics; setup status; operating mode; and maintenance controls.
 
 ## Data retention and privacy
 
@@ -86,4 +97,4 @@ HEMS stores compact measurement and forecast-verification history locally in Hom
 
 ## Current limitations
 
-This is a safe read-only foundation, not yet the full autonomous energy optimizer. Historical Home Assistant Recorder backfill, a validated installation-specific entity map, ID.4 trip planning, an Austrian total-cost optimizer, weather-ensemble-derived PV confidence bands, automatic PV forecast calibration and device actuation remain future work. The initial real installation must be checked for correct entity IDs, units, sign conventions, sensor freshness, PV geometry and DSO limits before using Shadow recommendations as operational guidance.
+This is a safe read-only foundation, not yet the full autonomous energy optimizer. Historical Home Assistant Recorder backfill, a validated installation-specific entity map, ID.4 trip planning, time-varying Austrian tariffs, monthly capacity-charge optimization, weather-ensemble-derived PV confidence bands, automatic PV forecast calibration and device actuation remain future work. The initial real installation must be checked for correct entity IDs, units, sign conventions, sensor freshness, PV geometry and DSO limits before using Shadow recommendations as operational guidance.

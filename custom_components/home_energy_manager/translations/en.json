@@ -137,6 +137,34 @@
           "pv_noct_c": "Nominal Operating Cell Temperature from the module data sheet, in °C.",
           "pv_ground_albedo": "Ground reflectance: 0 for a dark surface, around 0.2 for ordinary ground and higher for bright surfaces such as snow."
         }
+      },
+      "economics": {
+        "title": "Shadow economics and battery model",
+        "description": "Optional 24-hour cost and battery planning in read-only mode. Enter actual tariff values from your electricity contract. The supplier's variable energy price should be included in the import price; enter additional variable grid fees separately. Battery values must match the installed system and its permitted power limits. The schedule is informational only.",
+        "data": {
+          "shadow_economics_enabled": "Enable 24-hour Shadow economic planning",
+          "import_energy_price_eur_kwh": "Variable energy import price (€/kWh)",
+          "export_compensation_eur_kwh": "Net feed-in compensation (€/kWh)",
+          "variable_grid_fee_eur_kwh": "Additional variable grid fees (€/kWh)",
+          "battery_capacity_kwh": "Usable battery capacity (kWh)",
+          "battery_max_charge_kw": "Maximum permitted battery charge power (kW)",
+          "battery_max_discharge_kw": "Maximum permitted battery discharge power (kW)",
+          "battery_reserve_soc_pct": "HEMS planning reserve (SoC %)",
+          "battery_round_trip_efficiency_pct": "Battery round-trip efficiency (%)",
+          "battery_wear_cost_eur_kwh": "Battery wear per throughput (€/kWh)"
+        },
+        "data_description": {
+          "shadow_economics_enabled": "Enables a forecast-based 24-hour battery schedule in Shadow only. HEMS never sends commands. Requires valid battery SoC, PV forecast and load forecast.",
+          "import_energy_price_eur_kwh": "Enter the supplier's variable energy price in €/kWh. Include variable supplier components; do not include fixed monthly charges. This release holds the price constant across the 24-hour horizon.",
+          "export_compensation_eur_kwh": "Enter the net remuneration for each exported kWh. This release holds the rate constant across the 24-hour horizon.",
+          "variable_grid_fee_eur_kwh": "Optional variable network charges and taxes per imported kWh not already included in the import price. Leave at 0 if the import price already includes all variable components.",
+          "battery_capacity_kwh": "Usable energy capacity, not nominal nameplate capacity. Keep at 0 until confirmed from the installed battery data.",
+          "battery_max_charge_kw": "Maximum AC-side charging power HEMS may assume for planning. Use the lower of the inverter and battery limits. This is not a control limit.",
+          "battery_max_discharge_kw": "Maximum AC-side discharging power HEMS may assume for planning. Use the lower of the inverter and battery limits. This is not a control limit.",
+          "battery_reserve_soc_pct": "HEMS soft planning reserve only. It does not read or change the native Fronius backup reserve. Set at or below the actual reserve you want to protect.",
+          "battery_round_trip_efficiency_pct": "Round-trip energy efficiency. HEMS splits this evenly between charging and discharging. Check the actual system specification if available.",
+          "battery_wear_cost_eur_kwh": "Estimated battery degradation cost per kWh of battery-side throughput. The default 0.05 €/kWh is only a placeholder; replace it with an estimate based on battery purchase/replacement cost and warranted throughput."
+        }
       }
     }
   },

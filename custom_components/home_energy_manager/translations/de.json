@@ -137,6 +137,34 @@
           "pv_noct_c": "NOCT-Modultemperatur (Nominal Operating Cell Temperature) aus dem Moduldatenblatt in °C.",
           "pv_ground_albedo": "Bodenreflexion: 0 für dunkle Flächen, etwa 0,2 für normalen Untergrund und höhere Werte für helle Flächen wie Schnee."
         }
+      },
+      "economics": {
+        "title": "Wirtschaftlichkeit und Speichermodell im Shadow-Modus",
+        "description": "Optionale 24-Stunden-Kosten- und Speicherplanung im Nur-Lese-Modus. Trage tatsächliche Tarifwerte aus deinem Stromvertrag ein. Der variable Energiepreis des Lieferanten soll im Bezugspreis enthalten sein; zusätzliche variable Netzentgelte werden separat erfasst. Die Speicherwerte müssen zur installierten Anlage und ihren zulässigen Leistungsgrenzen passen. Der Fahrplan ist ausschließlich informativ.",
+        "data": {
+          "shadow_economics_enabled": "24-Stunden-Wirtschaftlichkeitsplanung im Shadow-Modus aktivieren",
+          "import_energy_price_eur_kwh": "Variabler Energiepreis Bezug (€/kWh)",
+          "export_compensation_eur_kwh": "Netto-Einspeisevergütung (€/kWh)",
+          "variable_grid_fee_eur_kwh": "Zusätzliche variable Netzentgelte (€/kWh)",
+          "battery_capacity_kwh": "Nutzbare Speicherkapazität (kWh)",
+          "battery_max_charge_kw": "Maximal zulässige Batterieladeleistung (kW)",
+          "battery_max_discharge_kw": "Maximal zulässige Batterieentladeleistung (kW)",
+          "battery_reserve_soc_pct": "HEMS-Planungsreserve (Ladezustand %)",
+          "battery_round_trip_efficiency_pct": "Batterie-Gesamtwirkungsgrad (Laden und Entladen) (%)",
+          "battery_wear_cost_eur_kwh": "Batterieverschleiß je Durchsatz (€/kWh)"
+        },
+        "data_description": {
+          "shadow_economics_enabled": "Aktiviert einen prognosebasierten 24-Stunden-Speicherfahrplan ausschließlich im Shadow-Modus. HEMS sendet keinerlei Steuerbefehle. Erforderlich sind gültiger Batterie-Ladezustand sowie PV- und Verbrauchsprognose.",
+          "import_energy_price_eur_kwh": "Variablen Energiepreis des Lieferanten in €/kWh eintragen. Variable Lieferantenbestandteile einrechnen, fixe monatliche Gebühren nicht. In dieser Version bleibt der Preis während der gesamten 24 Stunden konstant.",
+          "export_compensation_eur_kwh": "Nettovergütung pro eingespeister kWh. In dieser Version bleibt die Vergütung während der gesamten 24 Stunden konstant.",
+          "variable_grid_fee_eur_kwh": "Optionale variable Netzentgelte und Abgaben pro bezogener kWh, sofern sie nicht bereits im Bezugspreis enthalten sind. 0 belassen, wenn der Bezugspreis bereits alle variablen Bestandteile enthält.",
+          "battery_capacity_kwh": "Nutzbare Energiekapazität, nicht die nominelle Typenschildkapazität. Bis zur Bestätigung den Wert 0 belassen.",
+          "battery_max_charge_kw": "Maximale AC-seitige Ladeleistung, die HEMS für die Planung annehmen darf. Den niedrigeren Wert aus Wechselrichter- und Batteriegrenze verwenden. Dies ist keine Steuergrenze.",
+          "battery_max_discharge_kw": "Maximale AC-seitige Entladeleistung, die HEMS für die Planung annehmen darf. Den niedrigeren Wert aus Wechselrichter- und Batteriegrenze verwenden. Dies ist keine Steuergrenze.",
+          "battery_reserve_soc_pct": "Nur die weiche HEMS-Planungsreserve. Sie liest oder verändert nicht die native Fronius-Notstromreserve. Auf den tatsächlich zu schützenden Mindestwert oder darunter setzen.",
+          "battery_round_trip_efficiency_pct": "Gesamtwirkungsgrad für Laden und Entladen. HEMS teilt diesen Wert für das Modell gleichmäßig auf beide Richtungen auf. Falls möglich anhand der technischen Anlagendaten prüfen.",
+          "battery_wear_cost_eur_kwh": "Geschätzte Alterungskosten pro kWh Batteriedurchsatz. Der Standardwert 0,05 €/kWh ist nur ein Platzhalter und sollte anhand von Anschaffungs-/Ersatzkosten und garantierter Energiedurchsatzmenge angepasst werden."
+        }
       }
     }
   },
