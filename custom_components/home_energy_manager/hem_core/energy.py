@@ -8,7 +8,7 @@ from math import isfinite
 
 
 def to_watts(value: float | int | None, unit: str | None) -> float | None:
-    """Convert supported power units to watts; preserve values with unknown units."""
+    """Convert supported power units to watts; reject unknown units."""
     if value is None:
         return None
     numeric = float(value)
@@ -24,26 +24,56 @@ def to_watts(value: float | int | None, unit: str | None) -> float | None:
     return numeric if isfinite(numeric) else None
 
 
-def to_percent(value: float | int | None, unit: str | None) -> float | None:
-    """Normalize state-of-charge values to percent where the unit is recognizable."""
+def to_kwh(value: float | int | None, unit: str | None) -> float | None:
+    """Convert supported energy units to kWh; reject unknown units."""
     if value is None:
         return None
     numeric = float(value)
     normalized = (unit or "").strip().lower()
-    if normalized in {"1", "ratio", "fraction"} or (not normalized and 0 <= numeric <= 1):
-        numeric *= 100
-    if not isfinite(numeric):
+    if normalized in {"kwh", "kilowatt-hour", "kilowatt hours"}:
+        pass
+    elif normalized in {"wh", "watt-hour", "watt hours"}:
+        numeric /= 1000
+    elif normalized in {"mwh", "megawatt-hour", "megawatt hours"}:
+        numeric *= 1000
+    else:
         return None
-    return min(100.0, max(0.0, numeric))
+    return numeric if isfinite(numeric) else None
+
+
+def to_percent(value: float | int | None, unit: str | None) -> float | None:
+    """Normalize state of charge without hiding invalid values by clamping."""
+    if value is None:
+        return None
+    numeric = float(value)
+    normalized = (unit or "").strip().lower()
+    if normalized in {"1", "ratio", "fraction"}:
+        numeric *= 100
+    elif normalized in {"", "%", "percent", "percentage"}:
+        if not normalized and 0 <= numeric <= 1:
+            numeric *= 100
+    else:
+        return None
+    if not isfinite(numeric) or not 0 <= numeric <= 100:
+        return None
+    return numeric
+
+
+def positive_power_w(value_w: float | None, positive_direction: int = 1) -> float | None:
+    """Return non-negative power in the configured consumption/flow direction."""
+    if value_w is None:
+        return None
+    if positive_direction not in (-1, 1):
+        raise ValueError("positive_direction must be either -1 or 1")
+    value = float(value_w) * positive_direction
+    if not isfinite(value):
+        return None
+    return max(0.0, value)
 
 
 def import_power_w(raw_grid_power_w: float | None, sign: int = 1) -> float | None:
     """Return import-only power as a non-negative value."""
-    if raw_grid_power_w is None:
-        return None
-    if sign not in (-1, 1):
-        raise ValueError("sign must be either -1 or 1")
-    return max(0.0, raw_grid_power_w * sign)
+    return positive_power_w(raw_grid_power_w, sign)
 
 
 def quarter_hour_start(timestamp: datetime) -> int:
