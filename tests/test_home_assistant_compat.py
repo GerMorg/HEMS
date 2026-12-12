@@ -17,15 +17,15 @@ from custom_components.home_energy_manager.config_flow import (
     HEMSOptionsFlow,
     normalise_options,
 )
-from custom_components.home_energy_manager.coordinator import (
-    _max_age_for_role,
-    _normalise_value,
-    _read_numeric_state,
-)
 from custom_components.home_energy_manager.const import (
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
     ROLE_BATTERY_POWER,
     VERSION,
+)
+from custom_components.home_energy_manager.coordinator import (
+    _max_age_for_role,
+    _normalise_value,
+    _read_numeric_state,
 )
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
