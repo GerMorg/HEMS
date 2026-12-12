@@ -137,5 +137,40 @@
         }
       }
     }
+  },
+  "selector": {
+    "grid_import_direction": {
+      "positive_import": "Import is positive",
+      "negative_import": "Import is negative"
+    },
+    "grid_export_direction": {
+      "positive_flow": "Export is positive",
+      "negative_flow": "Export is negative"
+    },
+    "legacy_grid_direction": {
+      "negative_import": "Import is negative / export is positive",
+      "positive_import": "Import is positive / export is negative"
+    },
+    "battery_direction": {
+      "positive_charging": "Charging is positive",
+      "negative_charging": "Charging is negative"
+    },
+    "ev_direction": {
+      "positive_consumption": "Charging power is positive",
+      "negative_consumption": "Charging power is negative"
+    },
+    "operating_mode": {
+      "monitor": "Monitor — measurements only",
+      "shadow": "Shadow — recommendations without control"
+    },
+    "forecast_source": {
+      "auto": "Automatic (Helios if available, otherwise GeoSphere)",
+      "helios_only": "Helios Forecast only",
+      "geosphere_only": "GeoSphere Austria only"
+    },
+    "geosphere_model": {
+      "ensemble-v2-1h-1km": "Ensemble median",
+      "nwp-v2-1h-1km": "Deterministic model"
+    }
   }
 }
