@@ -24,7 +24,7 @@
       },
       "entities": {
         "title": "Geräte und Sensoren zuordnen",
-        "description": "HEMS hat {discovered_count} passende Sensoren automatisch erkannt und vorausgewählt. Prüfe insbesondere den Netzleistungssensor und die Vorzeichenrichtung. Nicht verfügbare Sensoren können leer bleiben und später ergänzt werden.",
+        "description": "HEMS zeigt {discovered_count} mögliche Sensorzuordnungen als unverbindliche Hinweise an: {discovered_summary}. Sensoren werden nur verwendet, wenn du sie hier auswählst oder die automatische Erkennung ausdrücklich aktivierst. Prüfe Netzleistung, Vorzeichen und Einheiten.",
         "data": {
           "grid_power_entity": "Netzleistung am Netzanschlusspunkt",
           "pv_power_entity": "PV-Leistung",
@@ -35,7 +35,8 @@
           "ev_soc_entity": "ID.4 Ladezustand",
           "ev_charging_power_entity": "go-e Ladeleistung",
           "pv_forecast_today_entity": "PV-Prognose heute (kWh)",
-          "pv_forecast_tomorrow_entity": "PV-Prognose morgen (kWh)"
+          "pv_forecast_tomorrow_entity": "PV-Prognose morgen (kWh)",
+          "auto_discover_entities": "Automatische Sensorerkennung aktivieren (nur passende Vorschläge verwenden)"
         }
       },
       "tariffs": {
@@ -56,7 +57,9 @@
           "grid_power_sign": "Vorzeichen des Netzleistungssensors",
           "house_load_power_sign": "Vorzeichen des Hausverbrauchssensors",
           "house_load_includes_ev_charger": "Enthält der Hausverbrauchssensor bereits die go-e Ladeleistung?",
-          "mode": "Betriebsart"
+          "mode": "Betriebsart",
+          "battery_power_sign": "Vorzeichen des Batteriesensors (positiv = Laden oder Entladen)",
+          "ev_charging_power_sign": "Vorzeichen des Wallbox-Leistungssensors"
         }
       },
       "forecast": {
@@ -78,6 +81,16 @@
           "pv_inverter_max_ac_kw": "Maximale AC-Leistung des Wechselrichters (kW; 0 = unbegrenzt)",
           "pv_noct_c": "NOCT-Modultemperatur (°C)",
           "pv_ground_albedo": "Bodenreflexion / Albedo"
+        }
+      },
+      "data_quality": {
+        "title": "Datenqualität und Aktualität",
+        "description": "Messwerte werden bei Überschreitung der Aktualitätsgrenze oder bei unplausiblen Einheiten/Größen als ungültig behandelt. Sie werden nicht stillschweigend auf 0 gesetzt.",
+        "data": {
+          "power_sensor_max_age_seconds": "Maximales Alter für Leistungssensoren (Sekunden)",
+          "soc_sensor_max_age_seconds": "Maximales Alter für Ladezustandssensoren (Sekunden)",
+          "forecast_sensor_max_age_seconds": "Maximales Alter für Prognosesensoren (Sekunden)",
+          "max_power_sanity_kw": "Plausibilitätsgrenze je Leistungssensor (kW)"
         }
       }
     }

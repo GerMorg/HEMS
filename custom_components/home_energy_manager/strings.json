@@ -24,7 +24,7 @@
       },
       "entities": {
         "title": "Map devices and sensors",
-        "description": "HEMS detected and preselected {discovered_count} likely sensors. Check the grid power sensor and its sign convention in particular. Leave unavailable sensors empty and add them later.",
+        "description": "HEMS found {discovered_count} possible sensor mappings as suggestions only: {discovered_summary}. Sensors are used only when selected here or when automatic discovery is explicitly enabled. Verify grid power, sign and units.",
         "data": {
           "grid_power_entity": "Grid power at the point of connection",
           "pv_power_entity": "PV power",
@@ -35,7 +35,8 @@
           "ev_soc_entity": "ID.4 state of charge",
           "ev_charging_power_entity": "go-e charging power",
           "pv_forecast_today_entity": "PV forecast today (kWh)",
-          "pv_forecast_tomorrow_entity": "PV forecast tomorrow (kWh)"
+          "pv_forecast_tomorrow_entity": "PV forecast tomorrow (kWh)",
+          "auto_discover_entities": "Enable automatic sensor discovery (use matching suggestions)"
         }
       },
       "tariffs": {
@@ -56,7 +57,9 @@
           "grid_power_sign": "Grid power sensor sign convention",
           "house_load_power_sign": "Household-load sensor sign convention",
           "house_load_includes_ev_charger": "Does the household-load sensor already include go-e charging power?",
-          "mode": "Operating mode"
+          "mode": "Operating mode",
+          "battery_power_sign": "Battery power sensor sign convention (positive = charging or discharging)",
+          "ev_charging_power_sign": "EV charging power sensor sign convention"
         }
       },
       "forecast": {
@@ -78,6 +81,16 @@
           "pv_inverter_max_ac_kw": "Maximum inverter AC output (kW; 0 = no clipping limit)",
           "pv_noct_c": "Module NOCT (°C)",
           "pv_ground_albedo": "Ground reflectance / albedo"
+        }
+      },
+      "data_quality": {
+        "title": "Data quality and freshness",
+        "description": "Measurements are rejected when older than the configured freshness limit or when units/values are implausible. Invalid data is never silently replaced with zero.",
+        "data": {
+          "power_sensor_max_age_seconds": "Maximum age for power sensors (seconds)",
+          "soc_sensor_max_age_seconds": "Maximum age for state-of-charge sensors (seconds)",
+          "forecast_sensor_max_age_seconds": "Maximum age for forecast sensors (seconds)",
+          "max_power_sanity_kw": "Plausibility limit per power sensor (kW)"
         }
       }
     }

@@ -10,22 +10,22 @@
 
 ## Data flow
 
-1. HEMS auto-discovers likely sensors from entity IDs and friendly names; explicit mappings from the Options UI override automatic candidates.
-2. The coordinator reads mapped entities every 15 seconds. Missing or unavailable states remain null rather than becoming zero.
-3. Grid power is normalized to import-only watts using the configured sign convention.
+1. Explicit Options-UI mappings are authoritative. Heuristic sensor discovery is suggestions-only and is used at runtime only after the user opts in.
+2. The coordinator reads mapped entities every 15 seconds, records source unit and age, and rejects unavailable, stale, non-numeric, unsupported-unit and out-of-range values. Invalid values remain null rather than becoming zero.
+3. Grid power is normalized to import-only watts; household load and EV power are normalized to positive consumption; battery power is normalized to positive charging and negative discharging. Each direction is independently configurable.
 4. Live import readings are accumulated into UTC-aligned 15-minute buckets. Completed HEMS-observed buckets require sufficient coverage, at least 15 samples and no material sampling gap.
 5. Every five minutes, a compact household-load/PV sample is retained locally. EV charging can be excluded from the household base-load training data when the mapped house-load sensor includes it.
 6. The household learner predicts quarter-hour demand from same-weekday/time analogues, with weekday/weekend and all-days fallbacks, a 21-day recency half-life, a capped recent-level adjustment and an explicit confidence/warm-up status.
 7. For PV forecasts, HEMS prefers the local Helios Forecast service in Auto mode when available. Otherwise it queries GeoSphere Austria's C-LAEF AlpeAdria weather endpoint using the configured latitude/longitude.
 8. GeoSphere irradiance and temperature are converted to AC-side PV estimates for up to two roof planes. The model includes solar position, irradiance transposition, NOCT module temperature, temperature derating, system losses and optional inverter clipping.
 9. Fixed forecast horizons are stored and later verified against local five-minute PV readings. MAE, RMSE, bias and WAPE are exposed by source and lead time after at least four verified intervals. These metrics are diagnostic only; automatic residual or ensemble calibration is not enabled.
-10. Monitor and Shadow modes publish measurements and non-binding peak-shaving candidates. No command is sent to Fronius, go-e or the vehicle.
+10. Monitor and Shadow modes publish validated measurements, status/diagnostic sensors and non-binding peak-shaving candidates. No command is sent to Fronius, go-e or the vehicle.
 
 ## Safety model
 
 - Monitor and Shadow are the only available operating modes.
 - Unknown/unavailable values remain null; they are not silently interpreted as zero.
-- Missing or stale grid telemetry disables peak recommendations.
+- Missing, stale, incorrectly typed or implausible grid telemetry disables peak recommendations. Per-role source diagnostics are exposed in sensor attributes.
 - A configured grid reference is a planning input. It is not proof of the connection's legal or tariff capacity.
 - A future control release must include stale-data guards, write ownership, actuator bounds, command acknowledgement, manual override and watchdog/fallback behavior.
 - Fronius backup switching and native inverter protection remain outside HEMS control.
