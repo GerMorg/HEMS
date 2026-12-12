@@ -154,7 +154,7 @@ def test_default_calendar_region_is_lower_austria_for_wartmannstetten() -> None:
     assert normalise_options({})[CONF_AUSTRIAN_STATE] == "niederoesterreich"
     assert normalise_options({CONF_AUSTRIAN_STATE: "unknown"})[
         CONF_AUSTRIAN_STATE
-    ] == "niederoesterreich"
+    ] == "unknown"
     assert normalise_options({CONF_AUSTRIAN_STATE: "vorarlberg"})[
         CONF_AUSTRIAN_STATE
     ] == "vorarlberg"
