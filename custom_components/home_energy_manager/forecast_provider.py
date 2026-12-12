@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, time, timedelta
-from math import ceil
+from math import ceil, isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant
