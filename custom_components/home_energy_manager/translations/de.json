@@ -81,7 +81,8 @@
           "soc_sensor_max_age_seconds": "Maximales Alter für Ladezustandssensoren (Sekunden)",
           "forecast_sensor_max_age_seconds": "Maximales Alter für Prognosesensoren (Sekunden)",
           "max_power_sanity_kw": "Plausibilitätsgrenze je Leistungssensor (kW)",
-          "mode": "Betriebsart"
+          "mode": "Betriebsart",
+          "battery_power_max_age_seconds": "Maximales Alter des Batteriesensors für Leistung (Sekunden)"
         },
         "data_description": {
           "grid_import_power_sign": "Positiv wählen, wenn der Netzbezugssensor den Strombezug als positive Zahl ausgibt. Negativ wählen, wenn der Bezug als negative Zahl erscheint.",
@@ -95,7 +96,8 @@
           "soc_sensor_max_age_seconds": "Maximales Alter eines Batterie- oder Fahrzeug-Ladezustands, bevor HEMS ihn als veraltet einstuft. Diese Sensoren aktualisieren sich oft seltener als Leistungssensoren.",
           "forecast_sensor_max_age_seconds": "Maximales Alter eines externen Prognosewerts, bevor HEMS ihn als veraltet einstuft. Prognosen werden normalerweise seltener aktualisiert als Live-Leistungsdaten.",
           "max_power_sanity_kw": "Maximal plausibler Betrag je Leistungssensor. Größere Werte werden verworfen. Der Grenzwert muss über der maximal möglichen Leistung von Wechselrichter, Netz, Batterie und Wallbox liegen.",
-          "mode": "Monitor erfasst nur Messwerte. Shadow berechnet zusätzlich unverbindliche Vorschläge zur Lastspitzenreduktion. Beide Betriebsarten steuern keine Geräte."
+          "mode": "Monitor erfasst nur Messwerte. Shadow berechnet zusätzlich unverbindliche Vorschläge zur Lastspitzenreduktion. Beide Betriebsarten steuern keine Geräte.",
+          "battery_power_max_age_seconds": "Eigene Aktualitätsgrenze für den Batterie-Leistungssensor. Standard: 900 Sekunden (15 Minuten), da Batterie-Telemetrie oft seltener aktualisiert wird als Netz- und PV-Leistung. Wähle einen Wert passend zum tatsächlichen Aktualisierungsintervall. Ältere Werte werden weiterhin als veraltet verworfen."
         }
       },
       "forecast": {
