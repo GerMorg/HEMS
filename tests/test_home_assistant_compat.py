@@ -32,6 +32,12 @@ def test_all_home_assistant_modules_import() -> None:
     for module in modules:
         importlib.import_module(f"custom_components.home_energy_manager.{module}")
 
+    for module in ("energy", "forecast_metrics", "learning", "solar"):
+        imported = importlib.import_module(
+            f"custom_components.home_energy_manager.hem_core.{module}"
+        )
+        assert Path(imported.__file__).is_relative_to(INTEGRATION)
+
 
 def test_options_flow_uses_home_assistants_reload_helper() -> None:
     """Ensure the options flow follows the supported reload lifecycle."""

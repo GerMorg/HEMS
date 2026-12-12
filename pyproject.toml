@@ -18,4 +18,4 @@ exclude = [".git", ".venv"]
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["hem_core"]
+known-first-party = ["custom_components"]

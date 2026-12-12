@@ -30,6 +30,6 @@ jobs:
       - name: Ruff
         run: ruff check .
       - name: Compile Python
-        run: python -m compileall -q custom_components hem_core tests
+        run: python -m compileall -q custom_components tests
       - name: Unit tests
         run: python -m pytest

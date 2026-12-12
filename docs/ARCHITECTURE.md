@@ -4,7 +4,7 @@
 
 - **Home Assistant integrations are read-only device adapters.** HEMS consumes states from Fronius, go-e and Volkswagen integrations. No service is called to change device settings.
 - **HEMS coordinator** resolves mappings, reads the latest state snapshot, feeds local history and updates the forecast provider.
-- **Pure core (hem_core/)** contains unit normalization, demand calculations, solar geometry, PV conversion and forecast verification. It remains importable independently of Home Assistant.
+- **Pure core (`custom_components/home_energy_manager/hem_core/`)** contains unit normalization, demand calculations, solar geometry, PV conversion and forecast verification. It remains importable independently of Home Assistant.
 - **Local history** is persisted using Home Assistant's Store; no separate database service is required.
 - **Platforms** publish sensors, one operating-mode selector and a safe rediscovery button.
 

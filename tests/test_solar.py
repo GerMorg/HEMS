@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from hem_core.solar import (
+from custom_components.home_energy_manager.hem_core.solar import (
     estimate_plane_of_array_irradiance,
     forecast_pv_power,
     solar_position,

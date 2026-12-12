@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from hem_core.energy import (
+from custom_components.home_energy_manager.hem_core.energy import (
     average_power_kw,
     import_power_w,
     monthly_peak_kw,

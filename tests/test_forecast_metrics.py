@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
-from hem_core.forecast_metrics import (
+from custom_components.home_energy_manager.hem_core.forecast_metrics import (
     build_pv_verification_snapshots,
     calculate_pv_forecast_metrics,
     verify_pv_forecast_snapshots,
