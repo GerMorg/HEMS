@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+from custom_components.home_energy_manager.history import EnergyHistory
 from custom_components.home_energy_manager.hem_core.forecast_metrics import (
     build_pv_verification_snapshots,
     calculate_pv_forecast_metrics,
@@ -64,3 +65,27 @@ def test_accuracy_metrics_wait_for_four_verified_intervals() -> None:
         for _ in range(3)
     ]
     assert calculate_pv_forecast_metrics(snapshots) == []
+
+
+def test_repeated_source_refresh_does_not_duplicate_forecast_snapshots() -> None:
+    """Stable source issue times make fixed-lead forecast history idempotent."""
+    history = EnergyHistory.__new__(EnergyHistory)
+    history.samples = []
+    history.intervals = []
+    history.pv_forecasts = []
+    issued_at = datetime(2026, 12, 12, 7, 0, tzinfo=UTC)
+    snapshots = build_pv_verification_snapshots(
+        [
+            {
+                "datetime": (issued_at + timedelta(hours=1)).isoformat(),
+                "watts": 1500,
+                "model": "Helios Forecast",
+            }
+        ],
+        issued_at=issued_at,
+        source="helios_forecast",
+        lead_hours=(1,),
+    )
+    history.record_pv_forecast_snapshots(snapshots)
+    history.record_pv_forecast_snapshots(snapshots)
+    assert len(history.pv_forecasts) == 1
