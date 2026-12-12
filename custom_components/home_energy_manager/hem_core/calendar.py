@@ -1,4 +1,4 @@
-"""Austrian public-holiday and seasonal calendar features for load learning."""
+"""Austrian public-holiday and school-calendar features for load learning."""
 
 from __future__ import annotations
 
@@ -43,27 +43,128 @@ def austrian_public_holidays(year: int) -> dict[date, str]:
     return {**fixed, **movable}
 
 
+def _first_weekday_on_or_after(day: date, weekday: int) -> date:
+    """Return the first requested weekday on or after a date (Monday=0)."""
+    return day + timedelta(days=(weekday - day.weekday()) % 7)
+
+
+def _nth_weekday_of_month(year: int, month: int, weekday: int, occurrence: int) -> date:
+    """Return the nth weekday in a month (Monday=0)."""
+    first = date(year, month, 1)
+    return _first_weekday_on_or_after(first, weekday) + timedelta(
+        weeks=occurrence - 1
+    )
+
+
+def _academic_year_holidays(
+    start_year: int, region_code: str
+) -> dict[date, str]:
+    """Return date classes for one academic year starting in September."""
+    result: dict[date, str] = {}
+
+    def add_range(first: date, last: date, label: str = "school_holiday") -> None:
+        current = first
+        while current <= last:
+            result[current] = label
+            current += timedelta(days=1)
+
+    early_summer = region_code in {"AT-11", "AT-12", "AT-13"}
+    summer_start = _first_weekday_on_or_after(
+        date(start_year, 6, 28 if early_summer else 7, 1 if early_summer else 5),
+        5,
+    )
+    school_start_week = 1 if early_summer else 2
+    next_school_year = _nth_weekday_of_month(
+        start_year + 1, 9, 0, school_start_week
+    )
+    add_range(summer_start, next_school_year - timedelta(days=1))
+
+    # Autumn, Christmas, Easter and Pentecost holidays shared across Austria.
+    add_range(date(start_year, 10, 27), date(start_year, 10, 31))
+    add_range(date(start_year, 12, 24), date(start_year + 1, 1, 6))
+
+    if region_code in {"AT-12", "AT-13"} and (
+        date(start_year, 12, 23).weekday() == 0
+    ):
+        result[date(start_year, 12, 23)] = "school_holiday"
+
+    all_souls = date(start_year, 11, 2)
+    result[all_souls] = "school_free_day"
+
+    patron_days = {
+        "AT-11": (11, 11),  # St Martin, Burgenland
+        "AT-12": (11, 15),  # St Leopold, Lower Austria
+        "AT-13": (11, 15),  # St Leopold, Vienna
+        "AT-21": (3, 19),   # St Joseph, Carinthia
+        "AT-22": (3, 19),   # St Joseph, Styria
+        "AT-31": (5, 4),    # St Florian, Upper Austria
+        "AT-32": (9, 24),   # St Rupert, Salzburg
+        "AT-33": (3, 19),   # St Joseph, Tyrol
+        "AT-34": (3, 19),   # St Joseph, Vorarlberg
+    }
+    if region_code in patron_days:
+        month, day = patron_days[region_code]
+        result[date(start_year, month, day)] = "regional_school_holiday"
+
+    semester_offset = (
+        0
+        if region_code in {"AT-11", "AT-12", "AT-13"}
+        else 7
+        if region_code in {"AT-21"}
+        else 14
+        if region_code in {"AT-22", "AT-31", "AT-32", "AT-33", "AT-34"}
+        else 0
+    )
+    semester_start = _nth_weekday_of_month(
+        start_year + 1, 2, 0, 1
+    ) + timedelta(days=semester_offset)
+    add_range(semester_start, semester_start + timedelta(days=5))
+
+    easter = easter_sunday(start_year + 1)
+    add_range(easter - timedelta(days=8), easter + timedelta(days=1))
+    add_range(easter + timedelta(days=49), easter + timedelta(days=50))
+    return result
+
+
+def austrian_school_holidays(year: int, region_code: str = "AT-12") -> dict[date, str]:
+    """Return regular school-free days for a calendar year and Austrian region.
+
+    Period dates follow the standard Austrian school calendar. Local one-off
+    school closures and school-type exceptions may be announced separately.
+    """
+    result: dict[date, str] = {}
+    for start_year in (year - 1, year):
+        result.update(_academic_year_holidays(start_year, region_code))
+    return {day: label for day, label in result.items() if day.year == year}
+
+
 def is_austrian_bridge_day(day: date, region_code: str = "AT-12") -> bool:
-    """Detect common Friday/Monday bridge days next to a Tuesday/Thursday holiday."""
+    """Detect common Friday/Monday bridge days next to a public or regional holiday."""
     holidays = austrian_public_holidays(day.year)
+    school_days = austrian_school_holidays(day.year, region_code)
+    one_day_holidays = {
+        date_value
+        for date_value, label in school_days.items()
+        if label in {"school_free_day", "regional_school_holiday"}
+    }
+    holiday_dates = set(holidays) | one_day_holidays
     if day.weekday() == 4:
-        return day - timedelta(days=1) in holidays
+        return day - timedelta(days=1) in holiday_dates
     if day.weekday() == 0:
-        return day + timedelta(days=1) in holidays
+        return day + timedelta(days=1) in holiday_dates
     return False
 
 
 def classify_austrian_day(day: date, region_code: str = "AT-12") -> str:
-    """Classify a date for household-load analogues.
-
-    AT-12 is Niederösterreich; AT-13 is Wien. St Leopold (15 November) is
-    treated as a regional school-free day in those two states, not as a
-    nationwide statutory public holiday.
-    """
+    """Classify a date for household-load analogues."""
     if day in austrian_public_holidays(day.year):
         return "public_holiday"
-    if region_code in {"AT-12", "AT-13"} and (day.month, day.day) == (11, 15):
-        return "regional_school_holiday"
+
+    school_class = austrian_school_holidays(day.year, region_code).get(day)
+    if school_class in {"school_free_day", "regional_school_holiday"}:
+        return school_class
+    if school_class == "school_holiday" and day.weekday() < 5:
+        return "school_holiday"
     if is_austrian_bridge_day(day, region_code):
         return "bridge_day"
     if day.weekday() >= 5:
