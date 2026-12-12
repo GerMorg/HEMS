@@ -172,7 +172,7 @@ def predict_quarter_hour_load(
         tuple[str, int, int], list[tuple[float, float, str]]
     ] = defaultdict(list)
     by_special_day_slot: dict[
-        tuple[str, int, int], list[tuple[float, float, str]]
+        tuple[str, str, int, int], list[tuple[float, float, str]]
     ] = defaultdict(list)
     by_slot: dict[int, list[tuple[float, float, str]]] = defaultdict(list)
     all_rows: list[tuple[float, float, str]] = []
@@ -198,7 +198,9 @@ def predict_quarter_hour_load(
             "school_holiday",
             "bridge_day",
         }:
-            by_special_day_slot[(day_class, local.weekday(), slot)].append(row)
+            by_special_day_slot[
+                (day_class, season, local.weekday(), slot)
+            ].append(row)
         by_slot[slot].append(row)
         all_rows.append(row)
 
@@ -223,7 +225,9 @@ def predict_quarter_hour_load(
             "school_holiday",
             "bridge_day",
         }:
-            special = by_special_day_slot[(day_class, weekday, slot)]
+            special = by_special_day_slot[
+                (day_class, season, weekday, slot)
+            ]
             if len({row[2] for row in special}) >= 2:
                 candidates = special
                 source = f"{day_class}_analogue"
