@@ -246,6 +246,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
         self._last_shadow_dispatch_calculation = 0.0
+        self._shadow_dispatch_generation = 0
         self._shadow_dispatch_plan: dict = {
             "status": "disabled",
             "reason": "Enable 24-hour Shadow economics in the HEMS options.",
@@ -273,6 +274,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         """Apply changed options without restarting the integration."""
         updated_options = dict(options)
         if updated_options != self.options:
+            self._shadow_dispatch_generation += 1
             self._pv_forecast_generation += 1
             if self._pv_forecast_task is not None and not self._pv_forecast_task.done():
                 self._pv_forecast_task.cancel()
@@ -738,6 +740,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 }
                 for item in planning_load_forecasts
             ]
+            dispatch_generation = self._shadow_dispatch_generation
             dispatch_job = partial(
                 optimize_battery_dispatch,
                 load_profile,
@@ -763,15 +766,21 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 ),
             )
             try:
-                self._shadow_dispatch_plan = await self.hass.async_add_executor_job(
-                    dispatch_job
-                )
+                dispatch_result = await self.hass.async_add_executor_job(dispatch_job)
+                if dispatch_generation == self._shadow_dispatch_generation:
+                    self._shadow_dispatch_plan = dispatch_result
+                else:
+                    self._shadow_dispatch_plan = {
+                        "status": "settings_changed",
+                        "reason": "The settings changed during calculation; the old result was discarded.",
+                    }
             except Exception:  # noqa: BLE001 - keep planner failure away from telemetry
                 _LOGGER.exception("HEMS Shadow economic planning failed")
-                self._shadow_dispatch_plan = {
-                    "status": "optimizer_error",
-                    "reason": "The economic planner failed; no plan was published.",
-                }
+                if dispatch_generation == self._shadow_dispatch_generation:
+                    self._shadow_dispatch_plan = {
+                        "status": "optimizer_error",
+                        "reason": "The economic planner failed; no plan was published.",
+                    }
             self._last_shadow_dispatch_calculation = now.timestamp()
         recommendation = (
             shadow_peak_recommendation(
