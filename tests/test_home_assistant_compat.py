@@ -210,3 +210,49 @@ def test_final_options_submission_returns_create_entry_data() -> None:
         assert result["data"]["house_load_includes_ev_charger"] is False
 
     asyncio.run(submit_options())
+
+
+def test_behavior_form_only_shows_relevant_grid_and_optional_sensor_settings() -> None:
+    """Prevent duplicate grid signs and hide corrections without matching sensors."""
+    async def build_form(options: dict[str, object]) -> set[str]:
+        flow = HEMSOptionsFlow()
+        flow.flow_id = "test-flow"
+        flow.handler = "test-entry"
+        flow.context = {}
+        flow._options = options
+        result = await flow.async_step_behavior()
+        return {
+            getattr(key, "schema", key)
+            for key in result["data_schema"].schema
+        }
+
+    async def verify_forms() -> None:
+        separate = await build_form(
+            {
+                "grid_import_power_entity": "sensor.grid_import",
+                "grid_export_power_entity": "sensor.grid_export",
+            }
+        )
+        assert "grid_import_power_sign" in separate
+        assert "grid_export_power_sign" in separate
+        assert "grid_power_sign" not in separate
+        assert "battery_power_sign" not in separate
+        assert "ev_charging_power_sign" not in separate
+
+        legacy = await build_form({"grid_power_entity": "sensor.grid"})
+        assert "grid_power_sign" in legacy
+        assert "grid_import_power_sign" not in legacy
+        assert "grid_export_power_sign" not in legacy
+
+        optional_sensors = await build_form(
+            {
+                "battery_power_entity": "sensor.battery_power",
+                "ev_charging_power_entity": "sensor.ev_power",
+            }
+        )
+        assert "battery_power_sign" in optional_sensors
+        assert "house_load_include_battery_flow" in optional_sensors
+        assert "ev_charging_power_sign" in optional_sensors
+        assert "house_load_includes_ev_charger" in optional_sensors
+
+    asyncio.run(verify_forms())
