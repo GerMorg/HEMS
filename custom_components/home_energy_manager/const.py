@@ -13,7 +13,6 @@ CONF_AUTO_DISCOVERY = "auto_discover_entities"
 CONF_GRID_POWER_SIGN = "grid_power_sign"  # Legacy signed/net meter
 CONF_GRID_IMPORT_POWER_SIGN = "grid_import_power_sign"
 CONF_GRID_EXPORT_POWER_SIGN = "grid_export_power_sign"
-CONF_HOUSE_LOAD_POWER_SIGN = "house_load_power_sign"  # Deprecated; kept for old options
 CONF_HOUSE_LOAD_INCLUDES_EV = "house_load_includes_ev_charger"
 CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW = "house_load_include_battery_flow"
 CONF_BATTERY_POWER_SIGN = "battery_power_sign"
