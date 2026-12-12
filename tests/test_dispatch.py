@@ -119,3 +119,13 @@ def test_low_power_limits_are_represented_by_finer_state_bins() -> None:
     assert result["status"] == "ready"
     assert result["battery_charge_energy_kwh"] > 0
     assert result["battery_discharge_energy_kwh"] > 0
+
+
+def test_shadow_dispatch_rejects_non_contiguous_forecast_timeline() -> None:
+    loads, pv = _profiles()
+    original = datetime.fromisoformat(loads[20]["datetime"])
+    loads[20]["datetime"] = (original + timedelta(minutes=15)).isoformat()
+
+    result = _optimize(loads, pv)
+
+    assert result["status"] == "invalid_load_timeline"
