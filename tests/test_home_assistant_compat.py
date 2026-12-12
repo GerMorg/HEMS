@@ -27,6 +27,7 @@ from custom_components.home_energy_manager.coordinator import (
     _normalise_value,
     _read_numeric_state,
 )
+from custom_components.home_energy_manager.sensor import SENSORS
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
 
@@ -376,3 +377,23 @@ def test_behavior_form_only_shows_relevant_grid_and_optional_sensor_settings() -
         assert "house_load_includes_ev_charger" in optional_sensors
 
     asyncio.run(verify_forms())
+
+
+def test_active_pv_forecast_and_learning_sensors_are_registered() -> None:
+    """The runtime model exposes forecast provenance and honest learning ranges."""
+    keys = {description.key for description in SENSORS}
+    assert {
+        "pv_model_forecast_today_kwh",
+        "pv_model_forecast_tomorrow_kwh",
+        "pv_model_forecast_today_p10_kwh",
+        "pv_model_forecast_today_p90_kwh",
+        "pv_forecast_next_hour_w",
+        "pv_forecast_today_coverage_pct",
+        "pv_forecast_status",
+        "pv_forecast_verified_count",
+        "learned_house_load_next_hour_p10_w",
+        "learned_house_load_next_hour_p90_w",
+        "learning_confidence_pct",
+        "learning_status",
+        "learning_support_days",
+    } <= keys
