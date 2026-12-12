@@ -366,7 +366,11 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "unavailable": "The configured source entity is unknown or unavailable.",
                 "invalid_number": "The source entity does not expose a finite numeric value.",
                 "stale": "The source value is older than its configured maximum age.",
-                "unsupported_unit": "The source unit is not supported; battery power requires W, kW or MW.",
+                "unsupported_unit": (
+                    "Battery power requires W, kW or MW."
+                    if role == ROLE_BATTERY_POWER
+                    else "The source unit is not supported for this measurement."
+                ),
                 "out_of_range": "The source value exceeds the configured plausibility range.",
             }
             return {
