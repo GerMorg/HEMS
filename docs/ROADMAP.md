@@ -1,3 +1,17 @@
+## v0.4.6 — Calendar-aware multi-horizon load forecasting and weather diagnosis
+
+- [x] Retain detailed normalized household samples for 45 days and compact 15-minute base/total/EV profiles for 400 days.
+- [x] Backfill compatible v0.4.5 recent samples into the compact archive once on upgrade.
+- [x] Separate non-EV base load from total household load so EV charging is not double-counted in battery planning.
+- [x] Add seasonal analogues, weekday/weekend grouping and Austrian statutory public-holiday matching.
+- [x] Add Niederösterreich (AT-12) regional calendar default, St Leopold school-free-day classification and Friday/Monday bridge-day matching.
+- [x] Publish 24-hour quarter-hour, 72-hour hourly and rolling seven-day daily household-load forecast horizons.
+- [x] Keep forecast computation and upgrade backfill away from Home Assistant's event loop.
+- [x] Expose GeoSphere request and parse diagnostics, including endpoint/model, coordinates, requested/returned parameter names, HTTP status, timestamps and usable point count.
+- [x] Distinguish unavailable weather data from an empty PV-physics conversion.
+- [ ] Import official NÖ school-break date ranges or a configured HA calendar entity so semester, Easter, summer, autumn and Christmas holidays can be learned separately.
+- [ ] Chronologically replay at least a full annual cycle and report MAE, RMSE, bias and interval coverage by season/day class before trusting multi-day load estimates.
+
 # Development roadmap
 
 ## v0.4.5 — 24-hour economic planning in Shadow
@@ -83,8 +97,8 @@
 
 ## v0.3.0 — Consumption and mobility
 
-- [ ] Separate household base load from EV charging in all supported sensor configurations.
-- [ ] Add holiday and seasonal load profiles with DST regression tests.
+- [x] Separate household base load from EV charging in the learned base profile; retain total household load for battery planning.
+- [x] Add holiday and seasonal load profiles with DST regression tests (v0.4.6; official school-break periods remain open).
 - [ ] Track Volkswagen telemetry freshness and vehicle availability.
 - [ ] Add ID.4 consumption-per-kilometre learner.
 - [ ] Add manual trip entry with distance, departure time and target SoC.
