@@ -399,6 +399,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     ): selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=[GRID_SIGN_POSITIVE_IMPORT, GRID_SIGN_NEGATIVE_IMPORT],
+                            translation_key="grid_import_direction",
                             mode=selector.SelectSelectorMode.DROPDOWN,
                         )
                     ),
@@ -411,6 +412,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     ): selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=[GRID_SIGN_POSITIVE_FLOW, GRID_SIGN_NEGATIVE_FLOW],
+                            translation_key="grid_export_direction",
                             mode=selector.SelectSelectorMode.DROPDOWN,
                         )
                     ),
@@ -427,6 +429,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             ] = selector.SelectSelector(
                 selector.SelectSelectorConfig(
                     options=[GRID_SIGN_NEGATIVE_IMPORT, GRID_SIGN_POSITIVE_IMPORT],
+                    translation_key="legacy_grid_direction",
                     mode=selector.SelectSelectorMode.DROPDOWN,
                 )
             )
@@ -445,6 +448,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                                 BATTERY_SIGN_POSITIVE_CHARGING,
                                 BATTERY_SIGN_NEGATIVE_CHARGING,
                             ],
+                            translation_key="battery_direction",
                             mode=selector.SelectSelectorMode.DROPDOWN,
                         )
                     ),
@@ -470,6 +474,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     ): selector.SelectSelector(
                         selector.SelectSelectorConfig(
                             options=[HOUSE_LOAD_SIGN_POSITIVE, HOUSE_LOAD_SIGN_NEGATIVE],
+                            translation_key="ev_direction",
                             mode=selector.SelectSelectorMode.DROPDOWN,
                         )
                     ),
@@ -526,6 +531,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[MODE_MONITOR, MODE_SHADOW],
+                        translation_key="operating_mode",
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
@@ -564,6 +570,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                             FORECAST_SOURCE_HELIOS_ONLY,
                             FORECAST_SOURCE_GEOSPHERE_ONLY,
                         ],
+                        translation_key="forecast_source",
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
@@ -578,6 +585,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                             GEOSPHERE_MODEL_ENSEMBLE_MEDIAN,
                             GEOSPHERE_MODEL_DETERMINISTIC,
                         ],
+                        translation_key="geosphere_model",
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
