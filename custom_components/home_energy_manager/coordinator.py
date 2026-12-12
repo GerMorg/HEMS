@@ -571,7 +571,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         quarter_hour_forecasts = predict_quarter_hour_load(
             valid_learning_samples,
             now,
-            slots=96,
+            slots=4,
             timezone_name=timezone_name,
         )
         first_hour_forecasts = quarter_hour_forecasts[:4]
@@ -613,31 +613,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             learning_status = "warming_up"
             learning_source = None
 
-        # The dispatch plan uses total household demand including EV charging.
-        # Older history can be reused as total load only when EV subtraction was
-        # not enabled at the time of collection.
-        total_load_samples = []
-        for sample in clean_samples:
-            total_value = sample.get("total_house_load_w")
-            if total_value is None and not self.options.get(
-                CONF_HOUSE_LOAD_INCLUDES_EV,
-                DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
-            ):
-                total_value = sample.get("house_load_w")
-            try:
-                numeric_total = float(total_value)
-            except (TypeError, ValueError):
-                continue
-            if total_value is not None and isfinite(numeric_total) and 0 <= numeric_total <= 100_000:
-                total_load_samples.append(
-                    {**sample, "house_load_w": numeric_total}
-                )
-        planning_load_forecasts = predict_quarter_hour_load(
-            total_load_samples,
-            now,
-            slots=96,
-            timezone_name=timezone_name,
-        )
+        planning_load_forecasts = []
 
         grid_limit = float(
             self.options.get(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
@@ -660,6 +636,34 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 "reason": "Switch to Shadow mode to calculate a non-binding economic schedule.",
             }
         elif now.timestamp() - self._last_shadow_dispatch_calculation >= 60:
+            # Build the total-household profile only when an economic plan is
+            # actually requested; ordinary metering remains lightweight.
+            total_load_samples = []
+            for sample in clean_samples:
+                total_value = sample.get("total_house_load_w")
+                if total_value is None and not self.options.get(
+                    CONF_HOUSE_LOAD_INCLUDES_EV,
+                    DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
+                ):
+                    total_value = sample.get("house_load_w")
+                try:
+                    numeric_total = float(total_value)
+                except (TypeError, ValueError):
+                    continue
+                if (
+                    total_value is not None
+                    and isfinite(numeric_total)
+                    and 0 <= numeric_total <= 100_000
+                ):
+                    total_load_samples.append(
+                        {**sample, "house_load_w": numeric_total}
+                    )
+            planning_load_forecasts = predict_quarter_hour_load(
+                total_load_samples,
+                now,
+                slots=96,
+                timezone_name=timezone_name,
+            )
             load_profile = [
                 {
                     "datetime": item.get("datetime"),
