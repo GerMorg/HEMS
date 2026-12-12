@@ -8,6 +8,8 @@
 - [x] Enforce configured usable capacity, maximum AC charge/discharge rates, soft reserve and terminal SoC not below the initial SoC.
 - [x] Compare the schedule against a no-battery baseline and expose costs, savings, throughput, terminal SoC and an hourly schedule.
 - [x] Keep missing/invalid forecast and battery inputs explicit; no synthetic zero values or device commands.
+- [x] Require fresh total household-load samples (1 hour), battery SoC (15 minutes) and PV forecast retrieval (6 hours).
+- [x] Run the optimizer outside Home Assistant's event loop and discard results calculated with superseded settings.
 - [ ] Validate model assumptions against the actual Fronius GEN24/Reserva settings, measured usable capacity and manufacturer limits.
 - [ ] Add chronological replay/backtests against real household/PV history before trusting projected savings.
 - [ ] Add time-varying Austrian tariffs, tax/network-charge components and monthly capacity-charge optimization.
