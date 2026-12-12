@@ -27,6 +27,7 @@ from .const import (
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
     CONF_BATTERY_WEAR_COST,
+    CONF_CALENDAR_REGION,
     CONF_EV_CHARGING_POWER_SIGN,
     CONF_EXPORT_COMPENSATION,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
@@ -159,6 +160,10 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_GEOSPHERE_MODEL: {
             GEOSPHERE_MODEL_DETERMINISTIC,
             GEOSPHERE_MODEL_ENSEMBLE_MEDIAN,
+        },
+        CONF_CALENDAR_REGION: {
+            "AT-11", "AT-12", "AT-13", "AT-21", "AT-22",
+            "AT-31", "AT-32", "AT-33", "AT-34",
         },
         CONF_GRID_IMPORT_POWER_SIGN: {
             GRID_SIGN_POSITIVE_IMPORT,
@@ -625,6 +630,21 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                             GEOSPHERE_MODEL_DETERMINISTIC,
                         ],
                         translation_key="geosphere_model",
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                probatio.Required(
+                    CONF_CALENDAR_REGION,
+                    default=self._options.get(
+                        CONF_CALENDAR_REGION, DEFAULTS[CONF_CALENDAR_REGION]
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            "AT-11", "AT-12", "AT-13", "AT-21", "AT-22",
+                            "AT-31", "AT-32", "AT-33", "AT-34",
+                        ],
+                        translation_key="calendar_region",
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
