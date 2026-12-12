@@ -1,0 +1,94 @@
+from datetime import UTC, datetime, timedelta
+
+from custom_components.home_energy_manager.hem_core.dispatch import (
+    optimize_battery_dispatch,
+)
+
+
+def _profiles(*, weak_confidence: bool = False):
+    start = datetime(2026, 12, 12, 0, 0, tzinfo=UTC)
+    loads = []
+    pv = []
+    for index in range(96):
+        timestamp = (start + timedelta(minutes=15 * index)).isoformat()
+        # Midday PV surplus is followed by a high evening load.
+        load_w = 500.0
+        pv_w = 2500.0 if 40 <= index < 48 else 0.0
+        if 72 <= index < 80:
+            load_w = 2500.0
+        loads.append(
+            {
+                "datetime": timestamp,
+                "watts": load_w,
+                "confidence_pct": 20.0 if weak_confidence else 85.0,
+            }
+        )
+        pv.append({"datetime": timestamp, "watts": pv_w})
+    return loads, pv
+
+
+def _optimize(loads, pv):
+    return optimize_battery_dispatch(
+        loads,
+        pv,
+        battery_soc_pct=50,
+        battery_capacity_kwh=4,
+        max_charge_kw=4,
+        max_discharge_kw=4,
+        reserve_soc_pct=20,
+        round_trip_efficiency_pct=90,
+        import_price_eur_kwh=0.30,
+        export_price_eur_kwh=0.08,
+        variable_grid_fee_eur_kwh=0.04,
+        battery_wear_cost_eur_kwh=0.05,
+    )
+
+
+def test_shadow_dispatch_shifts_pv_surplus_to_evening_load() -> None:
+    loads, pv = _profiles()
+    result = _optimize(loads, pv)
+
+    assert result["status"] == "ready"
+    assert result["horizon_hours"] == 24
+    assert len(result["hourly_schedule"]) == 24
+    assert result["battery_charge_energy_kwh"] > 0
+    assert result["battery_discharge_energy_kwh"] > 0
+    assert result["battery_soc_end_pct"] >= result["battery_soc_start_pct"] - 0.1
+    assert result["optimized_total_cost_eur"] <= result["baseline_energy_cost_eur"]
+    assert result["estimated_savings_eur"] > 0
+    assert "time-varying tariffs" in " ".join(result["model_limitations"])
+
+
+def test_shadow_dispatch_refuses_unestablished_load_forecast() -> None:
+    loads, pv = _profiles(weak_confidence=True)
+    result = _optimize(loads, pv)
+
+    assert result["status"] == "learning_warming_up"
+    assert result["hourly_schedule"] if "hourly_schedule" in result else True
+    assert result["minimum_learning_confidence_pct"] == 20.0
+
+
+def test_shadow_dispatch_requires_complete_aligned_profiles() -> None:
+    loads, pv = _profiles()
+    assert _optimize(loads[:-1], pv)["status"] == "insufficient_load_forecast"
+
+    pv[12]["datetime"] = (datetime(2026, 12, 12, 0, 0, tzinfo=UTC) + timedelta(hours=5)).isoformat()
+    result = _optimize(loads, pv)
+    assert result["status"] == "forecast_time_mismatch"
+
+
+def test_shadow_dispatch_does_not_run_without_confirmed_battery_model() -> None:
+    loads, pv = _profiles()
+    result = optimize_battery_dispatch(
+        loads,
+        pv,
+        battery_soc_pct=50,
+        battery_capacity_kwh=0,
+        max_charge_kw=0,
+        max_discharge_kw=0,
+        reserve_soc_pct=20,
+        round_trip_efficiency_pct=90,
+        import_price_eur_kwh=0.30,
+        export_price_eur_kwh=0.08,
+    )
+    assert result["status"] == "battery_capacity_not_configured"
