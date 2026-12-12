@@ -14,6 +14,15 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_AUTO_DISCOVERY,
+    CONF_BATTERY_POWER_SIGN,
+    CONF_EV_CHARGING_POWER_SIGN,
+    CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
+    CONF_MAX_POWER_SANITY_KW,
+    CONF_POWER_SENSOR_MAX_AGE_SECONDS,
+    CONF_SOC_SENSOR_MAX_AGE_SECONDS,
+    BATTERY_SIGN_NEGATIVE_CHARGING,
+    BATTERY_SIGN_POSITIVE_CHARGING,
     CONF_CAPACITY_PRICE,
     CONF_EXPORT_PRICE,
     CONF_FORECAST_SOURCE,
@@ -140,27 +149,47 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
     async def async_step_entities(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        """Select data sources, prefilled from best-effort entity discovery."""
+        """Configure explicit entity mappings and opt-in best-effort discovery."""
         if user_input is not None:
-            self._options.update(user_input)
+            self._options[CONF_AUTO_DISCOVERY] = bool(
+                user_input.get(CONF_AUTO_DISCOVERY, False)
+            )
+            # Blank selectors intentionally clear old mappings rather than silently
+            # falling back to an automatically guessed entity.
+            for role in ENTITY_ROLES:
+                self._options[f"{role}_entity"] = user_input.get(f"{role}_entity") or None
             return await self.async_step_tariffs()
+
         discovered = discover_entities(self.hass)
         suggested = {
-            f"{role}_entity": self._options.get(f"{role}_entity") or discovered.get(role)
+            f"{role}_entity": self._options.get(f"{role}_entity")
             for role in ENTITY_ROLES
+            if self._options.get(f"{role}_entity")
         }
         schema = probatio.Schema(
             {
-                probatio.Optional(f"{role}_entity"): selector.EntitySelector(
-                    selector.EntitySelectorConfig(domain="sensor")
-                )
-                for role in ENTITY_ROLES
+                probatio.Required(
+                    CONF_AUTO_DISCOVERY,
+                    default=self._options.get(CONF_AUTO_DISCOVERY, False),
+                ): selector.BooleanSelector(),
+                **{
+                    probatio.Optional(f"{role}_entity"): selector.EntitySelector(
+                        selector.EntitySelectorConfig(domain="sensor")
+                    )
+                    for role in ENTITY_ROLES
+                },
             }
         )
+        discovered_summary = "; ".join(
+            f"{role}: {entity_id}" for role, entity_id in sorted(discovered.items())
+        ) or "none"
         return self.async_show_form(
             step_id="entities",
             data_schema=self.add_suggested_values_to_schema(schema, suggested),
-            description_placeholders={"discovered_count": str(len(discovered))},
+            description_placeholders={
+                "discovered_count": str(len(discovered)),
+                "discovered_summary": discovered_summary,
+            },
         )
 
     async def async_step_tariffs(
@@ -213,10 +242,10 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
     async def async_step_behavior(
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
-        """Choose the grid-sensor sign convention and safe operating mode."""
+        """Configure measurement directions and the safe operating mode."""
         if user_input is not None:
             self._options.update(user_input)
-            return await self.async_step_forecast()
+            return await self.async_step_data_quality()
         schema = probatio.Schema(
             {
                 probatio.Required(
@@ -242,6 +271,32 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     )
                 ),
                 probatio.Required(
+                    CONF_BATTERY_POWER_SIGN,
+                    default=self._options.get(
+                        CONF_BATTERY_POWER_SIGN, DEFAULTS[CONF_BATTERY_POWER_SIGN]
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            BATTERY_SIGN_POSITIVE_CHARGING,
+                            BATTERY_SIGN_NEGATIVE_CHARGING,
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                probatio.Required(
+                    CONF_EV_CHARGING_POWER_SIGN,
+                    default=self._options.get(
+                        CONF_EV_CHARGING_POWER_SIGN,
+                        DEFAULTS[CONF_EV_CHARGING_POWER_SIGN],
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[HOUSE_LOAD_SIGN_POSITIVE, HOUSE_LOAD_SIGN_NEGATIVE],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                probatio.Required(
                     CONF_HOUSE_LOAD_INCLUDES_EV,
                     default=self._options.get(
                         CONF_HOUSE_LOAD_INCLUDES_EV, DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV]
@@ -259,6 +314,58 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             }
         )
         return self.async_show_form(step_id="behavior", data_schema=schema)
+
+    async def async_step_data_quality(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Configure stale-data cutoffs and broad power sanity limits."""
+        if user_input is not None:
+            self._options.update(user_input)
+            return await self.async_step_forecast()
+        schema = probatio.Schema(
+            {
+                probatio.Required(
+                    CONF_POWER_SENSOR_MAX_AGE_SECONDS,
+                    default=self._options.get(
+                        CONF_POWER_SENSOR_MAX_AGE_SECONDS,
+                        DEFAULTS[CONF_POWER_SENSOR_MAX_AGE_SECONDS],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=30, max=3600, step=30, mode="box")
+                ),
+                probatio.Required(
+                    CONF_SOC_SENSOR_MAX_AGE_SECONDS,
+                    default=self._options.get(
+                        CONF_SOC_SENSOR_MAX_AGE_SECONDS,
+                        DEFAULTS[CONF_SOC_SENSOR_MAX_AGE_SECONDS],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=300, max=604800, step=300, mode="box"
+                    )
+                ),
+                probatio.Required(
+                    CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
+                    default=self._options.get(
+                        CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
+                        DEFAULTS[CONF_FORECAST_SENSOR_MAX_AGE_SECONDS],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=300, max=86400, step=300, mode="box"
+                    )
+                ),
+                probatio.Required(
+                    CONF_MAX_POWER_SANITY_KW,
+                    default=self._options.get(
+                        CONF_MAX_POWER_SANITY_KW, DEFAULTS[CONF_MAX_POWER_SANITY_KW]
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=5, max=500, step=5, mode="box")
+                ),
+            }
+        )
+        return self.async_show_form(step_id="data_quality", data_schema=schema)
 
     async def async_step_forecast(
         self, user_input: dict[str, Any] | None = None
