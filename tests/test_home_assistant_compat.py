@@ -7,7 +7,10 @@ from pathlib import Path
 from homeassistant.config_entries import OptionsFlowWithReload
 from homeassistant.helpers import selector
 
-from custom_components.home_energy_manager.config_flow import (\n    HEMSOptionsFlow,\n    normalise_options,\n)
+from custom_components.home_energy_manager.config_flow import (
+    HEMSOptionsFlow,
+    normalise_options,
+)
 from custom_components.home_energy_manager.const import VERSION
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
@@ -115,7 +118,11 @@ def test_manifest_and_translations_are_valid_json() -> None:
         }
         assert selector_keys <= translations["selector"].keys()
         assert {"grid_limit_kw", "safety_margin_pct"} <= options["grid"]["data"].keys()
-        assert not {"import_price_eur_kwh", "export_price_eur_kwh", "capacity_price_eur_kw_month"} & options["grid"]["data"].keys()
+        assert not {
+            "import_price_eur_kwh",
+            "export_price_eur_kwh",
+            "capacity_price_eur_kw_month",
+        } & options["grid"]["data"].keys()
         assert "pv_energy_total_entity" in options["entities"]["data"]
         assert "grid_import_power_entity" in options["entities"]["data"]
         assert "grid_export_power_entity" in options["entities"]["data"]
