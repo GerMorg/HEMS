@@ -254,6 +254,7 @@ def test_behavior_submission_builds_serializable_forecast_form() -> None:
 
     asyncio.run(exercise_flow())
 
+
 def test_final_options_submission_returns_create_entry_data() -> None:
     """Exercise the last form submit and ensure HA receives normalized options."""
     async def submit_options() -> None:
