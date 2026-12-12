@@ -20,11 +20,11 @@
     "step": {
       "install": {
         "title": "Check existing integrations",
-        "description": "Detected integrations: {installation_summary}. HACS: {hacs_status}. PV energy meter for Helios: {helios_energy_sensor_status}. HEMS reuses existing Fronius, go-e and Volkswagen integrations and provides guidance for optional components; it does not automatically install third-party components."
+        "description": "Detected integrations: {installation_summary}. HACS: {hacs_status}. PV energy meter for Helios: {helios_energy_sensor_status}. HEMS uses existing Home Assistant integrations and does not install third-party components."
       },
       "entities": {
-        "title": "Map devices and sensors",
-        "description": "HEMS found {discovered_count} possible sensor mappings as suggestions only: {discovered_summary}. Sensors are used only when selected here or when automatic discovery is explicitly enabled. Map grid import, grid export and inverter power. A legacy bidirectional grid sensor remains available as a fallback.",
+        "title": "Devices and sensors",
+        "description": "Assign the sensors that HEMS should read. The calculated household load requires inverter AC production, grid import and grid export power. Use the legacy bidirectional grid sensor only when separate import and export sensors are not assigned.",
         "data": {
           "auto_discover_entities": "Enable automatic sensor discovery (use matching suggestions)",
           "grid_import_power_entity": "Grid import power (dedicated import sensor)",
@@ -38,22 +38,37 @@
           "ev_charging_power_entity": "go-e charging power",
           "pv_forecast_today_entity": "PV forecast today (kWh)",
           "pv_forecast_tomorrow_entity": "PV forecast tomorrow (kWh)"
+        },
+        "data_description": {
+          "auto_discover_entities": "When enabled, HEMS may fill unmapped roles using matching entity names and units. Review every detected entity before relying on its measurements.",
+          "grid_import_power_entity": "A power sensor that reports power drawn from the grid (W or kW). Set its sign below: positive if import is shown as a positive value, negative if shown as a negative value.",
+          "grid_export_power_entity": "A power sensor that reports power fed into the grid (W or kW). Set its sign below: positive if export is shown as a positive value, negative if shown as a negative value.",
+          "grid_power_entity": "Use only when separate import and export sensors are not assigned. The value must be signed: import in one direction and export in the opposite direction.",
+          "pv_power_entity": "Inverter AC output power in W or kW. Do not select cumulative energy (kWh). This is one of the three inputs for the calculated household load.",
+          "pv_energy_total_entity": "Optional cumulative PV energy counter in kWh. Used for energy totals and diagnostics, not for the instantaneous household-load calculation.",
+          "battery_soc_entity": "Optional battery state of charge (percentage).",
+          "battery_power_entity": "Optional battery power in W or kW. Its sign convention is configured only when this sensor is assigned.",
+          "ev_soc_entity": "Optional vehicle state of charge in percent.",
+          "ev_charging_power_entity": "Optional wallbox charging power in W or kW. Its sign convention is configured only when this sensor is assigned.",
+          "pv_forecast_today_entity": "Optional external forecast sensor for today's PV energy in kWh.",
+          "pv_forecast_tomorrow_entity": "Optional external forecast sensor for tomorrow's PV energy in kWh."
         }
       },
-      "tariffs": {
-        "title": "Grid limit and tariffs",
-        "description": "The 10 kW value is only an initial planning reference. Enter the confirmed value for your connection and the prices that actually apply. Zero means not configured yet.",
+      "grid": {
+        "title": "Grid connection and planning limit",
+        "description": "Set the import limit that HEMS should use for non-binding Shadow recommendations. This is a planning reference, not a confirmed network-operator limit. No device is controlled.",
         "data": {
           "grid_limit_kw": "Effective grid import capacity (kW)",
-          "safety_margin_pct": "Safety margin below the import limit (%)",
-          "import_price_eur_kwh": "Variable total import price (EUR/kWh)",
-          "export_price_eur_kwh": "Feed-in remuneration (EUR/kWh)",
-          "capacity_price_eur_kw_month": "Capacity price (EUR/kW per month)"
+          "safety_margin_pct": "Safety margin below the import limit (%)"
+        },
+        "data_description": {
+          "grid_limit_kw": "The import power limit for your connection in kW. Confirm the value with your network operator or electrician.",
+          "safety_margin_pct": "HEMS starts warning in Shadow mode this percentage below the configured import limit. It does not change inverter or charger settings."
         }
       },
       "behavior": {
-        "title": "Energy flows, data quality and operating mode",
-        "description": "Household demand is calculated automatically: inverter power + grid import − grid export. Freshness and plausibility settings are on this same page; there is no separate data-quality step. Optional battery correction requires a valid battery power sensor.",
+        "title": "Energy flow, data quality and operating mode",
+        "description": "Household load is calculated as inverter AC production + grid import − grid export. Only settings relevant to the sensors assigned above are shown. The Monitor mode only measures; Shadow also calculates non-binding suggestions and never controls devices.",
         "data": {
           "grid_import_power_sign": "Grid import sensor direction (positive/negative)",
           "grid_export_power_sign": "Grid export sensor direction (positive/negative)",
@@ -67,11 +82,25 @@
           "forecast_sensor_max_age_seconds": "Maximum age for forecast sensors (seconds)",
           "max_power_sanity_kw": "Plausibility limit per power sensor (kW)",
           "mode": "Operating mode"
+        },
+        "data_description": {
+          "grid_import_power_sign": "Choose positive when the import sensor displays grid consumption as a positive number; choose negative when it displays it as a negative number.",
+          "grid_export_power_sign": "Choose positive when the export sensor displays feed-in as a positive number; choose negative when it displays it as a negative number.",
+          "grid_power_sign": "Direction of the signed legacy meter. Choose the option that makes grid import positive after normalization.",
+          "battery_power_sign": "Choose positive if battery charging is shown as positive, negative if charging is shown as negative.",
+          "ev_charging_power_sign": "Choose positive if charging power is shown as positive, negative if charging power is shown as negative.",
+          "house_load_includes_ev_charger": "Subtract the wallbox power only from the learned non-EV household baseline. The displayed total household load is unchanged. Requires a valid wallbox power sensor.",
+          "house_load_include_battery_flow": "Optional correction for PV-generation sensors measured before battery charge/discharge is accounted for. Positive battery power means charging and is subtracted; discharging is added. Leave off unless the inverter sensor has this measurement meaning.",
+          "power_sensor_max_age_seconds": "Maximum age of a power reading before HEMS marks it stale. Shorter values react faster to missing updates; use a value slightly longer than the sensor's normal update interval.",
+          "soc_sensor_max_age_seconds": "Maximum age of a battery or vehicle state-of-charge reading before HEMS marks it stale. These sensors often update less frequently than power sensors.",
+          "forecast_sensor_max_age_seconds": "Maximum age of an external forecast reading before HEMS marks it stale. Forecasts are normally updated less frequently than live power data.",
+          "max_power_sanity_kw": "Maximum plausible absolute power for each individual power sensor. Values above this limit are rejected. Set it above your largest possible inverter, grid, battery or EVSE reading.",
+          "mode": "Monitor collects measurements only. Shadow additionally calculates non-binding peak-shaving suggestions. Neither mode controls hardware."
         }
       },
       "forecast": {
-        "title": "PV forecast and installation geometry",
-        "description": "Choose a forecast source and enter the actual installation geometry. Leave the second roof plane at 0 kWp for a single-orientation array. GeoSphere requires the installation coordinates but no API credentials.",
+        "title": "PV forecast and installation data",
+        "description": "Choose the forecast source and describe the actual PV installation. The location is used for GeoSphere weather data. Leave roof plane 2 at 0 kWp when the installation has only one orientation.",
         "data": {
           "pv_forecast_source": "PV forecast source",
           "geosphere_model": "GeoSphere weather model",
@@ -88,6 +117,23 @@
           "pv_inverter_max_ac_kw": "Maximum inverter AC output (kW; 0 = no clipping limit)",
           "pv_noct_c": "Module NOCT (°C)",
           "pv_ground_albedo": "Ground reflectance / albedo"
+        },
+        "data_description": {
+          "pv_forecast_source": "Auto prefers the local Helios Forecast integration when available and otherwise uses GeoSphere. The other options force one source.",
+          "geosphere_model": "GeoSphere weather model used when GeoSphere is selected. The ensemble option uses the median forecast inputs; deterministic uses one model run.",
+          "latitude": "Latitude of the PV installation in decimal degrees. Home Assistant's location is prefilled when available.",
+          "longitude": "Longitude of the PV installation in decimal degrees. Home Assistant's location is prefilled when available.",
+          "pv_array_1_kwp": "Installed DC peak capacity of roof plane 1, in kWp.",
+          "pv_array_1_tilt_deg": "Roof-plane tilt measured from horizontal: 0° is flat, 90° is vertical.",
+          "pv_array_1_azimuth_deg": "Roof-plane azimuth: 0° north, 90° east, 180° south, 270° west.",
+          "pv_array_2_kwp": "Installed DC peak capacity of roof plane 2. Keep at 0 for a single roof orientation.",
+          "pv_array_2_tilt_deg": "Tilt of roof plane 2. Relevant only when roof plane 2 has capacity above 0 kWp.",
+          "pv_array_2_azimuth_deg": "Azimuth of roof plane 2: 0° north, 90° east, 180° south, 270° west.",
+          "pv_system_losses_pct": "Combined inverter, wiring and other system losses as a percentage. Do not add shading separately if it is already included here.",
+          "pv_temperature_coefficient_pct_per_c": "Module power temperature coefficient. Use the value from the PV module data sheet; it is usually negative.",
+          "pv_inverter_max_ac_kw": "Maximum inverter AC output in kW. Set to 0 when no clipping limit is to be applied.",
+          "pv_noct_c": "Nominal Operating Cell Temperature from the module data sheet, in °C.",
+          "pv_ground_albedo": "Ground reflectance: 0 for a dark surface, around 0.2 for ordinary ground and higher for bright surfaces such as snow."
         }
       }
     }
