@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from math import isfinite
@@ -221,6 +222,10 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.options = dict(entry.options)
         self.history = EnergyHistory(hass, entry.entry_id)
         self.forecast_provider = PVForecastProvider(hass)
+        self._pv_forecast_result = self.forecast_provider._empty_result()
+        self._pv_forecast_task: asyncio.Task | None = None
+        self._pv_forecast_generation = 0
+        self._last_pv_forecast_poll = 0.0
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
@@ -247,9 +252,65 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         """Apply changed options without restarting the integration."""
         updated_options = dict(options)
         if updated_options != self.options:
+            self._pv_forecast_generation += 1
+            if self._pv_forecast_task is not None and not self._pv_forecast_task.done():
+                self._pv_forecast_task.cancel()
+            self._pv_forecast_task = None
+            self._last_pv_forecast_poll = 0.0
+            self._pv_forecast_result = self.forecast_provider._empty_result()
             self.forecast_provider.reset_cache()
         self.options = updated_options
         self.refresh_entity_map()
+
+    def _schedule_pv_forecast_refresh(
+        self, now: datetime, timezone_name: str
+    ) -> None:
+        """Schedule a cache-aware forecast poll without delaying live telemetry."""
+        if self._pv_forecast_task is not None and not self._pv_forecast_task.done():
+            return
+        if now.timestamp() - self._last_pv_forecast_poll < 60:
+            return
+        self._last_pv_forecast_poll = now.timestamp()
+        generation = self._pv_forecast_generation
+        self._pv_forecast_task = self.hass.async_create_task(
+            self._async_refresh_pv_forecast(now, timezone_name, generation)
+        )
+
+    async def _async_refresh_pv_forecast(
+        self,
+        now: datetime,
+        timezone_name: str,
+        generation: int,
+    ) -> None:
+        """Refresh PV forecast asynchronously and atomically publish a complete result."""
+        try:
+            result = await self.forecast_provider.async_get_forecast(
+                options=self.options,
+                now=now,
+                timezone_name=timezone_name,
+            )
+        except Exception as err:  # noqa: BLE001 - provider errors must not affect metering
+            _LOGGER.exception("PV forecast update failed; retaining live metering")
+            result = self.forecast_provider.unavailable_result(err)
+
+        if generation != self._pv_forecast_generation:
+            return
+        self._pv_forecast_result = result
+        snapshots = result.get("pv_forecast_verification_points", [])
+        if isinstance(snapshots, list) and snapshots:
+            self.history.record_pv_forecast_snapshots(snapshots)
+
+    async def async_shutdown(self) -> None:
+        """Cancel an outstanding forecast request when the config entry is unloaded."""
+        self._pv_forecast_generation += 1
+        task = self._pv_forecast_task
+        self._pv_forecast_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
     async def _async_update_data(self) -> dict:
         now = datetime.now(UTC)
@@ -445,22 +506,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         except (ZoneInfoNotFoundError, TypeError):
             zone = ZoneInfo("UTC")
 
-        # Keep forecasting isolated from live metering. The provider has its
-        # own cache/refresh cadence, so the 15-second coordinator does not
-        # trigger an external request on every poll.
-        try:
-            pv_forecast = await self.forecast_provider.async_get_forecast(
-                options=self.options,
-                now=now,
-                timezone_name=timezone_name,
-            )
-        except Exception as err:  # noqa: BLE001 - custom providers may raise varied errors
-            _LOGGER.exception("PV forecast update failed; live metering remains available")
-            pv_forecast = self.forecast_provider.unavailable_result(err)
-
-        forecast_snapshots = pv_forecast.get("pv_forecast_verification_points", [])
-        if isinstance(forecast_snapshots, list) and forecast_snapshots:
-            self.history.record_pv_forecast_snapshots(forecast_snapshots)
+        # The metering coordinator never waits for a network forecast request.
+        # It publishes the last complete forecast and schedules refreshes separately.
+        pv_forecast = self._pv_forecast_result
         newly_verified_forecasts = self.history.verify_pv_forecasts(now)
         pv_forecast_metrics = self.history.pv_forecast_metrics()
         verified_forecast_count = sum(
@@ -606,6 +654,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             for role in ENTITY_ROLES
         }
         available[ROLE_HOUSE_LOAD_POWER] = house_load_w is not None
+
+        self._schedule_pv_forecast_refresh(now, timezone_name)
 
         return {
             "updated_at": now.isoformat(),
