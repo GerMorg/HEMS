@@ -14,6 +14,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
+    CONF_AUSTRIAN_STATE,
     CONF_AUTO_DISCOVERY,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_CHARGE,
@@ -39,6 +40,7 @@ from .const import (
     CONF_SAFETY_MARGIN_PCT,
     CONF_SHADOW_ECONOMICS_ENABLED,
     CONF_SOC_SENSOR_MAX_AGE_SECONDS,
+    CONF_SPECIAL_DAY_CALENDAR,
     CONF_VARIABLE_GRID_FEE,
     DEFAULTS,
     DOMAIN,
@@ -65,6 +67,7 @@ from .const import (
 )
 from .discovery import discover_entities, resolve_entity_map
 from .forecast_provider import PVForecastProvider
+from .hem_core.calendar_features import calendar_event_day_map
 from .hem_core.dispatch import (
     MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS,
     MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
@@ -80,10 +83,12 @@ from .hem_core.energy import (
     to_percent,
     to_watts,
 )
-from .hem_core.learning import predict_quarter_hour_load
+from .hem_core.learning import aggregate_load_forecast, predict_quarter_hour_load
 from .history import EnergyHistory
 
 _LOGGER = logging.getLogger(__name__)
+SPECIAL_DAY_CALENDAR_REFRESH_SECONDS = 6 * 60 * 60
+SPECIAL_DAY_CALENDAR_RETRY_SECONDS = 10 * 60
 
 _POWER_ROLES = {
     ROLE_GRID_POWER,
@@ -279,6 +284,15 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
+        self._load_forecast_cache: list[dict] | None = None
+        self._total_load_forecast_cache: list[dict] | None = None
+        self._last_load_forecast_calculation = 0.0
+        self._holiday_calendar_task: asyncio.Task | None = None
+        self._holiday_calendar_generation = 0
+        self._last_holiday_calendar_poll = 0.0
+        self._holiday_calendar_days_off: dict = {}
+        self._holiday_calendar_status = "not_configured"
+        self._holiday_calendar_error: str | None = None
         self._last_shadow_dispatch_calculation = 0.0
         self._shadow_dispatch_generation = 0
         self._shadow_dispatch_plan: dict = {
@@ -315,6 +329,17 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             self._pv_forecast_task = None
             self._last_pv_forecast_poll = 0.0
             self._pv_forecast_result = self.forecast_provider._empty_result()
+            self._load_forecast_cache = None
+            self._total_load_forecast_cache = None
+            self._last_load_forecast_calculation = 0.0
+            self._holiday_calendar_generation += 1
+            if self._holiday_calendar_task is not None and not self._holiday_calendar_task.done():
+                self._holiday_calendar_task.cancel()
+            self._holiday_calendar_task = None
+            self._holiday_calendar_days_off = {}
+            self._holiday_calendar_status = "not_configured"
+            self._holiday_calendar_error = None
+            self._last_holiday_calendar_poll = 0.0
             self._shadow_dispatch_plan = {
                 "status": "recalibrating",
                 "reason": "Settings changed; the Shadow plan is being recalculated.",
@@ -363,17 +388,103 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if isinstance(snapshots, list) and snapshots:
             self.history.record_pv_forecast_snapshots(snapshots)
 
-    async def async_shutdown(self) -> None:
-        """Cancel an outstanding forecast request when the config entry is unloaded."""
-        self._pv_forecast_generation += 1
-        task = self._pv_forecast_task
-        self._pv_forecast_task = None
-        if task is not None and not task.done():
-            task.cancel()
+    def _schedule_special_day_calendar_refresh(
+        self, now: datetime, timezone_name: str
+    ) -> None:
+        """Schedule optional special-day calendar refresh away from the metering path."""
+        entity_id = self.options.get(CONF_SPECIAL_DAY_CALENDAR)
+        if not entity_id:
+            self._holiday_calendar_days_off = {}
+            self._holiday_calendar_status = "not_configured"
+            self._holiday_calendar_error = None
+            return
+        if self._holiday_calendar_task is not None and not self._holiday_calendar_task.done():
+            return
+        retry = (
+            SPECIAL_DAY_CALENDAR_REFRESH_SECONDS
+            if self._holiday_calendar_status == "ready"
+            else SPECIAL_DAY_CALENDAR_RETRY_SECONDS
+        )
+        if now.timestamp() - self._last_holiday_calendar_poll < retry:
+            return
+        self._last_holiday_calendar_poll = now.timestamp()
+        generation = self._holiday_calendar_generation
+        self._holiday_calendar_task = self.hass.async_create_task(
+            self._async_refresh_special_day_calendar(
+                entity_id, now, timezone_name, generation
+            )
+        )
+
+    async def _async_refresh_special_day_calendar(
+        self,
+        entity_id: str,
+        now: datetime,
+        timezone_name: str,
+        generation: int,
+    ) -> None:
+        """Read full-day calendar events; failures do not affect metering."""
+        try:
+            from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
             try:
-                await task
-            except asyncio.CancelledError:
-                pass
+                zone = ZoneInfo(timezone_name)
+            except (ZoneInfoNotFoundError, TypeError):
+                zone = ZoneInfo("UTC")
+            local_start = datetime.combine(
+                now.astimezone(zone).date(), datetime.min.time(), tzinfo=zone
+            )
+            local_end = local_start + timedelta(days=9)
+            response = await self.hass.services.async_call(
+                "calendar",
+                "get_events",
+                {
+                    "entity_id": entity_id,
+                    "start_date_time": local_start.isoformat(),
+                    "end_date_time": local_end.isoformat(),
+                },
+                blocking=True,
+                return_response=True,
+            )
+            if generation != self._holiday_calendar_generation:
+                return
+            result = response.get(entity_id, {}) if isinstance(response, dict) else {}
+            events = result.get("events", []) if isinstance(result, dict) else []
+            if not isinstance(events, list):
+                raise ValueError("Calendar response did not contain an events list.")
+            self._holiday_calendar_days_off = calendar_event_day_map(
+                events, timezone_name=timezone_name
+            )
+            self._holiday_calendar_status = "ready"
+            self._holiday_calendar_error = None
+            self._load_forecast_cache = None
+            self._total_load_forecast_cache = None
+            self._last_load_forecast_calculation = 0.0
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001 - optional calendar must not affect metering
+            if generation == self._holiday_calendar_generation:
+                self._holiday_calendar_status = "error"
+                self._holiday_calendar_error = str(err)[:300]
+                _LOGGER.warning("HEMS special-day calendar refresh failed: %s", err)
+
+    async def async_shutdown(self) -> None:
+        """Cancel outstanding forecast/calendar requests on config-entry unload."""
+        self._pv_forecast_generation += 1
+        self._holiday_calendar_generation += 1
+        tasks = [self._pv_forecast_task, self._holiday_calendar_task]
+        self._pv_forecast_task = None
+        self._holiday_calendar_task = None
+        for task in tasks:
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        try:
+            await self.history.async_save(force=True)
+        except Exception as err:  # noqa: BLE001 - unload must still finish cleanly
+            _LOGGER.error("Unable to persist final HEMS history snapshot: %s", err)
 
     async def _async_update_data(self) -> dict:
         now = datetime.now(UTC)
@@ -569,6 +680,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             zone = ZoneInfo(timezone_name)
         except (ZoneInfoNotFoundError, TypeError):
             zone = ZoneInfo("UTC")
+        self._schedule_special_day_calendar_refresh(now, timezone_name)
 
         # The metering coordinator never waits for a network forecast request.
         # It publishes the last complete forecast and schedules refreshes separately.
@@ -648,13 +760,76 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             if value is not None and isfinite(numeric_value) and 0 <= numeric_value <= 100_000:
                 valid_learning_samples.append(sample)
 
-        quarter_hour_forecasts = predict_quarter_hour_load(
-            valid_learning_samples,
-            now,
-            slots=4,
-            timezone_name=timezone_name,
+        learning_profiles = [
+            profile
+            for profile in self.history.load_profiles
+            if profile.get("normalization_version") == 3
+        ]
+        if not learning_profiles:
+            # Upgrade fallback: use retained raw observations until compact
+            # quarter-hour profiles have been accumulated after installation.
+            learning_profiles = valid_learning_samples
+
+        house_load_includes_ev = bool(
+            self.options.get(
+                CONF_HOUSE_LOAD_INCLUDES_EV,
+                DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
+            )
         )
-        first_hour_forecasts = quarter_hour_forecasts[:4]
+        total_load_samples = []
+        for sample in learning_profiles:
+            total_value = sample.get("total_house_load_w")
+            if total_value is None and not house_load_includes_ev:
+                total_value = sample.get("house_load_w")
+            try:
+                numeric_total = float(total_value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if (
+                total_value is not None
+                and isfinite(numeric_total)
+                and 0 <= numeric_total <= 100_000
+            ):
+                total_load_samples.append({**sample, "house_load_w": numeric_total})
+
+        if (
+            self._load_forecast_cache is None
+            or self._total_load_forecast_cache is None
+            or now.timestamp() - self._last_load_forecast_calculation
+            >= LEARNING_SAMPLE_SECONDS
+        ):
+            state = self.options.get(
+                CONF_AUSTRIAN_STATE, DEFAULTS[CONF_AUSTRIAN_STATE]
+            )
+            base_job = partial(
+                predict_quarter_hour_load,
+                learning_profiles,
+                now,
+                slots=672,
+                timezone_name=timezone_name,
+                retention_days=730,
+                state=state,
+                calendar_days_off=self._holiday_calendar_days_off,
+            )
+            total_job = partial(
+                predict_quarter_hour_load,
+                total_load_samples,
+                now,
+                slots=672,
+                timezone_name=timezone_name,
+                retention_days=730,
+                state=state,
+                calendar_days_off=self._holiday_calendar_days_off,
+            )
+            self._load_forecast_cache, self._total_load_forecast_cache = await asyncio.gather(
+                self.hass.async_add_executor_job(base_job),
+                self.hass.async_add_executor_job(total_job),
+            )
+            self._last_load_forecast_calculation = now.timestamp()
+
+        load_forecast = self._load_forecast_cache or []
+        total_load_forecast = self._total_load_forecast_cache or []
+        first_hour_forecasts = load_forecast[:4]
         if len(first_hour_forecasts) == 4:
             next_hour = round(
                 sum(float(item["power_w"]) for item in first_hour_forecasts) / 4,
@@ -693,7 +868,35 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             learning_status = "warming_up"
             learning_source = None
 
-        planning_load_forecasts = []
+        profile_24h = load_forecast[:96]
+        profile_72h = aggregate_load_forecast(
+            load_forecast[:288], timezone_name=timezone_name, bucket="hour"
+        )
+        profile_7d = aggregate_load_forecast(
+            load_forecast[:672], timezone_name=timezone_name, bucket="day"
+        )
+        total_profile_24h = total_load_forecast[:96]
+        total_profile_72h = aggregate_load_forecast(
+            total_load_forecast[:288], timezone_name=timezone_name, bucket="hour"
+        )
+        total_profile_7d = aggregate_load_forecast(
+            total_load_forecast[:672], timezone_name=timezone_name, bucket="day"
+        )
+        learning_history_days = 0
+        profile_dates = []
+        for profile in learning_profiles:
+            try:
+                profile_dates.append(
+                    datetime.fromisoformat(
+                        str(profile["timestamp"]).replace("Z", "+00:00")
+                    ).astimezone(zone).date()
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+        if profile_dates:
+            learning_history_days = (max(profile_dates) - min(profile_dates)).days + 1
+
+        planning_load_forecasts = total_load_forecast[:96]
 
         grid_limit = float(
             self.options.get(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
@@ -761,34 +964,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             }
             self._last_shadow_dispatch_calculation = 0.0
         elif now.timestamp() - self._last_shadow_dispatch_calculation >= 60:
-            # Build the total-household profile only when an economic plan is
-            # actually requested; ordinary metering remains lightweight.
-            total_load_samples = []
-            for sample in clean_samples:
-                total_value = sample.get("total_house_load_w")
-                if total_value is None and not self.options.get(
-                    CONF_HOUSE_LOAD_INCLUDES_EV,
-                    DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
-                ):
-                    total_value = sample.get("house_load_w")
-                try:
-                    numeric_total = float(total_value)
-                except (TypeError, ValueError):
-                    continue
-                if (
-                    total_value is not None
-                    and isfinite(numeric_total)
-                    and 0 <= numeric_total <= 100_000
-                ):
-                    total_load_samples.append(
-                        {**sample, "house_load_w": numeric_total}
-                    )
-            planning_load_forecasts = predict_quarter_hour_load(
-                total_load_samples,
-                now,
-                slots=96,
-                timezone_name=timezone_name,
-            )
+            # Reuse the separately learned total-load profile, including EV demand.
             load_profile = [
                 {
                     "datetime": item.get("datetime"),
@@ -983,10 +1159,74 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 {
                     "datetime": item.get("datetime"),
                     "watts": item.get("power_w"),
+                    "p10_w": item.get("p10_w"),
+                    "p90_w": item.get("p90_w"),
                     "confidence_pct": item.get("confidence_pct"),
+                    "support_days": item.get("support_days"),
+                    "source": item.get("source"),
+                    "day_class": item.get("day_class"),
+                    "season": item.get("season"),
+                    "holiday_name": item.get("holiday_name"),
                 }
-                for item in planning_load_forecasts
+                for item in profile_24h
             ],
+            "learning_load_profile_72h": profile_72h,
+            "learning_load_profile_7d": profile_7d,
+            "learning_total_load_profile_24h": [
+                {
+                    "datetime": item.get("datetime"),
+                    "watts": item.get("power_w"),
+                    "p10_w": item.get("p10_w"),
+                    "p90_w": item.get("p90_w"),
+                    "confidence_pct": item.get("confidence_pct"),
+                    "support_days": item.get("support_days"),
+                    "source": item.get("source"),
+                }
+                for item in total_profile_24h
+            ],
+            "learning_total_load_profile_72h": total_profile_72h,
+            "learning_total_load_profile_7d": total_profile_7d,
+            "learning_forecast_72h_kwh": (
+                round(sum(float(item["energy_kwh"]) for item in profile_72h), 3)
+                if len(profile_72h) >= 70
+                else None
+            ),
+            "learning_forecast_7d_kwh": (
+                round(sum(float(item["energy_kwh"]) for item in profile_7d), 3)
+                if len(profile_7d) >= 6
+                else None
+            ),
+            "learned_house_load_next_72h_kwh": (
+                round(sum(float(item["energy_kwh"]) for item in profile_72h), 3)
+                if len(profile_72h) >= 70
+                else None
+            ),
+            "learned_house_load_next_7d_kwh": (
+                round(sum(float(item["energy_kwh"]) for item in profile_7d), 3)
+                if len(profile_7d) >= 6
+                else None
+            ),
+            "learned_total_house_load_next_72h_kwh": (
+                round(
+                    sum(float(item["energy_kwh"]) for item in total_profile_72h), 3
+                )
+                if len(total_profile_72h) >= 70
+                else None
+            ),
+            "learned_total_house_load_next_7d_kwh": (
+                round(
+                    sum(float(item["energy_kwh"]) for item in total_profile_7d), 3
+                )
+                if len(total_profile_7d) >= 6
+                else None
+            ),
+            "learning_history_days": learning_history_days,
+            "learning_history_intervals": len(learning_profiles),
+            "learning_calendar_state": self.options.get(
+                CONF_AUSTRIAN_STATE, DEFAULTS[CONF_AUSTRIAN_STATE]
+            ),
+            "learning_calendar_status": self._holiday_calendar_status,
+            "learning_calendar_error": self._holiday_calendar_error,
             "learned_samples": len(valid_learning_samples),
             "shadow_energy_plan_status": self._shadow_dispatch_plan.get("status"),
             "shadow_energy_plan_reason": self._shadow_dispatch_plan.get("reason"),

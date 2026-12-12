@@ -340,12 +340,51 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         icon="mdi:brain",
     ),
     HEMSSensorDescription(
-        key="learning_support_days",
-        name="House load learning support days",
+        key="learned_house_load_next_72h_kwh",
+        name="Learned household energy next 72 hours",
+        icon="mdi:home-clock",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="learned_house_load_next_7d_kwh",
+        name="Learned household energy next 7 days",
+        icon="mdi:calendar-week",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="learned_total_house_load_next_72h_kwh",
+        name="Learned total household energy next 72 hours",
+        icon="mdi:home-lightning-bolt",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="learned_total_house_load_next_7d_kwh",
+        name="Learned total household energy next 7 days",
+        icon="mdi:calendar-week",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="learning_history_days",
+        name="Household load history span",
+        icon="mdi:calendar-range",
+        native_unit_of_measurement="d",
+    ),
+    HEMSSensorDescription(
+        key="learning_history_intervals",
+        name="Long-term household load profile intervals",
+        icon="mdi:database-clock",
+    ),
+    HEMSSensorDescription(
+        key="learning_calendar_status",
+        name="HEMS special-day calendar status",
         icon="mdi:calendar-check",
     ),
     HEMSSensorDescription(
-        key="learned_samples",
+        key="learning_support_days",
         name="Valid learning samples",
         icon="mdi:database",
     ),
@@ -546,6 +585,13 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
             "learning_status",
             "learning_support_days",
             "learned_samples",
+            "learned_house_load_next_72h_kwh",
+            "learned_house_load_next_7d_kwh",
+            "learned_total_house_load_next_72h_kwh",
+            "learned_total_house_load_next_7d_kwh",
+            "learning_history_days",
+            "learning_history_intervals",
+            "learning_calendar_status",
         }:
             return {
                 "learning_status": data.get("learning_status"),
@@ -553,7 +599,40 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "confidence_pct": data.get("learning_confidence_pct"),
                 "support_days": data.get("learning_support_days"),
                 "valid_house_load_samples": data.get("learned_samples"),
-                "method": "Recency-weighted historical quarter-hour analogues",
+                "historical_profile_intervals": data.get("learning_history_intervals"),
+                "historical_span_days": data.get("learning_history_days"),
+                "calendar_state": data.get("learning_calendar_state"),
+                "special_day_calendar_status": data.get("learning_calendar_status"),
+                "special_day_calendar_error": data.get("learning_calendar_error"),
+                "energy_forecast_72h_kwh": data.get("learning_forecast_72h_kwh"),
+                "energy_forecast_7d_kwh": data.get("learning_forecast_7d_kwh"),
+                "hourly_forecast_72h": data.get("learning_load_profile_72h", []),
+                "daily_forecast_7d": data.get("learning_load_profile_7d", []),
+                "aggregate_range_semantics": (
+                    "P10/P90 energy values sum per-quarter-hour empirical quantiles; "
+                    "they are not calibrated quantiles of total hourly/daily energy."
+                ),
+                "total_load_forecast_24h": data.get(
+                    "learning_total_load_profile_24h", []
+                ),
+                "total_load_forecast_72h": data.get(
+                    "learning_total_load_profile_72h", []
+                ),
+                "total_load_forecast_7d": data.get(
+                    "learning_total_load_profile_7d", []
+                ),
+                "total_energy_forecast_72h_kwh": data.get(
+                    "learned_total_house_load_next_72h_kwh"
+                ),
+                "total_energy_forecast_7d_kwh": data.get(
+                    "learned_total_house_load_next_7d_kwh"
+                ),
+                "method": (
+                    "Calendar- and season-aware recency-weighted household "
+                    "quarter-hour analogues"
+                ),
+                "history_retention_days": 730,
+                "detailed_raw_sample_retention_days": 45,
                 "note": (
                     "P10/P90 are empirical historical ranges, not guaranteed "
                     "probability bounds."

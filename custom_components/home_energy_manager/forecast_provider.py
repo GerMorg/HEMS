@@ -23,6 +23,8 @@ GEOSPHERE_TIMESERIES_BASE_URL = (
     "https://dataset.api.hub.geosphere.at/v1/timeseries/forecast"
 )
 GEOSPHERE_REFRESH_SECONDS = 150 * 60
+GEOSPHERE_MAX_STALE_SECONDS = 9 * 60 * 60
+GEOSPHERE_COVERAGE = {"latitude": (43.0, 51.5), "longitude": (5.03, 22.57)}
 HELIOS_REFRESH_SECONDS = 15 * 60
 REQUEST_TIMEOUT_SECONDS = 25
 
@@ -46,7 +48,7 @@ def _parameter_values(parameters: dict[str, Any], name: str) -> list[Any]:
     """Support the GeoSphere time-series response's parameter data wrappers."""
     raw = parameters.get(name)
     if isinstance(raw, dict):
-        raw = raw.get("data", raw.get("values"))
+        raw = raw.get("data", raw.get("values", raw.get("value")))
     if isinstance(raw, list) and len(raw) == 1 and isinstance(raw[0], list):
         raw = raw[0]
     return raw if isinstance(raw, list) else []
@@ -73,8 +75,13 @@ def parse_geosphere_timeseries(
     ghi_values = _parameter_values(parameters, ghi_parameter)
     temperature_values = _parameter_values(parameters, temperature_parameter)
     if len(ghi_values) < 2 or not temperature_values:
+        available = ", ".join(sorted(parameters)) or "none"
         raise ValueError(
-            f"GeoSphere response has no {ghi_parameter} or {temperature_parameter} values"
+            "GeoSphere response is missing usable solar-radiation/temperature arrays "
+            f"(requested {ghi_parameter}, {temperature_parameter}; "
+            f"available: {available}; timestamps={len(timestamps)}, "
+            f"radiation={len(ghi_values)}, temperature={len(temperature_values)}). "
+            "Check the selected C-LAEF v2 dataset and its parameter metadata."
         )
 
     result: list[dict[str, Any]] = []
@@ -105,7 +112,11 @@ def parse_geosphere_timeseries(
             }
         )
     if not result:
-        raise ValueError("GeoSphere returned no valid radiation/temperature samples")
+        raise ValueError(
+            "GeoSphere returned no valid radiation/temperature samples after unit and "
+            f"range checks (timestamps={len(timestamps)}, radiation={len(ghi_values)}, "
+            f"temperature={len(temperature_values)})."
+        )
     return result
 
 
@@ -321,13 +332,21 @@ class PVForecastProvider:
         self._geosphere_points: dict[str, list[dict[str, Any]]] = {}
         self._geosphere_attempt: dict[str, float] = {}
         self._geosphere_updated_at: dict[str, str] = {}
+        self._geosphere_errors: dict[str, str] = {}
         self._last_status = "not_requested"
         self._last_error: str | None = None
 
     def reset_cache(self) -> None:
-        """Force the next coordinator refresh to re-read the available sources."""
+        """Invalidate source caches after options change, including location changes."""
+        self._helios_points = []
         self._helios_attempt = 0.0
+        self._helios_updated_at = None
+        self._geosphere_points.clear()
         self._geosphere_attempt.clear()
+        self._geosphere_updated_at.clear()
+        self._geosphere_errors.clear()
+        self._last_status = "not_requested"
+        self._last_error = None
 
     async def _async_helios(self, now_ts: float) -> list[dict[str, Any]]:
         if now_ts - self._helios_attempt < HELIOS_REFRESH_SECONDS:
@@ -399,7 +418,11 @@ class PVForecastProvider:
 
         cached_points = self._geosphere_points.get(model, [])
         last_attempt = self._geosphere_attempt.get(model, 0.0)
-        retry_after = GEOSPHERE_REFRESH_SECONDS if cached_points else 10 * 60
+        retry_after = (
+            10 * 60
+            if not cached_points or model in self._geosphere_errors
+            else GEOSPHERE_REFRESH_SECONDS
+        )
         if now_ts - last_attempt < retry_after:
             return cached_points
         self._geosphere_attempt[model] = now_ts
@@ -428,21 +451,21 @@ class PVForecastProvider:
             for point in points:
                 point["weather_model"] = model
             self._geosphere_points[model] = points
-            self._geosphere_updated_at[model] = datetime.fromtimestamp(
-                now_ts, UTC
-            ).isoformat()
+            self._geosphere_updated_at[model] = datetime.now(UTC).isoformat()
+            self._geosphere_errors.pop(model, None)
             self._last_error = None
         except (TimeoutError, ValueError, OSError) as err:
             _LOGGER.warning("GeoSphere forecast %s unavailable: %s", model, err)
             self._last_error = f"GeoSphere request failed ({model}): {err}"
-            self._geosphere_points[model] = []
-            self._geosphere_updated_at.pop(model, None)
+            self._geosphere_errors[model] = self._last_error
+            # Keep the last good data for bounded stale-cache fallback. A failed
+            # refresh must not erase a usable forecast from the previous model run.
         except Exception as err:  # noqa: BLE001 - aiohttp and provider errors vary
             _LOGGER.warning("GeoSphere forecast %s request failed: %s", model, err)
             self._last_error = f"GeoSphere request failed ({model}): {err}"
-            self._geosphere_points[model] = []
-            self._geosphere_updated_at.pop(model, None)
-        return self._geosphere_points[model]
+            self._geosphere_errors[model] = self._last_error
+            # Preserve the last successful response; the caller checks its age.
+        return self._geosphere_points.get(model, [])
 
     async def async_get_forecast(
         self,
@@ -457,6 +480,7 @@ class PVForecastProvider:
         now_ts = now.timestamp()
         source_choice = options.get("pv_forecast_source", "auto")
 
+        helios_error: str | None = None
         if source_choice != "geosphere_only":
             points = await self._async_helios(now_ts)
             if points:
@@ -481,9 +505,12 @@ class PVForecastProvider:
                         source="helios_forecast",
                     ),
                 }
+            helios_error = self._last_error or "Helios Forecast returned no usable points."
             if source_choice == "helios_only":
                 self._last_status = "helios_unavailable"
                 return self._empty_result()
+            # Do not let an optional Helios failure masquerade as a GeoSphere error.
+            self._last_error = None
 
         arrays = [
             {
@@ -511,6 +538,19 @@ class PVForecastProvider:
             self._last_error = str(err)
             return self._empty_result()
 
+        coverage_lat = GEOSPHERE_COVERAGE["latitude"]
+        coverage_lon = GEOSPHERE_COVERAGE["longitude"]
+        if not (coverage_lat[0] <= latitude <= coverage_lat[1]) or not (
+            coverage_lon[0] <= longitude <= coverage_lon[1]
+        ):
+            self._last_status = "location_outside_geosphere_coverage"
+            self._last_error = (
+                "The configured PV location is outside the published C-LAEF AlpeAdria "
+                f"coverage (latitude {coverage_lat[0]}..{coverage_lat[1]}, "
+                f"longitude {coverage_lon[0]}..{coverage_lon[1]})."
+            )
+            return self._empty_result()
+
         geosphere_model = options.get(
             "geosphere_model", GEOSPHERE_MODEL_ENSEMBLE_MEDIAN
         )
@@ -519,30 +559,78 @@ class PVForecastProvider:
             GEOSPHERE_MODEL_DETERMINISTIC,
         }:
             geosphere_model = GEOSPHERE_MODEL_ENSEMBLE_MEDIAN
-            self._last_error = (
-                "Unknown GeoSphere model option; using ensemble median."
-            )
-        used_deterministic_fallback = False
+            self._last_error = "Unknown GeoSphere model option; using ensemble median."
+
+        ensemble_error: str | None = None
         weather = await self._async_geosphere_weather(
             latitude, longitude, now_ts, geosphere_model
         )
-        if (
+        retrieved_at = _as_datetime(self._geosphere_updated_at.get(geosphere_model))
+        weather_age_seconds = (
+            max(0.0, now_ts - retrieved_at.timestamp())
+            if retrieved_at is not None
+            else None
+        )
+        ensemble_unusable = (
             not weather
+            or weather_age_seconds is None
+            or weather_age_seconds > GEOSPHERE_MAX_STALE_SECONDS
+        )
+        if (
+            ensemble_unusable
             and geosphere_model == GEOSPHERE_MODEL_ENSEMBLE_MEDIAN
         ):
-            self._last_error = (
-                "GeoSphere ensemble median unavailable; deterministic C-LAEF "
-                "fallback requested."
+            ensemble_error = self._last_error or (
+                "GeoSphere ensemble median was empty, untimestamped or older than "
+                f"{GEOSPHERE_MAX_STALE_SECONDS / 3600:.0f} hours."
             )
             geosphere_model = GEOSPHERE_MODEL_DETERMINISTIC
-            used_deterministic_fallback = True
             weather = await self._async_geosphere_weather(
                 latitude, longitude, now_ts, geosphere_model
             )
-        if used_deterministic_fallback and weather:
+            retrieved_at = _as_datetime(self._geosphere_updated_at.get(geosphere_model))
+            weather_age_seconds = (
+                max(0.0, now_ts - retrieved_at.timestamp())
+                if retrieved_at is not None
+                else None
+            )
+            if weather:
+                self._last_error = (
+                    "Ensemble median unavailable; deterministic C-LAEF was used. "
+                    f"Original ensemble issue: {ensemble_error}"
+                )
+
+        if not weather:
+            self._last_status = "weather_data_unavailable"
+            deterministic_error = self._last_error or (
+                f"GeoSphere returned no weather records for model {geosphere_model}."
+            )
             self._last_error = (
-                "GeoSphere ensemble median unavailable; deterministic C-LAEF "
-                "forecast was used instead."
+                f"{deterministic_error} "
+                f"Ensemble issue: {ensemble_error}"
+                if ensemble_error
+                else deterministic_error
+            )
+            return self._empty_result()
+        if weather_age_seconds is None:
+            self._last_status = "weather_data_unavailable"
+            self._last_error = (
+                "GeoSphere weather records have no successful retrieval timestamp."
+            )
+            return self._empty_result()
+        if weather_age_seconds > GEOSPHERE_MAX_STALE_SECONDS:
+            self._last_status = "weather_data_unavailable"
+            self._last_error = (
+                f"GeoSphere weather cache is too old ({weather_age_seconds / 3600:.1f} h); "
+                f"maximum permitted age is {GEOSPHERE_MAX_STALE_SECONDS / 3600:.0f} h."
+            )
+            return self._empty_result()
+
+        used_stale_cache = weather_age_seconds > GEOSPHERE_REFRESH_SECONDS
+        if helios_error and self._last_error is None:
+            self._last_error = (
+                "Helios Forecast was unavailable; GeoSphere fallback is active. "
+                f"Helios detail: {helios_error}"
             )
         pv_points = forecast_pv_power(
             weather,
@@ -559,6 +647,10 @@ class PVForecastProvider:
         )
         if not pv_points:
             self._last_status = "weather_data_unavailable"
+            self._last_error = (
+                f"GeoSphere returned {len(weather)} weather rows, but none passed PV "
+                "conversion. Check radiation/temperature values, timestamps and PV geometry."
+            )
             return self._empty_result()
 
         source_suffix = (
@@ -570,8 +662,16 @@ class PVForecastProvider:
         for point in pv_points:
             point["model"] = source_name
         details = _integrate_forecast(pv_points, now=now, timezone_name=timezone_name)
-        self._last_status = f"geosphere_{source_suffix}_fallback"
-        issued_at = _as_datetime(self._geosphere_updated_at.get(geosphere_model)) or now
+        self._last_status = (
+            f"geosphere_{source_suffix}_stale_cache"
+            if used_stale_cache
+            else f"geosphere_{source_suffix}_fallback"
+        )
+        if used_stale_cache and self._last_error is None:
+            self._last_error = (
+                f"Using cached GeoSphere data ({weather_age_seconds / 60:.0f} minutes old)."
+            )
+        issued_at = retrieved_at or now
         return {
             **details,
             "pv_forecast_source": source_name,

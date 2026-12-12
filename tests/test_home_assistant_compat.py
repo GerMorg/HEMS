@@ -54,7 +54,14 @@ def test_all_home_assistant_modules_import() -> None:
     for module in modules:
         importlib.import_module(f"custom_components.home_energy_manager.{module}")
 
-    for module in ("dispatch", "energy", "forecast_metrics", "learning", "solar"):
+    for module in (
+        "calendar_features",
+        "dispatch",
+        "energy",
+        "forecast_metrics",
+        "learning",
+        "solar",
+    ):
         imported = importlib.import_module(
             f"custom_components.home_energy_manager.hem_core.{module}"
         )
@@ -81,6 +88,7 @@ def test_selector_configurations_are_valid() -> None:
         )
     )
     selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
+    selector.EntitySelector(selector.EntitySelectorConfig(domain="calendar"))
 
 
 def test_manifest_and_translations_are_valid_json() -> None:
@@ -97,6 +105,8 @@ def test_manifest_and_translations_are_valid_json() -> None:
         "geosphere_model",
         "latitude",
         "longitude",
+        "austrian_state",
+        "special_day_calendar_entity",
         "pv_array_1_kwp",
         "pv_array_1_tilt_deg",
         "pv_array_1_azimuth_deg",
@@ -146,6 +156,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
             "operating_mode",
             "forecast_source",
             "geosphere_model",
+            "austrian_state",
         }
         assert selector_keys <= translations["selector"].keys()
         assert {"grid_limit_kw", "safety_margin_pct"} <= options["grid"]["data"].keys()
@@ -247,6 +258,20 @@ def test_option_normalisation_removes_retired_and_duplicate_settings() -> None:
     assert options[CONF_BATTERY_POWER_MAX_AGE_SECONDS] == 900
 
 
+def test_option_normalisation_accepts_austrian_state_and_optional_calendar() -> None:
+    options = normalise_options(
+        {
+            "austrian_state": "vorarlberg",
+            "special_day_calendar_entity": "calendar.school_holidays",
+        }
+    )
+    assert options["austrian_state"] == "vorarlberg"
+    assert options["special_day_calendar_entity"] == "calendar.school_holidays"
+
+    invalid = normalise_options({"austrian_state": "not-a-state"})
+    assert invalid["austrian_state"] == "unknown"
+
+
 def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> None:
     """Validate retained numeric values and preserve the signed-meter migration path."""
     options = normalise_options(
@@ -324,6 +349,8 @@ def test_behavior_submission_builds_serializable_forecast_form() -> None:
         encoded = json.dumps(serialized_fields)
         assert "latitude" in encoded
         assert "longitude" in encoded
+        assert "austrian_state" in encoded
+        assert "special_day_calendar_entity" in encoded
 
     asyncio.run(exercise_flow())
 
@@ -417,6 +444,13 @@ def test_active_pv_forecast_and_learning_sensors_are_registered() -> None:
         "learning_confidence_pct",
         "learning_status",
         "learning_support_days",
+        "learned_house_load_next_72h_kwh",
+        "learned_house_load_next_7d_kwh",
+        "learned_total_house_load_next_72h_kwh",
+        "learned_total_house_load_next_7d_kwh",
+        "learning_history_days",
+        "learning_history_intervals",
+        "learning_calendar_status",
         "shadow_energy_plan_status",
         "shadow_energy_cost_baseline_eur",
         "shadow_energy_cost_optimized_eur",
@@ -435,7 +469,10 @@ def test_forecast_refresh_is_scheduled_without_waiting_for_provider() -> None:
         coordinator.hass = SimpleNamespace(async_create_task=asyncio.create_task)
         coordinator._pv_forecast_task = None
         coordinator._pv_forecast_generation = 0
+        coordinator._holiday_calendar_task = None
+        coordinator._holiday_calendar_generation = 0
         coordinator._last_pv_forecast_poll = 0.0
+        coordinator.history = SimpleNamespace(async_save=AsyncMock())
         coordinator._async_refresh_pv_forecast = AsyncMock()
         now = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
 
@@ -449,6 +486,37 @@ def test_forecast_refresh_is_scheduled_without_waiting_for_provider() -> None:
 
         await first_task
         await coordinator.async_shutdown()
+
+    asyncio.run(exercise())
+
+
+def test_special_day_calendar_refresh_is_scheduled_off_the_metering_path() -> None:
+    async def exercise() -> None:
+        coordinator = HEMSCoordinator.__new__(HEMSCoordinator)
+        coordinator.hass = SimpleNamespace(async_create_task=asyncio.create_task)
+        coordinator.options = {
+            "special_day_calendar_entity": "calendar.school_holidays"
+        }
+        coordinator._holiday_calendar_task = None
+        coordinator._holiday_calendar_generation = 3
+        coordinator._last_holiday_calendar_poll = 0.0
+        coordinator._holiday_calendar_status = "not_configured"
+        coordinator._holiday_calendar_days_off = {}
+        coordinator._async_refresh_special_day_calendar = AsyncMock()
+        now = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+
+        coordinator._schedule_special_day_calendar_refresh(now, "Europe/Vienna")
+        first_task = coordinator._holiday_calendar_task
+        assert first_task is not None
+        coordinator._schedule_special_day_calendar_refresh(
+            now + timedelta(seconds=15), "Europe/Vienna"
+        )
+        assert coordinator._holiday_calendar_task is first_task
+
+        await first_task
+        coordinator._async_refresh_special_day_calendar.assert_awaited_once_with(
+            "calendar.school_holidays", now, "Europe/Vienna", 3
+        )
 
     asyncio.run(exercise())
 

@@ -73,6 +73,10 @@ def test_repeated_source_refresh_does_not_duplicate_forecast_snapshots() -> None
     history.samples = []
     history.intervals = []
     history.pv_forecasts = []
+    history.load_profiles = []
+    history._profile_months = set()
+    history._dirty_profile_months = set()
+    history._removed_profile_months = set()
     issued_at = datetime(2026, 12, 12, 7, 0, tzinfo=UTC)
     snapshots = build_pv_verification_snapshots(
         [

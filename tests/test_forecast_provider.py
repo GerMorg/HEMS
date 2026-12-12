@@ -3,6 +3,10 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
+
+import custom_components.home_energy_manager.forecast_provider as provider_module
+from custom_components.home_energy_manager.const import GEOSPHERE_MODEL_ENSEMBLE_MEDIAN
 from custom_components.home_energy_manager.forecast_provider import (
     PVForecastProvider,
     _build_quarter_hour_profile,
@@ -182,3 +186,157 @@ def test_geo_hourly_pv_forecast_expands_to_aligned_quarter_hour_profile() -> Non
     assert [item["watts"] for item in profile[:3]] == [800, 800, 800]
     assert profile[3]["watts"] == 1200
     assert profile[0]["datetime"] == "2026-12-12T08:15:00+00:00"
+
+
+def test_geosphere_parser_error_identifies_missing_v2_parameters() -> None:
+    payload = {
+        "timestamps": ["2026-12-12T10:00:00+00:00", "2026-12-12T11:00:00+00:00"],
+        "features": [
+            {
+                "properties": {
+                    "parameters": {
+                        "temperature_2m": {"data": [280, 281]},
+                        "radiation": {"data": [100, 200]},
+                    }
+                }
+            }
+        ],
+    }
+    with pytest.raises(ValueError, match="requested ssrd_p50, 2t_p50") as err:
+        parse_geosphere_timeseries(
+            payload,
+            ghi_parameter="ssrd_p50",
+            temperature_parameter="2t_p50",
+        )
+    assert "temperature_2m" in str(err.value)
+    assert "radiation" in str(err.value)
+
+
+class _FakeGeoSphereResponse:
+    def __init__(self, payload: dict | None = None, error: Exception | None = None):
+        self.payload = payload or {}
+        self.error = error
+
+    async def __aenter__(self):
+        if self.error:
+            raise self.error
+        return self
+
+    async def __aexit__(self, exc_type, exc, traceback):
+        return False
+
+    def raise_for_status(self) -> None:
+        return None
+
+    async def json(self, content_type=None):
+        return self.payload
+
+
+class _FakeGeoSphereSession:
+    def __init__(self, payload: dict):
+        self.payload = payload
+        self.fail_next = False
+
+    def get(self, url, *, params, timeout):
+        assert "ensemble-v2-1h-1km" in url
+        assert params["parameters"] == "ssrd_p50,2t_p50"
+        assert timeout == provider_module.REQUEST_TIMEOUT_SECONDS
+        if self.fail_next:
+            self.fail_next = False
+            return _FakeGeoSphereResponse(error=OSError("temporary network outage"))
+        return _FakeGeoSphereResponse(payload=self.payload)
+
+
+def test_geosphere_transient_failure_preserves_last_good_model_cache(monkeypatch) -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        payload = {
+            "timestamps": [
+                (now + timedelta(hours=index)).isoformat() for index in range(4)
+            ],
+            "features": [
+                {
+                    "properties": {
+                        "parameters": {
+                            "ssrd_p50": {"data": [0, 100, 300, 500]},
+                            "2t_p50": {"data": [280, 281, 282, 283]},
+                        }
+                    }
+                }
+            ],
+        }
+        session = _FakeGeoSphereSession(payload)
+        monkeypatch.setattr(
+            provider_module, "async_get_clientsession", lambda hass: session
+        )
+        provider = PVForecastProvider(SimpleNamespace())
+        model = GEOSPHERE_MODEL_ENSEMBLE_MEDIAN
+        first = await provider._async_geosphere_weather(
+            47.2, 9.6, now.timestamp(), model
+        )
+        assert len(first) == 3
+        stored_timestamp = provider._geosphere_updated_at[model]
+
+        session.fail_next = True
+        second = await provider._async_geosphere_weather(
+            47.2, 9.6, now.timestamp() + 200 * 60, model
+        )
+        assert second == first
+        assert provider._geosphere_updated_at[model] == stored_timestamp
+        assert provider._last_error is not None
+        assert "temporary network outage" in provider._last_error
+
+        retried = await provider._async_geosphere_weather(
+            47.2, 9.6, now.timestamp() + 211 * 60, model
+        )
+        assert retried == first
+        assert provider._geosphere_updated_at[model] != stored_timestamp
+        assert model not in provider._geosphere_errors
+
+    asyncio.run(exercise())
+
+
+def test_geosphere_parameter_value_wrapper_is_supported() -> None:
+    payload = {
+        "timestamps": [
+            "2026-12-12T10:00:00+00:00",
+            "2026-12-12T11:00:00+00:00",
+            "2026-12-12T12:00:00+00:00",
+        ],
+        "features": [
+            {
+                "properties": {
+                    "parameters": {
+                        "ssrd": {"value": [[0, 250, 500]]},
+                        "2t": {"value": [[280, 281, 282]]},
+                    }
+                }
+            }
+        ],
+    }
+    result = parse_geosphere_timeseries(payload)
+    assert len(result) == 2
+    assert result[0]["ghi_w_m2"] == 250
+
+
+
+def test_reset_cache_discards_weather_from_previous_location() -> None:
+    provider = PVForecastProvider(SimpleNamespace())
+    model = GEOSPHERE_MODEL_ENSEMBLE_MEDIAN
+    provider._helios_points = [{"datetime": "2026-12-12T10:00:00+00:00"}]
+    provider._helios_updated_at = "2026-12-12T09:00:00+00:00"
+    provider._geosphere_points[model] = [{"datetime": "2026-12-12T10:00:00+00:00"}]
+    provider._geosphere_attempt[model] = 123.0
+    provider._geosphere_updated_at[model] = "2026-12-12T09:00:00+00:00"
+    provider._geosphere_errors[model] = "previous location failed"
+    provider._last_error = "old forecast error"
+
+    provider.reset_cache()
+
+    assert provider._helios_points == []
+    assert provider._helios_updated_at is None
+    assert provider._geosphere_points == {}
+    assert provider._geosphere_attempt == {}
+    assert provider._geosphere_updated_at == {}
+    assert provider._geosphere_errors == {}
+    assert provider._last_error is None

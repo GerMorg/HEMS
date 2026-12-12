@@ -4,19 +4,20 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.4.5 alpha / read-only**
+> **Current status — v0.4.6 alpha / read-only**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus inverter AC production power; household demand is derived from the energy balance. A legacy signed grid sensor remains a fallback.
-> - Centralized data collection, local 45-day history and quarter-hour grid-import estimates.
-> - A data-driven household-load profile using 15-minute time slots, recency weighting, confidence and warm-up status.
+> - Centralized data collection, 45-day raw measurement history, two-year compact quarter-hour consumption profiles and quarter-hour grid-import estimates.
+> - Calendar- and season-aware household-load forecasts: 15-minute steps for 24 hours, hourly energy estimates for 72 hours and daily estimates for the next seven days, with confidence/support diagnostics.
 > - Two configurable PV array planes, installation coordinates, tilt/azimuth, system losses, module temperature coefficient, NOCT and inverter AC clipping.
 > - Active Helios/GeoSphere PV forecast runtime, separate from optional mapped forecast sensors, with source, coverage, provenance, a 24-hour quarter-hour profile and available confidence bands.
 > - Opt-in 24-hour Shadow battery planning using a deterministic dynamic-programming optimizer, 96 quarter-hour steps, explicit tariff/battery assumptions, reserve and efficiency limits, and battery wear cost.
-> - Direct GeoSphere Austria C-LAEF weather ingestion with an ensemble-median model and deterministic fallback; optional Helios Forecast integration when its service is installed.
+> - Direct GeoSphere Austria C-LAEF v2 weather ingestion with ensemble-median and deterministic fallback; the last successful weather response is retained for up to nine hours after a transient outage, with specific errors exposed in PV forecast diagnostics. Optional Helios Forecast remains supported.
 > - Fixed-lead PV forecast verification against locally measured PV power, with source/horizon MAE, RMSE, bias and WAPE metrics once sufficient samples exist.
 > - Explicit per-entity mapping, opt-in discovery, independent flow directions, configurable freshness and plausibility limits, and runtime health diagnostics.
 > - Independent battery-power freshness (default 15 minutes) for slower Fronius battery telemetry, with source status, unit and age exposed on the battery entities.
+> - Austrian statutory public holidays, state-specific patron/school-free days, bridge days and an optional read-only Home Assistant calendar for school holidays or household absences.
 > - **No device control is enabled.** Fronius, go-e and Volkswagen entities are read-only inputs.
 
 ## Design principles
@@ -43,6 +44,21 @@ The repository is not yet in the default HACS catalog. Install it as a custom re
 ### Manual installation
 
 Copy the folder **custom_components/home_energy_manager** into the Home Assistant configuration directory under **custom_components/**, restart Home Assistant, then add the integration from **Settings → Devices & services**.
+
+
+## Household-load learning and forecast horizons
+
+HEMS records a valid household-load observation every five minutes and folds the values into UTC-aligned quarter-hour profiles. Raw measurement samples remain available for 45 days for PV forecast verification and current data-quality checks; compact load profiles are retained for up to 730 days. Incomplete quarter-hours are not learned, missing channels remain unknown, and legacy samples from earlier normalization models are not mixed into current training.
+
+The load learner uses the installation's Home Assistant timezone and distinguishes workdays, Saturdays, Sundays, Austrian statutory public holidays, bridge days and configured regional school-free patron days. It prefers matching day-class and season analogues, then falls back through broader work/non-work and weekday pools when special-day evidence is sparse. Seasonal analogues are weighted more slowly than generic fallbacks so last year's comparable season remains useful. The reported P10/P50/P90 values remain empirical historical ranges and are not calibrated probability guarantees.
+
+The model publishes 15-minute demand estimates for the next 24 hours, hourly energy estimates for the next 72 hours and daily estimates across the next seven days. It maintains both a potentially EV-corrected base-load forecast and a separate total-household forecast including EV charging; the economic battery planner uses the total-demand series. The forecast horizons represent different levels of precision; they are not all treated as equally certain.
+
+In the guided forecast options, select the Austrian federal state to include local patron/school-free days. An optional Home Assistant calendar entity can supply school-holiday, household-holiday or absence periods. Use a dedicated calendar containing only full-day events intended to mark days off; timed appointments are intentionally ignored. Calendar outages do not stop consumption learning.
+
+## Weather-provider diagnostics
+
+The GeoSphere source refreshes at the provider cadence and no longer discards a previously successful response after a failed network refresh. A cached forecast is eligible for use for at most nine hours; beyond that it is rejected as unavailable. The PV forecast status and its provider-error attribute distinguish unsupported location, missing/invalid weather parameters, request failures, stale cached weather and PV-conversion failures. These diagnostics are intended to make a local API/schema issue actionable rather than presenting every failure as the same generic status.
 
 ## First configuration
 
