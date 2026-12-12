@@ -25,6 +25,8 @@ from .const import (
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
     ROLE_EV_SOC,
+    ROLE_GRID_EXPORT_POWER,
+    ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
     ROLE_HOUSE_LOAD_POWER,
     ROLE_PV_ENERGY_TOTAL,
@@ -44,7 +46,7 @@ class HEMSSensorDescription(SensorEntityDescription):
 SENSORS: tuple[HEMSSensorDescription, ...] = (
     HEMSSensorDescription(
         key="grid_power_w",
-        name="Grid power (source direction)",
+        name="Net grid power (import positive, export negative)",
         icon="mdi:transmission-tower",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
@@ -59,8 +61,16 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         state_class=SensorStateClass.MEASUREMENT,
     ),
     HEMSSensorDescription(
+        key="grid_export_power_w",
+        name="Grid export power",
+        icon="mdi:transmission-tower-export",
+        native_unit_of_measurement=UnitOfPower.WATT,
+        device_class=SensorDeviceClass.POWER,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    HEMSSensorDescription(
         key="pv_power_w",
-        name="PV power",
+        name="Inverter AC production power",
         icon="mdi:solar-power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
@@ -243,7 +253,8 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
 
 _ROLE_BY_KEY = {
     "grid_power_w": ROLE_GRID_POWER,
-    "grid_import_power_w": ROLE_GRID_POWER,
+    "grid_import_power_w": ROLE_GRID_IMPORT_POWER,
+    "grid_export_power_w": ROLE_GRID_EXPORT_POWER,
     "pv_power_w": ROLE_PV_POWER,
     "pv_energy_total_kwh": ROLE_PV_ENERGY_TOTAL,
     "house_load_power_w": ROLE_HOUSE_LOAD_POWER,
@@ -302,8 +313,49 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
         data = self.coordinator.data
         key = self.entity_description.key
         role = _ROLE_BY_KEY.get(key)
+        if key == "grid_power_w":
+            return {
+                "grid_power_source": data.get("grid_power_source"),
+                "data_status": data.get("grid_status"),
+                "calculation": (
+                    "grid_import_power_w - grid_export_power_w"
+                    if data.get("grid_power_source") == "separate_import_export_sensors"
+                    else "legacy signed grid power sensor"
+                ),
+                "source_entity": data.get("entity_map", {}).get(ROLE_GRID_POWER),
+            }
+        if key in {"grid_import_power_w", "grid_export_power_w"}:
+            role_key = (
+                ROLE_GRID_IMPORT_POWER
+                if key == "grid_import_power_w"
+                else ROLE_GRID_EXPORT_POWER
+            )
+            diagnostic = data.get("role_diagnostics", {}).get(role_key, {})
+            source_entity = data.get("entity_map", {}).get(role_key)
+            if data.get("grid_power_source") == "legacy_signed_grid_sensor":
+                diagnostic = data.get("role_diagnostics", {}).get(ROLE_GRID_POWER, {})
+                source_entity = data.get("entity_map", {}).get(ROLE_GRID_POWER)
+            return {
+                "source_entity": source_entity,
+                "grid_power_source": data.get("grid_power_source"),
+                "data_status": data.get("grid_status"),
+                "source_raw_value": diagnostic.get("raw_value"),
+                "source_unit": diagnostic.get("unit"),
+                "source_age_seconds": diagnostic.get("age_seconds"),
+            }
         if role:
             diagnostic = data.get("role_diagnostics", {}).get(role, {})
+            if role == ROLE_HOUSE_LOAD_POWER:
+                return {
+                    "calculation": diagnostic.get("calculation"),
+                    "calculation_inputs": diagnostic.get("inputs"),
+                    "data_status": diagnostic.get("status", "waiting_for_inputs"),
+                    "note": (
+                        "Derived from inverter production + grid import - grid export."
+                        if key == "house_load_power_w"
+                        else "Derived house load less EV charging for the learned base-load profile."
+                    ),
+                }
             return {
                 "source_entity": diagnostic.get("entity_id"),
                 "source_raw_value": diagnostic.get("raw_value"),
@@ -314,6 +366,8 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "friendly_name": diagnostic.get("friendly_name"),
                 "sign_convention": {
                     ROLE_GRID_POWER: self.coordinator.options.get("grid_power_sign"),
+                    ROLE_GRID_IMPORT_POWER: self.coordinator.options.get("grid_import_power_sign"),
+                    ROLE_GRID_EXPORT_POWER: self.coordinator.options.get("grid_export_power_sign"),
                     ROLE_HOUSE_LOAD_POWER: self.coordinator.options.get(
                         "house_load_power_sign"
                     ),
