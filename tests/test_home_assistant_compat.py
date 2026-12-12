@@ -416,6 +416,14 @@ def test_active_pv_forecast_and_learning_sensors_are_registered() -> None:
         "learning_confidence_pct",
         "learning_status",
         "learning_support_days",
+        "shadow_energy_plan_status",
+        "shadow_energy_cost_baseline_eur",
+        "shadow_energy_cost_optimized_eur",
+        "shadow_energy_cost_savings_eur",
+        "shadow_battery_charge_energy_kwh",
+        "shadow_battery_discharge_energy_kwh",
+        "shadow_energy_peak_grid_import_kw",
+        "shadow_battery_terminal_soc_pct",
     } <= keys
 
 
