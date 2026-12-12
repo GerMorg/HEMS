@@ -71,6 +71,7 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         name="Total PV energy",
         icon="mdi:solar-power-variant",
         native_unit_of_measurement="kWh",
+        device_class=SensorDeviceClass.ENERGY,
         suggested_display_precision=2,
         state_class=SensorStateClass.TOTAL_INCREASING,
     ),
