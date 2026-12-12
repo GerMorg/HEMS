@@ -13,14 +13,14 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
+from custom_components.home_energy_manager.config_flow import (
+    HEMSOptionsFlow,
+    normalise_options,
+)
 from custom_components.home_energy_manager.coordinator import (
     _max_age_for_role,
     _normalise_value,
     _read_numeric_state,
-)
-from custom_components.home_energy_manager.config_flow import (
-    HEMSOptionsFlow,
-    normalise_options,
 )
 from custom_components.home_energy_manager.const import (
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
@@ -162,7 +162,6 @@ def test_manifest_and_translations_are_valid_json() -> None:
         } <= options["behavior"]["data"].keys()
 
 
-
 def test_battery_power_sensor_uses_independent_freshness_limit() -> None:
     """Accept slower battery telemetry while retaining strict age diagnostics."""
     now = datetime.now(UTC)
@@ -173,7 +172,9 @@ def test_battery_power_sensor_uses_independent_freshness_limit() -> None:
         last_reported=reported_at,
     )
     hass = SimpleNamespace(
-        states=SimpleNamespace(get=lambda entity_id: state if entity_id == "sensor.battery" else None)
+        states=SimpleNamespace(
+            get=lambda entity_id: state if entity_id == "sensor.battery" else None
+        )
     )
 
     assert _max_age_for_role(
@@ -253,7 +254,6 @@ def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> 
     assert options["mode"] == "monitor"
 
 
-
 def test_behavior_submission_builds_serializable_forecast_form() -> None:
     """Exercise the HAR-reported transition and serialize it as Home Assistant does."""
     async def exercise_flow() -> None:
@@ -285,6 +285,7 @@ def test_behavior_submission_builds_serializable_forecast_form() -> None:
             "ev_charging_power_sign": "positive_consumption",
             "house_load_includes_ev_charger": True,
             "power_sensor_max_age_seconds": 120,
+            "battery_power_max_age_seconds": 900,
             "soc_sensor_max_age_seconds": 86400,
             "forecast_sensor_max_age_seconds": 21600,
             "max_power_sanity_kw": 100,
