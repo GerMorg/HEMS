@@ -64,7 +64,11 @@ from .const import (
 )
 from .discovery import discover_entities, resolve_entity_map
 from .forecast_provider import PVForecastProvider
-from .hem_core.dispatch import optimize_battery_dispatch
+from .hem_core.dispatch import (
+    MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
+    MAX_DISPATCH_SOC_AGE_SECONDS,
+    optimize_battery_dispatch,
+)
 from .hem_core.energy import (
     derive_house_load_power_w,
     monthly_peak_kw,
@@ -532,6 +536,34 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         # The metering coordinator never waits for a network forecast request.
         # It publishes the last complete forecast and schedules refreshes separately.
         pv_forecast = self._pv_forecast_result
+        battery_soc_age_seconds = diagnostics.get(ROLE_BATTERY_SOC, {}).get(
+            "age_seconds"
+        )
+        retrieved_at = pv_forecast.get("pv_forecast_retrieved_at")
+        try:
+            if isinstance(retrieved_at, datetime):
+                retrieved_stamp = retrieved_at
+            elif isinstance(retrieved_at, str):
+                retrieved_stamp = datetime.fromisoformat(
+                    retrieved_at.replace("Z", "+00:00")
+                )
+            else:
+                retrieved_stamp = None
+            if retrieved_stamp is not None:
+                if retrieved_stamp.tzinfo is None:
+                    retrieved_stamp = retrieved_stamp.replace(tzinfo=UTC)
+                pv_forecast_age_seconds = (
+                    now - retrieved_stamp.astimezone(UTC)
+                ).total_seconds()
+                if pv_forecast_age_seconds < -60:
+                    pv_forecast_age_seconds = None
+                else:
+                    pv_forecast_age_seconds = max(0.0, pv_forecast_age_seconds)
+            else:
+                pv_forecast_age_seconds = None
+        except (TypeError, ValueError, OverflowError):
+            pv_forecast_age_seconds = None
+
         newly_verified_forecasts = self.history.verify_pv_forecasts(now)
         pv_forecast_metrics = self.history.pv_forecast_metrics()
         verified_forecast_count = sum(
@@ -639,6 +671,35 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "economic schedule."
                 ),
             }
+        elif battery_soc is None:
+            self._shadow_dispatch_plan = {
+                "status": "battery_soc_unavailable",
+                "reason": "A valid battery state-of-charge sensor is required.",
+            }
+            self._last_shadow_dispatch_calculation = 0.0
+        elif (
+            battery_soc_age_seconds is None
+            or battery_soc_age_seconds > MAX_DISPATCH_SOC_AGE_SECONDS
+        ):
+            self._shadow_dispatch_plan = {
+                "status": "battery_soc_stale",
+                "reason": "Battery SoC must be updated within the previous 15 minutes.",
+                "battery_soc_age_seconds": battery_soc_age_seconds,
+            }
+            self._last_shadow_dispatch_calculation = 0.0
+        elif pv_forecast_age_seconds is None:
+            self._shadow_dispatch_plan = {
+                "status": "pv_forecast_age_unavailable",
+                "reason": "The PV forecast retrieval time is unavailable.",
+            }
+            self._last_shadow_dispatch_calculation = 0.0
+        elif pv_forecast_age_seconds > MAX_DISPATCH_PV_FORECAST_AGE_SECONDS:
+            self._shadow_dispatch_plan = {
+                "status": "pv_forecast_stale",
+                "reason": "The PV forecast is older than six hours.",
+                "pv_forecast_age_seconds": round(pv_forecast_age_seconds),
+            }
+            self._last_shadow_dispatch_calculation = 0.0
         elif now.timestamp() - self._last_shadow_dispatch_calculation >= 60:
             # Build the total-household profile only when an economic plan is
             # actually requested; ordinary metering remains lightweight.
@@ -680,6 +741,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 load_profile,
                 pv_forecast.get("pv_forecast_profile_24h", []),
                 battery_soc_pct=battery_soc,
+                battery_soc_age_seconds=battery_soc_age_seconds,
+                pv_forecast_age_seconds=pv_forecast_age_seconds,
                 battery_capacity_kwh=self.options.get(CONF_BATTERY_CAPACITY, 0.0),
                 max_charge_kw=self.options.get(CONF_BATTERY_MAX_CHARGE, 0.0),
                 max_discharge_kw=self.options.get(CONF_BATTERY_MAX_DISCHARGE, 0.0),
@@ -819,6 +882,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 "pv_forecast_has_confidence_band", False
             ),
             "pv_forecast_retrieved_at": pv_forecast.get("pv_forecast_retrieved_at"),
+            "pv_forecast_age_seconds": pv_forecast_age_seconds,
             "pv_forecast_profile_24h": pv_forecast.get("pv_forecast_profile_24h", []),
             "pv_forecast_evaluated_at": now.isoformat(),
             "pv_forecast_verified_count": verified_forecast_count,
