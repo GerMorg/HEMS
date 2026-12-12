@@ -317,3 +317,26 @@ def test_geosphere_parameter_value_wrapper_is_supported() -> None:
     result = parse_geosphere_timeseries(payload)
     assert len(result) == 2
     assert result[0]["ghi_w_m2"] == 250
+
+
+
+def test_reset_cache_discards_weather_from_previous_location() -> None:
+    provider = PVForecastProvider(SimpleNamespace())
+    model = GEOSPHERE_MODEL_ENSEMBLE_MEDIAN
+    provider._helios_points = [{"datetime": "2026-12-12T10:00:00+00:00"}]
+    provider._helios_updated_at = "2026-12-12T09:00:00+00:00"
+    provider._geosphere_points[model] = [{"datetime": "2026-12-12T10:00:00+00:00"}]
+    provider._geosphere_attempt[model] = 123.0
+    provider._geosphere_updated_at[model] = "2026-12-12T09:00:00+00:00"
+    provider._geosphere_errors[model] = "previous location failed"
+    provider._last_error = "old forecast error"
+
+    provider.reset_cache()
+
+    assert provider._helios_points == []
+    assert provider._helios_updated_at is None
+    assert provider._geosphere_points == {}
+    assert provider._geosphere_attempt == {}
+    assert provider._geosphere_updated_at == {}
+    assert provider._geosphere_errors == {}
+    assert provider._last_error is None

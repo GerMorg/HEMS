@@ -337,9 +337,16 @@ class PVForecastProvider:
         self._last_error: str | None = None
 
     def reset_cache(self) -> None:
-        """Force the next coordinator refresh to re-read the available sources."""
+        """Invalidate source caches after options change, including location changes."""
+        self._helios_points = []
         self._helios_attempt = 0.0
+        self._helios_updated_at = None
+        self._geosphere_points.clear()
         self._geosphere_attempt.clear()
+        self._geosphere_updated_at.clear()
+        self._geosphere_errors.clear()
+        self._last_status = "not_requested"
+        self._last_error = None
 
     async def _async_helios(self, now_ts: float) -> list[dict[str, Any]]:
         if now_ts - self._helios_attempt < HELIOS_REFRESH_SECONDS:
