@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 from custom_components.home_energy_manager.forecast_provider import (
     PVForecastProvider,
+    _build_quarter_hour_profile,
     _integrate_forecast,
     _normalize_helios_forecast,
     parse_geosphere_timeseries,
@@ -160,3 +161,24 @@ def test_unexpected_provider_error_returns_explicit_unavailable_result() -> None
     assert result["pv_forecast_today_kwh"] is None
     assert result["pv_forecast_tomorrow_kwh"] is None
     assert result["pv_forecast_retrieved_at"] is None
+
+
+def test_geo_hourly_pv_forecast_expands_to_aligned_quarter_hour_profile() -> None:
+    now = datetime(2026, 12, 12, 8, 0, tzinfo=UTC)
+    points = [
+        {
+            "datetime": "2026-12-12T08:00:00+00:00",
+            "watts": 800,
+            "model": "GeoSphere C-LAEF",
+        },
+        {
+            "datetime": "2026-12-12T09:00:00+00:00",
+            "watts": 1200,
+            "model": "GeoSphere C-LAEF",
+        },
+    ]
+    profile = _build_quarter_hour_profile(points, now=now, slots=8)
+    assert len(profile) == 8
+    assert [item["watts"] for item in profile[:3]] == [800, 800, 800]
+    assert profile[3]["watts"] == 1200
+    assert profile[0]["datetime"] == "2026-12-12T08:15:00+00:00"
