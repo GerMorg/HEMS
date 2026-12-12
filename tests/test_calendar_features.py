@@ -40,6 +40,13 @@ def test_bridge_day_after_thursday_holiday_is_classified_separately() -> None:
     assert context["is_day_off"] is False
 
 
+def test_bridge_day_after_regional_patron_day_is_classified_separately() -> None:
+    # St Joseph is a school-free regional day in Vorarlberg on Thursday, 19 March 2026.
+    context = austrian_day_context(date(2026, 3, 20), "vorarlberg")
+    assert context["day_class"] == "bridge_day"
+    assert context["is_bridge_day"] is True
+
+
 def test_all_day_calendar_events_expand_until_but_not_including_end_date() -> None:
     day_map = calendar_event_day_map(
         [
