@@ -102,7 +102,7 @@
       },
       "forecast": {
         "title": "PV forecast, Austrian calendar and installation data",
-        "description": "Choose the forecast source, Austrian region and optional school-holiday calendar; then describe the actual PV installation. The location is used for GeoSphere weather data.",
+        "description": "Select the forecast source, Austrian state and optional school/absence calendar. HEMS automatically classifies the standard Austrian school holiday periods. Then describe the actual PV installation. The installation location is used for GeoSphere weather data.",
         "data": {
           "pv_forecast_source": "PV forecast source",
           "geosphere_model": "GeoSphere weather model",
@@ -119,7 +119,7 @@
           "pv_inverter_max_ac_kw": "Maximum inverter AC output (kW; 0 = no clipping limit)",
           "pv_noct_c": "Module NOCT (°C)",
           "pv_ground_albedo": "Ground reflectance / albedo",
-          "austrian_state": "Austrian federal state",
+          "austrian_state": "State for school holidays and regional days off",
           "special_day_calendar_entity": "School holiday / household absence calendar"
         },
         "data_description": {
@@ -138,7 +138,7 @@
           "pv_inverter_max_ac_kw": "Maximum inverter AC output in kW. Set to 0 when no clipping limit is to be applied.",
           "pv_noct_c": "Nominal Operating Cell Temperature from the module data sheet, in °C.",
           "pv_ground_albedo": "Ground reflectance: 0 for a dark surface, around 0.2 for ordinary ground and higher for bright surfaces such as snow.",
-          "austrian_state": "Used for regional patron/school-free days. Nationwide statutory public holidays are always recognized.",
+          "austrian_state": "Used for regional patron/school-free days and standard school holiday periods. For Wartmannstetten select Lower Austria. School-specific exceptions and personal absences can be added through the optional calendar.",
           "special_day_calendar_entity": "Optional Home Assistant calendar containing only full-day school-holiday, household-holiday or absence events. The end date of all-day calendar events is exclusive. The calendar is read-only."
         }
       },
