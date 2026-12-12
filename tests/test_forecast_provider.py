@@ -420,7 +420,11 @@ def test_empty_pv_conversion_has_distinct_status_and_diagnostics(monkeypatch) ->
         monkeypatch.setattr(
             provider_module, "forecast_pv_power", lambda *args, **kwargs: []
         )
-        provider = PVForecastProvider(SimpleNamespace())
+        provider = PVForecastProvider(
+            SimpleNamespace(
+                config=SimpleNamespace(latitude=47.69, longitude=16.07)
+            )
+        )
         result = await provider.async_get_forecast(
             options={
                 "pv_forecast_source": "geosphere_only",
