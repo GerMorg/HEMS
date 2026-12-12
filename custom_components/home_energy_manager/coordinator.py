@@ -1137,6 +1137,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "pv_forecast_status": pv_forecast.get("pv_forecast_status", "unavailable"),
             "pv_forecast_attribution": pv_forecast.get("pv_forecast_attribution"),
             "pv_forecast_error": pv_forecast.get("pv_forecast_error"),
+            "pv_forecast_weather_diagnostics": pv_forecast.get(
+                "pv_forecast_weather_diagnostics", {}
+            ),
             "pv_forecast_points": pv_forecast.get("pv_forecast_points", 0),
             "pv_forecast_has_confidence_band": pv_forecast.get(
                 "pv_forecast_has_confidence_band", False
