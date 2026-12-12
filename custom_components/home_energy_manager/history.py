@@ -196,6 +196,7 @@ class EnergyHistory:
             timezone_name=timezone_name,
             region_code=region_code,
         )
+        self._daily_profiles_migrated = True
         self._trim()
 
     def record_grid_sample(self, timestamp: datetime, import_power_w: float) -> None:
