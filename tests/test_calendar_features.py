@@ -3,8 +3,8 @@ from datetime import date
 from custom_components.home_energy_manager.hem_core.calendar_features import (
     austrian_day_context,
     austrian_public_holidays,
-    calendar_event_day_map,
     austrian_school_holidays,
+    calendar_event_day_map,
     easter_sunday,
 )
 
