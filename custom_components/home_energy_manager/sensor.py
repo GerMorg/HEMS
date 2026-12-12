@@ -491,8 +491,10 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "forecast_status": data.get("pv_forecast_status"),
                 "forecast_attribution": data.get("pv_forecast_attribution"),
                 "forecast_provider_error": data.get("pv_forecast_error"),
-                "forecast_weather_diagnostics": data.get(
-                    "pv_forecast_weather_diagnostics", {}
+                "forecast_weather_diagnostics": (
+                    data.get("pv_forecast_weather_diagnostics", {})
+                    if key == "pv_forecast_status"
+                    else None
                 ),
                 "forecast_points": data.get("pv_forecast_points"),
                 "forecast_retrieved_at": data.get("pv_forecast_retrieved_at"),
@@ -546,7 +548,6 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
             "learned_house_load_next_hour_p10_w",
             "learned_house_load_next_hour_p90_w",
             "learning_confidence_pct",
-            "learning_status",
             "learning_support_days",
             "learned_samples",
         }:
@@ -556,6 +557,24 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "confidence_pct": data.get("learning_confidence_pct"),
                 "support_days": data.get("learning_support_days"),
                 "valid_house_load_samples": data.get("learned_samples"),
+                "calendar_region": data.get("learning_calendar_region"),
+                "archive_profile_days": data.get("learning_archive_days"),
+                "archive_retention_days": 400,
+                "recent_sample_retention_days": 45,
+                "horizon_quarter_hour_slots": data.get("learning_horizon_slots"),
+                "ev_charging_is_separate": True,
+                "method": (
+                    "Calendar-aware historical analogues; 15-minute base-load "
+                    "forecast for 24 hours, hourly for 72 hours and daily for 7 days."
+                ),
+                "note": (
+                    "P10/P90 are empirical historical ranges, not guaranteed "
+                    "probability bounds."
+                ),
+            }
+        if key == "learning_status":
+            return {
+                "learning_status": data.get("learning_status"),
                 "calendar_region": data.get("learning_calendar_region"),
                 "archive_profile_days": data.get("learning_archive_days"),
                 "archive_retention_days": 400,
@@ -574,7 +593,8 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 ),
                 "note": (
                     "P10/P90 are empirical historical ranges, not guaranteed "
-                    "probability bounds."
+                    "probability bounds. Long-term profiles are local compact daily "
+                    "aggregates; raw five-minute samples are retained for 45 days."
                 ),
             }
         if key == "grid_power_w":
