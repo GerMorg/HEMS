@@ -255,7 +255,7 @@ def austrian_day_context(
     elif regional_name:
         day_class = "regional_school_free"
         holiday_name = regional_name
-    elif school_holiday_name:
+    elif school_holiday_name and day.weekday() < 5:
         day_class = (
             "school_free_day"
             if school_holiday_name == "school_free_day"
