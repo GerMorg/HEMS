@@ -24,7 +24,7 @@
       },
       "entities": {
         "title": "Geräte und Sensoren",
-        "description": "Ordne die Sensoren zu, die HEMS auslesen soll. Für den berechneten Hausverbrauch werden Wechselrichter-AC-Leistung, Netzbezug und Netzeinspeisung benötigt. Den alten bidirektionalen Netzsensor nur verwenden, wenn keine getrennten Bezugs- und Einspeisesensoren zugeordnet sind.",
+        "description": "Ordne die Sensoren zu, die HEMS auslesen soll. Für den berechneten Hausverbrauch werden Wechselrichter-AC-Leistung, Netzbezug und Netzeinspeisung benötigt. Den alten bidirektionalen Netzsensor nur verwenden, wenn keine getrennten Bezugs- und Einspeisesensoren zugeordnet sind. Erkannte Kandidaten (Rolle: Entitäts-ID): {discovered_summary}. Diese sind nur Vorschläge und werden erst bei aktivierter automatischer Erkennung zur Laufzeit verwendet.",
         "data": {
           "auto_discover_entities": "Automatische Sensorerkennung aktivieren (nur passende Vorschläge verwenden)",
           "grid_import_power_entity": "Netzbezug-Leistung (eigener Import-Sensor)",
