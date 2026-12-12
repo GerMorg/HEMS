@@ -4,16 +4,19 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.4.5 alpha / read-only**
+> **Current status — v0.4.6 alpha / read-only**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus inverter AC production power; household demand is derived from the energy balance. A legacy signed grid sensor remains a fallback.
-> - Centralized data collection, local 45-day history and quarter-hour grid-import estimates.
-> - A data-driven household-load profile using 15-minute time slots, recency weighting, confidence and warm-up status.
+> - Centralized data collection, 45-day detailed history, 400-day compact daily load archive and quarter-hour grid-import estimates.
+> - Calendar- and season-aware household base-load forecasting: 15-minute resolution for 24 hours, hourly for 72 hours and daily summaries for a rolling seven-day horizon.
+> - Separate base-load and total-load training profiles so EV charging can be removed from the base forecast without losing the total load needed by battery planning.
+> - Austrian public-holiday and bridge-day classification, with Lower Austria (AT-12) as the default regional calendar and St Leopold (15 November) identified as a regional school-free day.
 > - Two configurable PV array planes, installation coordinates, tilt/azimuth, system losses, module temperature coefficient, NOCT and inverter AC clipping.
 > - Active Helios/GeoSphere PV forecast runtime, separate from optional mapped forecast sensors, with source, coverage, provenance, a 24-hour quarter-hour profile and available confidence bands.
 > - Opt-in 24-hour Shadow battery planning using a deterministic dynamic-programming optimizer, 96 quarter-hour steps, explicit tariff/battery assumptions, reserve and efficiency limits, and battery wear cost.
 > - Direct GeoSphere Austria C-LAEF weather ingestion with an ensemble-median model and deterministic fallback; optional Helios Forecast integration when its service is installed.
+> - Expanded GeoSphere diagnostics on the PV forecast status entity: request model, parameters, coordinates, HTTP status, returned parameter names, timestamps, parsed weather-point count and conversion result.
 > - Fixed-lead PV forecast verification against locally measured PV power, with source/horizon MAE, RMSE, bias and WAPE metrics once sufficient samples exist.
 > - Explicit per-entity mapping, opt-in discovery, independent flow directions, configurable freshness and plausibility limits, and runtime health diagnostics.
 > - Independent battery-power freshness (default 15 minutes) for slower Fronius battery telemetry, with source status, unit and age exposed on the battery entities.
@@ -52,6 +55,14 @@ Map the dedicated grid-import sensor, grid-export sensor and inverter AC product
 
 The initial 10 kW grid reference is a configurable planning placeholder for Shadow recommendations, not a statement of the binding capacity assigned by the DSO. Confirm the permitted value with the network operator. The economic planner is separately opt-in and requires contract-specific variable import price, feed-in compensation, variable grid fees and confirmed battery capacity/power limits.
 
+## Household-load learning and calendar
+
+HEMS stores recent five-minute samples for 45 days and folds compatible observations into local-day profiles with 96 quarter-hour slots. These compact aggregates are retained for 400 days, so learning can compare the current period with earlier seasons without keeping an entire year of high-frequency raw data. Existing valid v0.4.5 samples are folded into the archive once when the integration upgrades.
+
+The model predicts the **non-EV base load** where a valid go-e charging sensor is mapped and the EV-subtraction option is enabled. The total household-load profile is kept separately for the 24-hour battery planner. Forecast horizons are exposed on the learning-status sensor: 24 hours at 15-minute resolution, 72 hours hourly, and a rolling seven-day load outlook as daily energy summaries. The longer load horizon is historical/statistical; it does not pretend the GeoSphere weather data extends beyond its roughly 60-hour model horizon.
+
+Calendar matching uses Austrian statutory public holidays, seasonal grouping, weekday/weekend and adjacent bridge days. The default region AT-12 is Niederösterreich, suitable for Wartmannstetten. St Leopold (15 November) is marked as a Lower Austria/Vienna regional school-free day, not as a nationwide statutory public holiday. Official school-holiday periods (semester, Easter, summer, autumn and Christmas breaks) are not yet imported automatically; those need a future calendar-source integration or manually maintained calendar feed. Dates are used only to select learning analogues, never to initiate device control. P10/P50/P90 are empirical historical ranges and are not calibrated probability guarantees.
+
 ## PV forecast model
 
 The live HEMS coordinator schedules PV forecast retrieval as a separate background task at most once per minute; it never waits for the weather network request. Source adapters retain their longer refresh intervals (15 minutes for Helios; up to 150 minutes for GeoSphere). A provider timeout or outage therefore does not delay grid, battery or household measurements.
@@ -60,7 +71,7 @@ The direct GeoSphere source uses the current C-LAEF AlpeAdria forecast models. H
 
 The ensemble route currently uses the median weather inputs for the PV point forecast and falls back to the deterministic model if the ensemble endpoint is unavailable. It does **not** yet turn GeoSphere P10/P90 weather members into calibrated PV confidence bounds. P10/P90 PV energy is shown only when the selected Helios source actually provides valid bounds. Forecast snapshots are checked against locally measured PV power; repeated 15-second coordinator polls reuse the source retrieval timestamp so the same forecast is not stored repeatedly. Source/horizon MAE, RMSE, bias and WAPE are exposed after sufficient verified samples, but are not used to automatically bias-correct forecasts.
 
-Helios Forecast is optional. When available and source mode is set to Auto, HEMS prefers its local Home Assistant service; otherwise it requests GeoSphere directly. GeoSphere requests use the configured installation coordinates. The forecast source, update status, coverage and any provider error are exposed for diagnosis.
+Helios Forecast is optional. When available and source mode is set to Auto, HEMS prefers its local Home Assistant service; otherwise it requests GeoSphere directly. GeoSphere requests use the configured installation coordinates. The forecast source, update status, coverage and any provider error are exposed for diagnosis. The detailed request diagnostics are available as `forecast_weather_diagnostics` on the `HEMS PV forecast status` entity. They distinguish HTTP/API failures, missing or renamed parameters, an empty weather response and a PV-physics conversion failure.
 
 ## 24-hour economic planning (Shadow only)
 
@@ -86,7 +97,7 @@ HEMS creates a single Home Assistant device containing net grid power, separate 
 
 ## Data retention and privacy
 
-HEMS stores compact measurement and forecast-verification history locally in Home Assistant's storage directory. The default retention window is 45 days. No HEMS-operated cloud service is used. PV forecast requests send the configured location coordinates to GeoSphere Austria; household sensor histories and device credentials are not sent to GeoSphere by HEMS.
+HEMS stores compact measurement and forecast-verification history locally in Home Assistant's storage directory. Five-minute raw samples and PV verification data are retained for 45 days; compact quarter-hour daily load profiles are retained for 400 days. No HEMS-operated cloud service is used. PV forecast requests send the configured location coordinates to GeoSphere Austria; household sensor histories and device credentials are not sent to GeoSphere by HEMS.
 
 ## Development
 
