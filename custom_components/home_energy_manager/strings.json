@@ -24,7 +24,7 @@
       },
       "entities": {
         "title": "Devices and sensors",
-        "description": "Assign the sensors that HEMS should read. The calculated household load requires inverter AC production, grid import and grid export power. Use the legacy bidirectional grid sensor only when separate import and export sensors are not assigned.",
+        "description": "Assign the sensors that HEMS should read. The calculated household load requires inverter AC production, grid import and grid export power. Use the legacy bidirectional grid sensor only when separate import and export sensors are not assigned. Detected candidates (role: entity ID): {discovered_summary}. They are suggestions only and are used automatically at runtime only when automatic discovery is enabled.",
         "data": {
           "auto_discover_entities": "Enable automatic sensor discovery (use matching suggestions)",
           "grid_import_power_entity": "Grid import power (dedicated import sensor)",
