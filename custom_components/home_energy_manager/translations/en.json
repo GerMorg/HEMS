@@ -81,7 +81,8 @@
           "soc_sensor_max_age_seconds": "Maximum age for state-of-charge sensors (seconds)",
           "forecast_sensor_max_age_seconds": "Maximum age for forecast sensors (seconds)",
           "max_power_sanity_kw": "Plausibility limit per power sensor (kW)",
-          "mode": "Operating mode"
+          "mode": "Operating mode",
+          "battery_power_max_age_seconds": "Maximum age for the battery power sensor (seconds)"
         },
         "data_description": {
           "grid_import_power_sign": "Choose positive when the import sensor displays grid consumption as a positive number; choose negative when it displays it as a negative number.",
@@ -95,7 +96,8 @@
           "soc_sensor_max_age_seconds": "Maximum age of a battery or vehicle state-of-charge reading before HEMS marks it stale. These sensors often update less frequently than power sensors.",
           "forecast_sensor_max_age_seconds": "Maximum age of an external forecast reading before HEMS marks it stale. Forecasts are normally updated less frequently than live power data.",
           "max_power_sanity_kw": "Maximum plausible absolute power for each individual power sensor. Values above this limit are rejected. Set it above your largest possible inverter, grid, battery or EVSE reading.",
-          "mode": "Monitor collects measurements only. Shadow additionally calculates non-binding peak-shaving suggestions. Neither mode controls hardware."
+          "mode": "Monitor collects measurements only. Shadow additionally calculates non-binding peak-shaving suggestions. Neither mode controls hardware.",
+          "battery_power_max_age_seconds": "Independent freshness limit for battery power. Default: 900 seconds (15 minutes), because battery telemetry may update less frequently than grid and PV power. Choose a value appropriate for the actual update interval. Older values are still rejected as stale."
         }
       },
       "forecast": {
