@@ -9,7 +9,7 @@
 - [x] Keep forecast computation and upgrade backfill away from Home Assistant's event loop.
 - [x] Expose GeoSphere request and parse diagnostics, including endpoint/model, coordinates, requested/returned parameter names, HTTP status, timestamps and usable point count.
 - [x] Distinguish unavailable weather data from an empty PV-physics conversion.
-- [ ] Import official NÖ school-break date ranges or a configured HA calendar entity so semester, Easter, summer, autumn and Christmas holidays can be learned separately.
+- [ ] Integrate school-specific calendar feeds or an optional HA calendar entity for vocational-school exceptions, one-off closure days and annual special arrangements.
 - [ ] Chronologically replay at least a full annual cycle and report MAE, RMSE, bias and interval coverage by season/day class before trusting multi-day load estimates.
 
 # Development roadmap
