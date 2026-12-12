@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from functools import lru_cache
 
 
 def easter_sunday(year: int) -> date:
@@ -20,6 +21,7 @@ def easter_sunday(year: int) -> date:
     return date(year, month, day + 1)
 
 
+@lru_cache(maxsize=64)
 def austrian_public_holidays(year: int) -> dict[date, str]:
     """Return nationwide Austrian statutory public holidays for a calendar year."""
     easter = easter_sunday(year)
@@ -48,7 +50,9 @@ def _first_weekday_on_or_after(day: date, weekday: int) -> date:
     return day + timedelta(days=(weekday - day.weekday()) % 7)
 
 
-def _nth_weekday_of_month(year: int, month: int, weekday: int, occurrence: int) -> date:
+def _nth_weekday_of_month(
+    year: int, month: int, weekday: int, occurrence: int
+) -> date:
     """Return the nth weekday in a month (Monday=0)."""
     first = date(year, month, 1)
     return _first_weekday_on_or_after(first, weekday) + timedelta(
@@ -122,11 +126,14 @@ def _academic_year_holidays(
 
     easter = easter_sunday(start_year + 1)
     add_range(easter - timedelta(days=8), easter + timedelta(days=1))
-    add_range(easter + timedelta(days=49), easter + timedelta(days=50))
+    add_range(easter + timedelta(days=48), easter + timedelta(days=50))
     return result
 
 
-def austrian_school_holidays(year: int, region_code: str = "AT-12") -> dict[date, str]:
+@lru_cache(maxsize=64)
+def austrian_school_holidays(
+    year: int, region_code: str = "AT-12"
+) -> dict[date, str]:
     """Return regular school-free days for a calendar year and Austrian region.
 
     Period dates follow the standard Austrian school calendar. Local one-off
@@ -138,8 +145,10 @@ def austrian_school_holidays(year: int, region_code: str = "AT-12") -> dict[date
     return {day: label for day, label in result.items() if day.year == year}
 
 
-def is_austrian_bridge_day(day: date, region_code: str = "AT-12") -> bool:
-    """Detect common Friday/Monday bridge days next to a public or regional holiday."""
+def is_austrian_bridge_day(
+    day: date, region_code: str = "AT-12"
+) -> bool:
+    """Detect common Friday/Monday bridge days near public or regional holidays."""
     holidays = austrian_public_holidays(day.year)
     school_days = austrian_school_holidays(day.year, region_code)
     one_day_holidays = {
