@@ -190,9 +190,9 @@ def _standard_school_holidays(year: int, state: str) -> dict[date, str]:
     easter = easter_sunday(year)
     add_range(easter - timedelta(days=8), easter + timedelta(days=1))
 
-    # Retain only the requested calendar year; the following year's January
-    # Christmas dates are added by the preceding year's rule on next lookup.
-    return {day: label for day, label in dates.items() if day.year == year}
+    # Keep January dates from the following Christmas break; the public
+    # wrapper selects the requested calendar year across adjacent school years.
+    return dates
 
 
 def austrian_school_holidays(year: int, state: str) -> dict[date, str]:
