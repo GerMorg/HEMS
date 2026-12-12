@@ -213,6 +213,18 @@ def austrian_school_holidays(year: int, state: str) -> dict[date, str]:
     }
 
 
+def _regional_patron_day(day: date, state: str) -> str | None:
+    """Return the state patron day name for a specific local date."""
+    return next(
+        (
+            name
+            for month, day_of_month, name in _STATE_PATRON_DAYS.get(state, ())
+            if day.month == month and day.day == day_of_month
+        ),
+        None,
+    )
+
+
 def austrian_day_context(
     day: date,
     state: str | None = None,
@@ -221,14 +233,7 @@ def austrian_day_context(
     """Classify a day without assuming that special days have lower demand."""
     state_key = (state or "").strip().lower()
     public_holiday = austrian_public_holidays(day.year).get(day)
-    regional_name = next(
-        (
-            name
-            for month, day_of_month, name in _STATE_PATRON_DAYS.get(state_key, ())
-            if day.month == month and day.day == day_of_month
-        ),
-        None,
-    )
+    regional_name = _regional_patron_day(day, state_key)
     calendar_name = (calendar_days_off or {}).get(day)
     school_holiday_name = (
         austrian_school_holidays(day.year, state_key).get(day)
@@ -238,12 +243,20 @@ def austrian_day_context(
 
     next_day = day + timedelta(days=1)
     previous_day = day - timedelta(days=1)
+    next_is_day_off = (
+        next_day in austrian_public_holidays(next_day.year)
+        or _regional_patron_day(next_day, state_key) is not None
+        or next_day in (calendar_days_off or {})
+    )
+    previous_is_day_off = (
+        previous_day in austrian_public_holidays(previous_day.year)
+        or _regional_patron_day(previous_day, state_key) is not None
+        or previous_day in (calendar_days_off or {})
+    )
     bridge_day = (
-        day.weekday() == 0
-        and next_day in austrian_public_holidays(next_day.year)
+        day.weekday() == 0 and next_is_day_off
     ) or (
-        day.weekday() == 4
-        and previous_day in austrian_public_holidays(previous_day.year)
+        day.weekday() == 4 and previous_is_day_off
     )
 
     if public_holiday:
@@ -284,13 +297,17 @@ def austrian_day_context(
     else:
         season = "autumn"
 
-    is_day_off = day_class in {
-        "public_holiday",
-        "calendar_day_off",
-        "regional_school_free",
-        "school_holiday",
-        "school_free_day",
-    }
+    is_day_off = (
+        day_class
+        in {
+            "public_holiday",
+            "calendar_day_off",
+            "regional_school_free",
+            "school_holiday",
+            "school_free_day",
+        }
+        or school_holiday_name is not None
+    )
     return {
         "day_class": day_class,
         "season": season,
