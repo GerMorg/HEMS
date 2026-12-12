@@ -1,3 +1,14 @@
+## v0.4.7 — Austrian school-break learning and GeoSphere observability
+
+- [x] Add rule-based school-break classification for Austrian autumn, Christmas, semester, Easter and summer periods, with state-specific summer and semester groups.
+- [x] Add All Souls' school-free day classification while retaining Saturday/Sunday as separate day classes.
+- [x] Set Lower Austria as the configured home region and migrate the former unknown default without overwriting an explicitly selected different state.
+- [x] Expose GeoSphere endpoint/model, request coordinates, parameters, HTTP response metadata, returned fields, timestamp/feature counts, parsed points, cache age and conversion count.
+- [x] Distinguish an unavailable weather response from valid weather that produces no PV conversion output.
+- [x] Keep all forecasts and day-classification logic read-only; no device commands or write permissions.
+- [ ] Verify and tune standard school-date rules against each annual official school calendar and support school-type exceptions via a dedicated HA calendar.
+- [ ] Validate long-horizon demand estimates against at least one full year of actual household measurements.
+
 # Development roadmap
 
 ## v0.4.6 — Calendar-aware load learning and forecast reliability
@@ -13,7 +24,7 @@
 - [x] Expose specific GeoSphere request/parser/coverage/cache/PV-conversion errors rather than one generic unavailable reason.
 - [x] Add regression coverage for holiday selection, calendar events, two-year learner inputs, quarter-hour aggregation, DST and stale weather cache behavior.
 - [ ] Validate long-horizon demand estimates against at least one full year of actual household measurements.
-- [ ] Add official multi-week school-holiday data automatically, rather than relying on an optional user calendar.
+- [x] Add standard multi-week Austrian school-holiday periods automatically; retain an optional HA calendar for school-specific exceptions and one-off closures.
 - [ ] Validate forecast quality against the actual installation and tune confidence thresholds based on chronological replay.
 
 ## v0.4.5 — 24-hour economic planning in Shadow
