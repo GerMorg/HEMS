@@ -91,6 +91,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
         translations = json.loads((INTEGRATION / filename).read_text())
         options = translations["options"]["step"]
         assert required_steps <= options.keys()
+        assert "tariffs" not in options
         assert all(
             placeholder in options["install"]["description"]
             for placeholder in (
@@ -99,7 +100,22 @@ def test_manifest_and_translations_are_valid_json() -> None:
                 "{helios_energy_sensor_status}",
             )
         )
-        assert required_forecast_fields <= options["forecast"]["data"].keys()\n        assert {"grid_limit_kw", "safety_margin_pct"} <= options["grid"]["data"].keys()\n        assert not {"import_price_eur_kwh", "export_price_eur_kwh", "capacity_price_eur_kw_month"} & options["grid"]["data"].keys()
+        assert required_forecast_fields <= options["forecast"]["data"].keys()
+        for step in options.values():
+            assert set(step.get("data_description", {})) <= set(step.get("data", {}))
+        selector_keys = {
+            "grid_import_direction",
+            "grid_export_direction",
+            "legacy_grid_direction",
+            "battery_direction",
+            "ev_direction",
+            "operating_mode",
+            "forecast_source",
+            "geosphere_model",
+        }
+        assert selector_keys <= translations["selector"].keys()
+        assert {"grid_limit_kw", "safety_margin_pct"} <= options["grid"]["data"].keys()
+        assert not {"import_price_eur_kwh", "export_price_eur_kwh", "capacity_price_eur_kw_month"} & options["grid"]["data"].keys()
         assert "pv_energy_total_entity" in options["entities"]["data"]
         assert "grid_import_power_entity" in options["entities"]["data"]
         assert "grid_export_power_entity" in options["entities"]["data"]
