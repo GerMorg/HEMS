@@ -307,6 +307,9 @@ def test_pv_coordinates_survive_complete_options_submission_and_reopen() -> None
         flow.flow_id = "coordinate-save-flow"
         flow.handler = "test-entry"
         flow.context = {}
+        flow.hass = SimpleNamespace(
+            config=SimpleNamespace(latitude=48.0, longitude=17.0)
+        )
         flow._options = {}
 
         economics_form = await flow.async_step_forecast(
