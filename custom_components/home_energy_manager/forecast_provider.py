@@ -469,9 +469,10 @@ class PVForecastProvider:
             ) as response:
                 diagnostics["http_status"] = getattr(response, "status", None)
                 headers = getattr(response, "headers", {})
-                diagnostics["response_date"] = (
-                    headers.get("Date") if isinstance(headers, dict) else None
-                )
+                try:
+                    diagnostics["response_date"] = headers.get("Date")
+                except AttributeError:
+                    diagnostics["response_date"] = None
                 response.raise_for_status()
                 payload = await response.json(content_type=None)
 
@@ -678,6 +679,11 @@ class PVForecastProvider:
                     f"Original ensemble issue: {ensemble_error}"
                 )
 
+        if "model_attempts" not in self._weather_diagnostics:
+            self._weather_diagnostics["model_attempts"] = [
+                dict(self._weather_diagnostics)
+            ]
+
         if not weather:
             self._weather_diagnostics["cache_age_seconds"] = weather_age_seconds
             self._weather_diagnostics["used_stale_cache"] = False
@@ -794,6 +800,10 @@ class PVForecastProvider:
         """Build a safe unavailable result after an unexpected provider error."""
         self._last_status = "provider_error"
         self._last_error = str(error)[:500]
+        self._weather_diagnostics = {
+            "provider": "GeoSphere / Helios",
+            "error": self._last_error,
+        }
         return self._empty_result()
 
     def _empty_result(self) -> dict[str, Any]:
