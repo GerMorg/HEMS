@@ -26,6 +26,12 @@ def test_lower_austria_st_leopold_and_bridge_day_classification() -> None:
         "regional_school_holiday"
     )
     assert classify_austrian_day(date(2026, 11, 15), "AT-21") == "weekend"
+    assert classify_austrian_day(date(2026, 11, 2), "AT-12") == "school_free_day"
+    assert classify_austrian_day(date(2027, 2, 1), "AT-12") == "school_holiday"
+    assert classify_austrian_day(date(2027, 3, 22), "AT-12") == "school_holiday"
+    assert classify_austrian_day(date(2027, 7, 5), "AT-12") == "school_holiday"
+    assert classify_austrian_day(date(2027, 9, 6), "AT-12") == "weekday"
+    assert classify_austrian_day(date(2027, 10, 28), "AT-12") == "school_holiday"
     assert is_austrian_bridge_day(date(2026, 5, 15), "AT-12")
     assert classify_austrian_day(date(2026, 5, 15), "AT-12") == "bridge_day"
 
