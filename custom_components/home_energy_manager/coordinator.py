@@ -652,15 +652,21 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "pv_model_forecast_tomorrow_p10_kwh": pv_forecast.get("pv_forecast_tomorrow_p10_kwh"),
             "pv_model_forecast_tomorrow_p90_kwh": pv_forecast.get("pv_forecast_tomorrow_p90_kwh"),
             "pv_forecast_today_coverage_pct": pv_forecast.get("pv_forecast_today_coverage_pct"),
-            "pv_forecast_tomorrow_coverage_pct": pv_forecast.get("pv_forecast_tomorrow_coverage_pct"),
+            "pv_forecast_tomorrow_coverage_pct": pv_forecast.get(
+                "pv_forecast_tomorrow_coverage_pct"
+            ),
             "pv_forecast_next_hour_w": pv_forecast.get("pv_forecast_next_hour_w"),
-            "pv_forecast_next_hour_coverage_pct": pv_forecast.get("pv_forecast_next_hour_coverage_pct"),
+            "pv_forecast_next_hour_coverage_pct": pv_forecast.get(
+                "pv_forecast_next_hour_coverage_pct"
+            ),
             "pv_forecast_source": pv_forecast.get("pv_forecast_source", "unavailable"),
             "pv_forecast_status": pv_forecast.get("pv_forecast_status", "unavailable"),
             "pv_forecast_attribution": pv_forecast.get("pv_forecast_attribution"),
             "pv_forecast_error": pv_forecast.get("pv_forecast_error"),
             "pv_forecast_points": pv_forecast.get("pv_forecast_points", 0),
-            "pv_forecast_has_confidence_band": pv_forecast.get("pv_forecast_has_confidence_band", False),
+            "pv_forecast_has_confidence_band": pv_forecast.get(
+                "pv_forecast_has_confidence_band", False
+            ),
             "pv_forecast_retrieved_at": pv_forecast.get("pv_forecast_retrieved_at"),
             "pv_forecast_evaluated_at": now.isoformat(),
             "pv_forecast_verified_count": verified_forecast_count,
