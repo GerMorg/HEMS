@@ -3,6 +3,7 @@
 import asyncio
 import importlib
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,11 +13,20 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
+from custom_components.home_energy_manager.coordinator import (
+    _max_age_for_role,
+    _normalise_value,
+    _read_numeric_state,
+)
 from custom_components.home_energy_manager.config_flow import (
     HEMSOptionsFlow,
     normalise_options,
 )
-from custom_components.home_energy_manager.const import VERSION
+from custom_components.home_energy_manager.const import (
+    CONF_BATTERY_POWER_MAX_AGE_SECONDS,
+    ROLE_BATTERY_POWER,
+    VERSION,
+)
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
 
@@ -139,15 +149,58 @@ def test_manifest_and_translations_are_valid_json() -> None:
         assert "house_load_includes_ev_charger" in options["behavior"]["data"]
         assert "house_load_include_battery_flow" in options["behavior"]["data"]
         assert "battery_power_sign" in options["behavior"]["data"]
+        assert "battery_power_max_age_seconds" in options["behavior"]["data"]
         assert "ev_charging_power_sign" in options["behavior"]["data"]
         assert "auto_discover_entities" in options["entities"]["data"]
         assert "discovered_summary" in options["entities"]["description"]
         assert {
             "power_sensor_max_age_seconds",
+            "battery_power_max_age_seconds",
             "soc_sensor_max_age_seconds",
             "forecast_sensor_max_age_seconds",
             "max_power_sanity_kw",
         } <= options["behavior"]["data"].keys()
+
+
+
+def test_battery_power_sensor_uses_independent_freshness_limit() -> None:
+    """Accept slower battery telemetry while retaining strict age diagnostics."""
+    now = datetime.now(UTC)
+    reported_at = now - timedelta(seconds=300)
+    state = SimpleNamespace(
+        state="1.25",
+        attributes={"unit_of_measurement": "kW", "friendly_name": "Battery power"},
+        last_reported=reported_at,
+    )
+    hass = SimpleNamespace(
+        states=SimpleNamespace(get=lambda entity_id: state if entity_id == "sensor.battery" else None)
+    )
+
+    assert _max_age_for_role(
+        ROLE_BATTERY_POWER,
+        {"power_sensor_max_age_seconds": 120},
+    ) == 900
+    assert _max_age_for_role(
+        ROLE_BATTERY_POWER,
+        {"power_sensor_max_age_seconds": 120, CONF_BATTERY_POWER_MAX_AGE_SECONDS: 600},
+    ) == 600
+
+    value, unit, age, status, _ = _read_numeric_state(
+        hass, "sensor.battery", now, max_age_seconds=120
+    )
+    assert status == "stale"
+    assert value == 1.25
+    assert unit == "kW"
+    assert age == 300
+
+    value, unit, age, status, _ = _read_numeric_state(
+        hass, "sensor.battery", now, max_age_seconds=900
+    )
+    assert status == "ok"
+    assert age == 300
+    assert _normalise_value(
+        ROLE_BATTERY_POWER, value, unit, max_power_w=100_000
+    ) == (1250.0, "ok")
 
 
 def test_option_normalisation_removes_retired_and_duplicate_settings() -> None:
@@ -174,6 +227,7 @@ def test_option_normalisation_removes_retired_and_duplicate_settings() -> None:
     assert "export_price_eur_kwh" not in options
     assert "capacity_price_eur_kw_month" not in options
     assert options["house_load_includes_ev_charger"] is False
+    assert options[CONF_BATTERY_POWER_MAX_AGE_SECONDS] == 900
 
 
 def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> None:
@@ -183,6 +237,7 @@ def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> 
             "grid_power_entity": "sensor.legacy_grid",
             "power_sensor_max_age_seconds": 999999,
             "soc_sensor_max_age_seconds": -1,
+            "battery_power_max_age_seconds": 999999,
             "max_power_sanity_kw": float("nan"),
             "pv_array_1_kwp": "not-a-number",
             "mode": "automatic",
@@ -192,6 +247,7 @@ def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> 
     assert options["grid_power_entity"] == "sensor.legacy_grid"
     assert options["power_sensor_max_age_seconds"] == 3600
     assert options["soc_sensor_max_age_seconds"] == 60
+    assert options[CONF_BATTERY_POWER_MAX_AGE_SECONDS] == 3600
     assert options["max_power_sanity_kw"] == 100.0
     assert options["pv_array_1_kwp"] == 0.0
     assert options["mode"] == "monitor"
@@ -298,6 +354,7 @@ def test_behavior_form_only_shows_relevant_grid_and_optional_sensor_settings() -
         assert "grid_export_power_sign" in separate
         assert "grid_power_sign" not in separate
         assert "battery_power_sign" not in separate
+        assert "battery_power_max_age_seconds" not in separate
         assert "ev_charging_power_sign" not in separate
 
         legacy = await build_form({"grid_power_entity": "sensor.grid"})
@@ -312,6 +369,7 @@ def test_behavior_form_only_shows_relevant_grid_and_optional_sensor_settings() -
             }
         )
         assert "battery_power_sign" in optional_sensors
+        assert "battery_power_max_age_seconds" in optional_sensors
         assert "house_load_include_battery_flow" in optional_sensors
         assert "ev_charging_power_sign" in optional_sensors
         assert "house_load_includes_ev_charger" in optional_sensors
