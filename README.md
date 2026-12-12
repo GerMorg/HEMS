@@ -12,7 +12,7 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 > - A data-driven household-load profile using 15-minute time slots, recency weighting, confidence and warm-up status.
 > - Two configurable PV array planes, installation coordinates, tilt/azimuth, system losses, module temperature coefficient, NOCT and inverter AC clipping.
 > - Active Helios/GeoSphere PV forecast runtime, separate from optional mapped forecast sensors, with source, coverage, provenance, next-hour output and available confidence bands.
-- Direct GeoSphere Austria C-LAEF weather ingestion with an ensemble-median model and deterministic fallback; optional Helios Forecast integration when its service is installed.
+> - Direct GeoSphere Austria C-LAEF weather ingestion with an ensemble-median model and deterministic fallback; optional Helios Forecast integration when its service is installed.
 > - Fixed-lead PV forecast verification against locally measured PV power, with source/horizon MAE, RMSE, bias and WAPE metrics once sufficient samples exist.
 > - Explicit per-entity mapping, opt-in discovery, independent flow directions, configurable freshness and plausibility limits, and runtime health diagnostics.
 > - Independent battery-power freshness (default 15 minutes) for slower Fronius battery telemetry, with source status, unit and age exposed on the battery entities.
