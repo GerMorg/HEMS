@@ -20,6 +20,8 @@ from custom_components.home_energy_manager.config_flow import (
 )
 from custom_components.home_energy_manager.const import (
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
+    CONF_LATITUDE,
+    CONF_LONGITUDE,
     ROLE_BATTERY_POWER,
     VERSION,
 )
@@ -270,6 +272,72 @@ def test_option_normalisation_accepts_austrian_state_and_optional_calendar() -> 
 
     invalid = normalise_options({"austrian_state": "not-a-state"})
     assert invalid["austrian_state"] == "unknown"
+
+
+def test_option_normalisation_preserves_optional_pv_coordinates() -> None:
+    """Keep manually entered PV coordinates and avoid inventing a 0,0 default."""
+    options = normalise_options(
+        {
+            CONF_LATITUDE: 47.691234,
+            CONF_LONGITUDE: 16.071234,
+        }
+    )
+    assert options[CONF_LATITUDE] == 47.691234
+    assert options[CONF_LONGITUDE] == 16.071234
+
+    # Before the forecast form is submitted, HA coordinates remain the fallback.
+    without_coordinates = normalise_options({})
+    assert CONF_LATITUDE not in without_coordinates
+    assert CONF_LONGITUDE not in without_coordinates
+
+    # Invalid coordinates are discarded instead of silently clamped to another place.
+    invalid = normalise_options(
+        {CONF_LATITUDE: "nan", CONF_LONGITUDE: 200.0}
+    )
+    assert CONF_LATITUDE not in invalid
+    assert CONF_LONGITUDE not in invalid
+
+
+def test_pv_coordinates_survive_complete_options_submission_and_reopen() -> None:
+    """Exercise the complete forecast -> economics save -> reopen sequence."""
+    async def submit_and_reopen() -> None:
+        latitude = 47.691234
+        longitude = 16.071234
+        flow = HEMSOptionsFlow()
+        flow.flow_id = "coordinate-save-flow"
+        flow.handler = "test-entry"
+        flow.context = {}
+        flow.hass = SimpleNamespace(
+            config=SimpleNamespace(latitude=48.0, longitude=17.0)
+        )
+        flow._options = {}
+
+        economics_form = await flow.async_step_forecast(
+            user_input={
+                CONF_LATITUDE: latitude,
+                CONF_LONGITUDE: longitude,
+            }
+        )
+        assert economics_form["type"] is FlowResultType.FORM
+        assert economics_form["step_id"] == "economics"
+
+        result = await flow.async_step_economics(user_input={})
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["data"][CONF_LATITUDE] == latitude
+        assert result["data"][CONF_LONGITUDE] == longitude
+
+        # Home Assistant supplies the saved options on the next options-flow run.
+        flow._options = dict(result["data"])
+        reopened = await flow.async_step_forecast()
+        serialized = probatio.to_field_list(
+            reopened["data_schema"],
+            custom_serializer=cv.custom_serializer,
+        )
+        encoded = json.dumps(serialized)
+        assert str(latitude) in encoded
+        assert str(longitude) in encoded
+
+    asyncio.run(submit_and_reopen())
 
 
 def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> None:

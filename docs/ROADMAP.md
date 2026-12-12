@@ -1,3 +1,11 @@
+## v0.4.8 — Preserve PV installation coordinates
+
+- [x] Keep latitude and longitude in the allowed persisted options instead of dropping them during normalization.
+- [x] Preserve coordinates as optional until the PV forecast step is submitted, allowing Home Assistant's configured location to remain the initial fallback.
+- [x] Validate finite WGS84 coordinate values without silently manufacturing 0,0 or clamping invalid input to another location.
+- [x] Add full-flow regression coverage for forecast submission, final save and reopening the forecast options.
+- [x] Keep the weather coverage check unchanged; coordinates must be corrected, not the GeoSphere coverage bounds.
+
 ## v0.4.7 — Austrian school-break learning and GeoSphere observability
 
 - [x] Add rule-based school-break classification for Austrian autumn, Christmas, semester, Easter and summer periods, with state-specific summer and semester groups.
