@@ -236,6 +236,60 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         icon="mdi:check-decagram",
     ),
     HEMSSensorDescription(
+        key="shadow_energy_plan_status",
+        name="HEMS 24-hour economic plan status",
+        icon="mdi:calendar-clock",
+    ),
+    HEMSSensorDescription(
+        key="shadow_energy_cost_baseline_eur",
+        name="HEMS baseline 24-hour energy cost",
+        icon="mdi:cash-minus",
+        native_unit_of_measurement="€",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="shadow_energy_cost_optimized_eur",
+        name="HEMS planned 24-hour total cost including battery wear",
+        icon="mdi:cash-check",
+        native_unit_of_measurement="€",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="shadow_energy_cost_savings_eur",
+        name="HEMS estimated 24-hour cost difference",
+        icon="mdi:cash-plus",
+        native_unit_of_measurement="€",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="shadow_battery_charge_energy_kwh",
+        name="HEMS planned battery charge energy",
+        icon="mdi:battery-arrow-up",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="shadow_battery_discharge_energy_kwh",
+        name="HEMS planned battery discharge energy",
+        icon="mdi:battery-arrow-down",
+        native_unit_of_measurement="kWh",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="shadow_energy_peak_grid_import_kw",
+        name="HEMS planned peak grid import",
+        icon="mdi:transmission-tower-import",
+        native_unit_of_measurement="kW",
+        suggested_display_precision=2,
+    ),
+    HEMSSensorDescription(
+        key="shadow_battery_terminal_soc_pct",
+        name="HEMS planned ending battery state of charge",
+        icon="mdi:battery-check",
+        native_unit_of_measurement=PERCENTAGE,
+        suggested_display_precision=1,
+    ),
+    HEMSSensorDescription(
         key="current_quarter_import_kw",
         name="HEMS estimated quarter-hour average grid import",
         icon="mdi:chart-line",
@@ -450,6 +504,27 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "note": (
                     "Calculated by HEMS from the selected forecast source and the "
                     "configured PV geometry. Missing coverage remains unknown."
+                ),
+            }
+        if key in {
+            "shadow_energy_plan_status",
+            "shadow_energy_cost_baseline_eur",
+            "shadow_energy_cost_optimized_eur",
+            "shadow_energy_cost_savings_eur",
+            "shadow_battery_charge_energy_kwh",
+            "shadow_battery_discharge_energy_kwh",
+            "shadow_energy_peak_grid_import_kw",
+            "shadow_battery_terminal_soc_pct",
+        }:
+            return {
+                "plan": data.get("shadow_energy_plan", {}),
+                "plan_reason": data.get("shadow_energy_plan_reason"),
+                "operating_mode": data.get("mode"),
+                "read_only": True,
+                "time_horizon_hours": 24,
+                "schedule_resolution_minutes": 15,
+                "hourly_schedule": data.get("shadow_energy_plan", {}).get(
+                    "hourly_schedule", []
                 ),
             }
         if key == "pv_forecast_verified_count":
