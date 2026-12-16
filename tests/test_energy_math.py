@@ -88,7 +88,7 @@ def test_house_load_does_not_assume_missing_inputs_are_zero() -> None:
     assert (
         derive_house_load_power_w(
             inverter_power_w=4200,
-            projected_quarter_import_kw=None,
+            grid_import_power_w=None,
             grid_export_power_w=300,
         )
         is None
