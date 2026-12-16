@@ -16,13 +16,12 @@ from .const import (
     PROFILE_RETENTION_DAYS,
     STORAGE_VERSION,
 )
-from .hem_core.energy import average_power_kw, quarter_hour_start
+from .hem_core.energy import quarter_hour_start
 from .hem_core.forecast_metrics import (
     calculate_pv_forecast_metrics,
     verify_pv_forecast_snapshots,
 )
 
-MIN_INTERVAL_COVERAGE_SECONDS = 720
 MAX_SAMPLE_GAP_SECONDS = 120
 MIN_PROFILE_SAMPLES = 2
 MIN_PROFILE_COVERAGE_SECONDS = 240
@@ -100,7 +99,12 @@ class EnergyHistory:
             else []
         )
         current = stored.get("current_interval")
-        self.current_interval = current if isinstance(current, dict) else None
+        self.current_interval = (
+            current
+            if isinstance(current, dict)
+            and current.get("aggregation_method") == "time_weighted_v1"
+            else None
+        )
 
         now = datetime.now(UTC)
         cutoff_month = (now - timedelta(days=PROFILE_RETENTION_DAYS)).strftime("%Y-%m")
@@ -183,69 +187,178 @@ class EnergyHistory:
         self._trim()
 
     def record_grid_sample(self, timestamp: datetime, import_power_w: float) -> None:
-        """Accumulate live samples into exact UTC quarter-hour import buckets."""
+        """Integrate valid grid-import samples over their actual elapsed time."""
+        power_w = _valid_power(import_power_w)
+        if power_w is None:
+            return
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=UTC)
         sample_ts = timestamp.timestamp()
         bucket = quarter_hour_start(timestamp)
         current = self.current_interval
-        if current is None or int(current.get("start", -1)) != bucket:
-            self._finalize_current_interval()
+
+        if (
+            current is None
+            or current.get("aggregation_method") != "time_weighted_v1"
+            or int(current.get("start", -1)) != bucket
+        ):
+            if current is not None and current.get("aggregation_method") == "time_weighted_v1":
+                self._finalize_current_interval()
             self.current_interval = {
+                "aggregation_method": "time_weighted_v1",
                 "start": bucket,
-                "sum_w": 0.0,
-                "sample_count": 0,
+                "energy_ws": 0.0,
+                "sample_count": 1,
                 "first_sample": sample_ts,
+                "first_power_w": power_w,
                 "last_sample": sample_ts,
+                "last_power_w": power_w,
                 "max_sample_gap": 0.0,
+                "has_gap": False,
             }
-        assert self.current_interval is not None
-        last_sample = float(self.current_interval.get("last_sample", sample_ts))
-        self.current_interval["max_sample_gap"] = max(
-            float(self.current_interval.get("max_sample_gap", 0.0)),
-            max(0.0, sample_ts - last_sample),
+            return
+
+        last_ts = float(current.get("last_sample", sample_ts))
+        gap_seconds = sample_ts - last_ts
+        if gap_seconds <= 0:
+            return
+
+        current["max_sample_gap"] = max(
+            float(current.get("max_sample_gap", 0.0)), gap_seconds
         )
-        self.current_interval["last_sample"] = sample_ts
-        self.current_interval["sum_w"] = float(self.current_interval["sum_w"]) + max(
-            0.0, import_power_w
-        )
-        self.current_interval["sample_count"] = int(self.current_interval["sample_count"]) + 1
+        if gap_seconds > MAX_SAMPLE_GAP_SECONDS:
+            current["has_gap"] = True
+        else:
+            previous_power_w = float(current.get("last_power_w", power_w))
+            current["energy_ws"] = float(current.get("energy_ws", 0.0)) + (
+                (previous_power_w + power_w) * 0.5 * gap_seconds
+            )
+
+        current["last_sample"] = sample_ts
+        current["last_power_w"] = power_w
+        current["sample_count"] = int(current.get("sample_count", 0)) + 1
 
     def _finalize_current_interval(self) -> None:
-        """Store only import intervals with sufficient coverage and no material data gap."""
+        """Store only complete, gap-free quarter-hours using time-weighted energy."""
         current = self.current_interval
         if current is None:
             return
-        count = int(current.get("sample_count", 0))
-        coverage = float(current.get("last_sample", 0)) - float(
-            current.get("first_sample", 0)
+
+        start = int(current.get("start", 0))
+        end = start + 900
+        first_sample = float(current.get("first_sample", start))
+        last_sample = float(current.get("last_sample", end))
+        first_gap = first_sample - start
+        last_gap = end - last_sample
+        sample_count = int(current.get("sample_count", 0))
+        valid_edges = (
+            0 <= first_gap <= MAX_SAMPLE_GAP_SECONDS
+            and 0 <= last_gap <= MAX_SAMPLE_GAP_SECONDS
         )
-        max_gap = float(current.get("max_sample_gap", 0))
+
         if (
-            count >= MIN_QUARTER_HOUR_SAMPLES
-            and coverage >= MIN_INTERVAL_COVERAGE_SECONDS
-            and max_gap <= MAX_SAMPLE_GAP_SECONDS
+            current.get("aggregation_method") == "time_weighted_v1"
+            and not current.get("has_gap", False)
+            and valid_edges
+            and sample_count >= MIN_QUARTER_HOUR_SAMPLES
         ):
-            average = average_power_kw(float(current.get("sum_w", 0.0)), count)
-            if average is not None:
-                start = datetime.fromtimestamp(int(current["start"]), UTC)
+            energy_ws = (
+                float(current.get("energy_ws", 0.0))
+                + float(current.get("first_power_w", 0.0)) * first_gap
+                + float(current.get("last_power_w", 0.0)) * last_gap
+            )
+            average_kw = energy_ws / 900 / 1000
+            if isfinite(average_kw) and average_kw >= 0:
                 self.intervals.append(
                     {
-                        "timestamp": start.isoformat(),
-                        "average_import_kw": round(average, 4),
-                        "sample_count": count,
-                        "coverage_seconds": round(coverage),
+                        "timestamp": datetime.fromtimestamp(start, UTC).isoformat(),
+                        "average_import_kw": round(average_kw, 4),
+                        "sample_count": sample_count,
+                        "coverage_seconds": 900,
+                        "aggregation_method": "time_weighted_v1",
                     }
                 )
         self.current_interval = None
         self._trim()
 
-    def current_average_kw(self) -> float | None:
-        """Return the average import power in the currently open quarter-hour."""
+    def current_quarter_metrics(self, now: datetime) -> dict[str, Any]:
+        """Return elapsed and projected quarter-hour import only with fresh, gap-free data."""
+        empty = {
+            "status": "warming_up",
+            "average_import_kw": None,
+            "projected_import_kw": None,
+            "elapsed_seconds": 0,
+            "coverage_pct": 0.0,
+            "sample_count": 0,
+            "last_sample_age_seconds": None,
+            "max_sample_gap_seconds": None,
+        }
         current = self.current_interval
-        if current is None:
-            return None
-        return average_power_kw(
-            float(current.get("sum_w", 0.0)), int(current.get("sample_count", 0))
+        if current is None or current.get("aggregation_method") != "time_weighted_v1":
+            return empty
+
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=UTC)
+        start = int(current.get("start", 0))
+        now_ts = now.timestamp()
+        elapsed = min(900.0, max(0.0, now_ts - start))
+        sample_count = int(current.get("sample_count", 0))
+        first_sample = float(current.get("first_sample", start))
+        last_sample = float(current.get("last_sample", now_ts))
+        first_gap = first_sample - start
+        last_age = now_ts - last_sample
+        max_gap = float(current.get("max_sample_gap", 0.0))
+
+        result = {
+            **empty,
+            "elapsed_seconds": round(elapsed),
+            "coverage_pct": round(elapsed / 900 * 100, 1),
+            "sample_count": sample_count,
+            "last_sample_age_seconds": round(last_age, 1) if last_age >= 0 else None,
+            "max_sample_gap_seconds": round(max_gap, 1),
+        }
+        if current.get("has_gap", False):
+            result["status"] = "data_gap"
+            return result
+        if (
+            first_gap < 0
+            or first_gap > MAX_SAMPLE_GAP_SECONDS
+            or last_age < 0
+            or last_age > MAX_SAMPLE_GAP_SECONDS
+        ):
+            result["status"] = "stale"
+            return result
+        if elapsed < 60 or sample_count < 3:
+            return result
+
+        energy_ws = (
+            float(current.get("energy_ws", 0.0))
+            + float(current.get("first_power_w", 0.0)) * first_gap
+            + float(current.get("last_power_w", 0.0)) * last_age
         )
+        average_kw = energy_ws / elapsed / 1000
+        projected_kw = (
+            energy_ws
+            + float(current.get("last_power_w", 0.0)) * max(0.0, 900 - elapsed)
+        ) / 900 / 1000
+        if not isfinite(average_kw) or not isfinite(projected_kw):
+            result["status"] = "invalid"
+            return result
+
+        result.update(
+            {
+                "status": "ready",
+                "average_import_kw": round(max(0.0, average_kw), 4),
+                "projected_import_kw": round(max(0.0, projected_kw), 4),
+                "coverage_pct": 100.0,
+            }
+        )
+        return result
+
+    def current_average_kw(self, now: datetime | None = None) -> float | None:
+        """Return the time-weighted mean import over the valid elapsed portion."""
+        metrics = self.current_quarter_metrics(now or datetime.now(UTC))
+        return metrics.get("average_import_kw")
 
     def add_learning_sample(self, sample: dict[str, Any]) -> None:
         """Add one raw five-minute sample and fold it into a compact quarter-hour."""
