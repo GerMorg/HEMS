@@ -317,6 +317,9 @@ class EnergyHistory:
             "last_sample_age_seconds": round(last_age, 1) if last_age >= 0 else None,
             "max_sample_gap_seconds": round(max_gap, 1),
         }
+        if now_ts >= start + 900:
+            result["status"] = "interval_elapsed"
+            return result
         if current.get("has_gap", False):
             result["status"] = "data_gap"
             return result
