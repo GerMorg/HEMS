@@ -117,9 +117,30 @@ def test_average_power_requires_samples() -> None:
 
 def test_monthly_peak_uses_only_requested_month() -> None:
     intervals = [
-        {"month_key": "2026-12", "average_import_kw": 8.2, "sample_count": 45},
-        {"month_key": "2026-12", "average_import_kw": 9.1, "sample_count": 60},
-        {"month_key": "2026-11", "average_import_kw": 12.0, "sample_count": 60},
+        {
+            "month_key": "2026-12",
+            "average_import_kw": 8.2,
+            "sample_count": 45,
+            "aggregation_method": "time_weighted_v1",
+        },
+        {
+            "month_key": "2026-12",
+            "average_import_kw": 9.1,
+            "sample_count": 60,
+            "aggregation_method": "time_weighted_v1",
+        },
+        {
+            "month_key": "2026-11",
+            "average_import_kw": 12.0,
+            "sample_count": 60,
+            "aggregation_method": "time_weighted_v1",
+        },
+        {
+            "month_key": "2026-12",
+            "average_import_kw": 99.0,
+            "sample_count": 60,
+            "aggregation_method": "sample_mean_legacy",
+        },
     ]
     assert monthly_peak_kw(intervals, "2026-12") == 9.1
 
@@ -151,3 +172,30 @@ def test_battery_support_requires_confirmed_backup_reserve() -> None:
         battery_soc_pct=90,
     )
     assert result["action"] == "battery_support_review"
+
+
+
+def test_peak_shaving_uses_projected_quarter_hour_mean_over_instantaneous_power() -> None:
+    result = shadow_peak_recommendation(
+        grid_import_power_w=4000,
+        ev_charging_power_w=5000,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        projected_quarter_import_kw=9.6,
+    )
+    assert result["action"] == "reduce_ev_candidate"
+    assert result["headroom_kw"] == 0.4
+
+
+def test_monthly_peak_ignores_legacy_unweighted_intervals() -> None:
+    assert monthly_peak_kw(
+        [
+            {
+                "month_key": "2026-12",
+                "average_import_kw": 12.0,
+                "sample_count": 60,
+                "aggregation_method": "sample_mean_legacy",
+            }
+        ],
+        "2026-12",
+    ) is None
