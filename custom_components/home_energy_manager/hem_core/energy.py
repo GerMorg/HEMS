@@ -139,25 +139,15 @@ def monthly_peak_kw(
 
 def shadow_peak_recommendation(
     *,
-    grid_import_power_w: float | None,
+    projected_quarter_import_kw: float | None,
     ev_charging_power_w: float | None,
     grid_limit_kw: float,
     safety_margin_pct: float = 10.0,
     battery_soc_pct: float | None = None,
     backup_reserve_pct: float | None = None,
-    projected_quarter_import_kw: float | None = None,
 ) -> dict[str, str | float | None]:
-    """Suggest conservative actions from the projected 15-minute grid-import mean.
-
-    The instantaneous meter remains a compatibility fallback for callers that
-    do not yet provide a quarter-hour projection. HEMS itself passes the
-    time-weighted projection and deliberately supplies no instantaneous fallback.
-    """
-    if projected_quarter_import_kw is not None:
-        import_kw = float(projected_quarter_import_kw)
-    elif grid_import_power_w is not None:
-        import_kw = max(0.0, float(grid_import_power_w)) / 1000
-    else:
+    """Describe a conservative candidate from the projected 15-minute mean only."""
+    if projected_quarter_import_kw is None:
         return {
             "action": "insufficient_data",
             "reason": (
@@ -166,6 +156,7 @@ def shadow_peak_recommendation(
             "headroom_kw": None,
         }
 
+    import_kw = float(projected_quarter_import_kw)
     if not isfinite(import_kw) or import_kw < 0:
         return {
             "action": "insufficient_data",
