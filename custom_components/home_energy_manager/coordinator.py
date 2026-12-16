@@ -1162,7 +1162,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "current_quarter_import_kw": quarter_import_metrics.get("average_import_kw"),
             "projected_quarter_import_kw": projected_quarter_import_kw,
             "quarter_import_status": quarter_import_metrics.get("status"),
-            "quarter_import_coverage_pct": quarter_import_metrics.get("coverage_pct"),
+            "quarter_import_elapsed_pct": quarter_import_metrics.get("interval_elapsed_pct"),
             "quarter_import_elapsed_seconds": quarter_import_metrics.get("elapsed_seconds"),
             "quarter_import_headroom_kw": quarter_import_headroom_kw,
             "quarter_import_sample_count": quarter_import_metrics.get("sample_count"),
