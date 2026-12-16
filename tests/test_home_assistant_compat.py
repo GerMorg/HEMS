@@ -14,6 +14,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
+from custom_components.home_energy_manager.button import HEMSRediscoverButton
 from custom_components.home_energy_manager.config_flow import (
     HEMSOptionsFlow,
     normalise_options,
@@ -624,6 +625,21 @@ def test_sensor_cleanup_removes_only_retired_or_unconfigured_hems_entities(
         "sensor.hems_battery_charge_power",
         "sensor.hems_ev_soc",
     ]
+
+
+def test_rediscover_button_reloads_entry_to_rebuild_optional_entities() -> None:
+    async def exercise() -> None:
+        config_entries = SimpleNamespace(async_reload=AsyncMock(return_value=True))
+        button = SimpleNamespace(
+            hass=SimpleNamespace(config_entries=config_entries),
+            _entry=SimpleNamespace(entry_id="entry123"),
+        )
+
+        await HEMSRediscoverButton.async_press(button)
+
+        config_entries.async_reload.assert_awaited_once_with("entry123")
+
+    asyncio.run(exercise())
 
 
 def test_forecast_refresh_is_scheduled_without_waiting_for_provider() -> None:
