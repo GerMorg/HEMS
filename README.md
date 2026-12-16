@@ -4,21 +4,23 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.4.8 alpha / read-only**
+> **Current status — v0.5.0 alpha / read-only**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus inverter AC production power; household demand is derived from the energy balance. A legacy signed grid sensor remains a fallback.
-> - Centralized data collection, 45-day raw measurement history, two-year compact quarter-hour consumption profiles and quarter-hour grid-import estimates.
+> - Centralized data collection, 45-day raw measurement history, two-year compact quarter-hour consumption profiles and time-weighted grid-import intervals.
 > - Calendar- and season-aware household-load forecasts: 15-minute steps for 24 hours, hourly energy estimates for 72 hours and daily estimates for the next seven days, with confidence/support diagnostics.
 > - Two configurable PV array planes, installation coordinates, tilt/azimuth, system losses, module temperature coefficient, NOCT and inverter AC clipping.
 > - Active Helios/GeoSphere PV forecast runtime, separate from optional mapped forecast sensors, with source, coverage, provenance, a 24-hour quarter-hour profile and available confidence bands.
 > - Opt-in 24-hour Shadow battery planning using a deterministic dynamic-programming optimizer, 96 quarter-hour steps, explicit tariff/battery assumptions, reserve and efficiency limits, and battery wear cost.
 > - Direct GeoSphere Austria C-LAEF v2 weather ingestion with ensemble-median and deterministic fallback; the last successful weather response is retained for up to nine hours after a transient outage, with specific errors exposed in PV forecast diagnostics. Optional Helios Forecast remains supported.
 > - Fixed-lead PV forecast verification against locally measured PV power, with source/horizon MAE, RMSE, bias and WAPE metrics once sufficient samples exist.
-> - Explicit per-entity mapping, opt-in discovery, independent flow directions, configurable freshness and plausibility limits, and runtime health diagnostics.
+> - Explicit per-entity mapping, opt-in discovery, independent flow directions, configurable freshness and plausibility limits, and grouped runtime diagnostics. Optional source sensors are created only when mapped.
 > - Independent battery-power freshness (default 15 minutes) for slower Fronius battery telemetry, with source status, unit and age exposed on the battery entities.
 > - Austrian statutory public holidays, regional patron/school-free days, standard state-specific school breaks (autumn, Christmas, semester, Easter, Pentecost and summer), bridge days and an optional read-only Home Assistant calendar for local exceptions or household absences.
-> - **No device control is enabled.** Fronius, go-e and Volkswagen entities are read-only inputs.
+> - Time-weighted 15-minute grid-import metering: trapezoidal integration between samples, conservative rejection after material gaps, a live mean-to-date and a projected quarter-hour mean for Shadow peak-shaving recommendations.
+- Lean sensor inventory: core measurements, key forecasts and outcome metrics remain separate entities; intermediate values are grouped as attributes and retired HEMS entity IDs are removed safely.
+- **No device control is enabled.** Fronius, go-e and Volkswagen entities are read-only inputs.
 
 ## Design principles
 
@@ -94,11 +96,11 @@ The model currently assumes constant import/export prices across the 24-hour hor
 - **Shadow:** additionally calculate non-binding peak-shaving recommendations.
 - **Automatic control:** not implemented; all current releases are read-only.
 
-The current quarter-hour figure is a live estimate based on fresh, validated HEMS sensor samples. Completed intervals are retained for HEMS-observed peak tracking only when sample coverage is sufficient and there is no material sampling gap. This avoids treating a partial interval after a restart as a valid HEMS interval. It is not an official DSO billing value: the monthly maximum may have occurred before HEMS was installed, and legally relevant settlement values must come from the network operator's smart-meter data.
+HEMS now time-integrates grid-import power between samples using trapezoidal interpolation. It publishes the measured mean-to-date and, separately, a projected quarter-hour mean that assumes the latest fresh reading continues until the interval ends. Both are withheld when data are stale or a material gap is detected. Completed quarter-hours are stored only when the interval is fully covered by fresh samples; legacy sample-count averages remain in storage but are excluded from the new monthly peak. These are HEMS estimates, not official DSO billing values: the monthly maximum may have occurred before HEMS was installed, and legally relevant settlement values must come from the network operator's smart-meter data.
 
 ## Entities
 
-HEMS creates a single Home Assistant device containing net grid power, separate grid import/export power, inverter production, calculated household load, battery and vehicle measurements; mapped external PV forecasts and separate HEMS-calculated today/tomorrow forecasts; next-hour PV output, 24-hour profile coverage, provenance and available Helios confidence bands; current quarter-hour average and HEMS-observed monthly peak; learned household-load forecasts and confidence; the 24-hour Shadow economic plan status, baseline/optimized costs, estimated cost difference, battery throughput, ending SoC and peak import; forecast verification metrics; setup status; operating mode; and maintenance controls.
+HEMS keeps a compact set of core measurement, forecast and planning entities: grid import/export/net power, PV and household load, configured battery/EV measurements, PV today/tomorrow and next-hour forecasts, current and projected quarter-hour import, observed monthly peak, next-hour learned demand and total-load energy outlooks, plus the optional Shadow cost difference. Forecast provenance, learning confidence/support, optimizer details, mapping health and source diagnostics are attributes on four diagnostic/status entities rather than dozens of standalone sensors. Battery/EV/forecast-source entities are created only when their inputs are mapped; optional entities that are no longer configured and explicitly retired HEMS entity IDs are removed from the entity registry on setup. The current sensor catalogue contains at most 27 descriptions, with fewer entities for installations that do not use every optional source.
 
 ## Data retention and privacy
 
