@@ -284,3 +284,17 @@ def test_legacy_in_progress_grid_interval_is_dropped_without_losing_history(monk
         assert history.load_profiles == [profile]
 
     asyncio.run(exercise())
+
+
+
+def test_current_quarter_projection_expires_at_quarter_boundary() -> None:
+    history = _history()
+    start = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    for offset, power in ((0, 1000), (15, 1500), (30, 2000), (885, 3000)):
+        history.record_grid_sample(start + timedelta(seconds=offset), power)
+
+    metrics = history.current_quarter_metrics(start + timedelta(seconds=900))
+
+    assert metrics["status"] == "interval_elapsed"
+    assert metrics["average_import_kw"] is None
+    assert metrics["projected_import_kw"] is None
