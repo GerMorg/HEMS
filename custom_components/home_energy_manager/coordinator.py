@@ -1030,7 +1030,6 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             self._last_shadow_dispatch_calculation = now.timestamp()
         recommendation = (
             shadow_peak_recommendation(
-                grid_import_power_w=None,
                 ev_charging_power_w=ev_charging_w,
                 grid_limit_kw=grid_limit,
                 safety_margin_pct=margin,
