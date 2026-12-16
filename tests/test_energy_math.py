@@ -157,7 +157,7 @@ def test_shadow_mode_suggests_ev_reduction_inside_margin() -> None:
 
 def test_shadow_mode_never_treats_missing_meter_as_zero() -> None:
     result = shadow_peak_recommendation(
-        grid_import_power_w=None,
+        projected_quarter_import_kw=None,
         ev_charging_power_w=5000,
         grid_limit_kw=10,
     )
