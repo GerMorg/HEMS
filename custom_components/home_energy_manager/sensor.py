@@ -197,7 +197,6 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         icon="mdi:chart-line",
         native_unit_of_measurement="kW",
         suggested_display_precision=3,
-        state_class=SensorStateClass.MEASUREMENT,
     ),
     HEMSSensorDescription(
         key="projected_quarter_import_kw",
@@ -205,7 +204,6 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         icon="mdi:chart-timeline-variant",
         native_unit_of_measurement="kW",
         suggested_display_precision=3,
-        state_class=SensorStateClass.MEASUREMENT,
     ),
     HEMSSensorDescription(
         key="monthly_peak_import_kw",
@@ -213,7 +211,6 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         icon="mdi:chart-bell-curve",
         native_unit_of_measurement="kW",
         suggested_display_precision=3,
-        state_class=SensorStateClass.MEASUREMENT,
     ),
     HEMSSensorDescription(
         key="learned_house_load_next_hour_w",
@@ -513,6 +510,7 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "battery_discharge_energy_kwh": plan.get("battery_discharge_energy_kwh"),
                 "projected_peak_import_kw": plan.get("peak_grid_import_kw"),
                 "terminal_soc_pct": plan.get("battery_soc_end_pct"),
+                "hourly_schedule": plan.get("hourly_schedule", []),
                 "model_limitations": plan.get("model_limitations", []),
             }
 
