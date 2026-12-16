@@ -96,7 +96,7 @@ The model currently assumes constant import/export prices across the 24-hour hor
 - **Shadow:** additionally calculate non-binding peak-shaving recommendations.
 - **Automatic control:** not implemented; all current releases are read-only.
 
-HEMS now time-integrates grid-import power between samples using trapezoidal interpolation. It publishes the measured mean-to-date and, separately, a projected quarter-hour mean that assumes the latest fresh reading continues until the interval ends. Both are withheld when data are stale or a material gap is detected. Completed quarter-hours are stored only when the interval is fully covered by fresh samples; legacy sample-count averages remain in storage but are excluded from the new monthly peak. These are HEMS estimates, not official DSO billing values: the monthly maximum may have occurred before HEMS was installed, and legally relevant settlement values must come from the network operator's smart-meter data.
+HEMS now time-integrates grid-import power between samples using trapezoidal interpolation. It publishes the measured mean-to-date and, separately, a projected quarter-hour mean that assumes the latest fresh reading continues until the interval ends. Both are withheld when data are stale or a material gap is detected. Completed quarter-hours are stored only when the interval is sufficiently covered by fresh samples (no sample or edge gap exceeds 120 seconds); legacy sample-count averages remain in storage but are excluded from the new monthly peak. These are HEMS estimates, not official DSO billing values: the monthly maximum may have occurred before HEMS was installed, and legally relevant settlement values must come from the network operator's smart-meter data.
 
 ## Entities
 
