@@ -346,13 +346,29 @@ def _active_sensor_descriptions(
     return tuple(active)
 
 
-def _cleanup_retired_sensor_entities(hass: HomeAssistant, entry: ConfigEntry) -> int:
-    """Remove only exact, known-retired HEMS sensor IDs for this config entry."""
+_OPTIONAL_SENSOR_KEYS = frozenset(
+    {
+        *_OPTIONAL_SENSOR_ROLES,
+        "house_base_load_power_w",
+        "shadow_energy_plan_status",
+        "shadow_energy_cost_savings_eur",
+    }
+)
+
+
+def _cleanup_unneeded_sensor_entities(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    coordinator: HEMSCoordinator,
+) -> int:
+    """Remove exact retired or currently unconfigured optional HEMS sensor IDs."""
     registry = er.async_get(hass)
-    retired_ids = {f"{entry.entry_id}_{key}" for key in RETIRED_SENSOR_KEYS}
+    active_keys = {item.key for item in _active_sensor_descriptions(coordinator)}
+    removable_keys = RETIRED_SENSOR_KEYS | (_OPTIONAL_SENSOR_KEYS - active_keys)
+    removable_ids = {f"{entry.entry_id}_{key}" for key in removable_keys}
     removed = 0
     for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if entity.domain == "sensor" and entity.unique_id in retired_ids:
+        if entity.domain == "sensor" and entity.unique_id in removable_ids:
             registry.async_remove(entity.entity_id)
             removed += 1
     return removed
@@ -365,7 +381,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up core sensors and only the optional measurements actually in use."""
     coordinator: HEMSCoordinator = hass.data[DOMAIN][entry.entry_id]
-    _cleanup_retired_sensor_entities(hass, entry)
+    _cleanup_unneeded_sensor_entities(hass, entry, coordinator)
     async_add_entities(
         HEMSSensor(coordinator, entry, description)
         for description in _active_sensor_descriptions(coordinator)
@@ -479,7 +495,6 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "next_hour_p90_w": data.get("learned_house_load_next_hour_p90_w"),
                 "base_load_72h_kwh": data.get("learned_house_load_next_72h_kwh"),
                 "base_load_7d_kwh": data.get("learned_house_load_next_7d_kwh"),
-                "total_load_24h_profile": data.get("learning_total_load_profile_24h", []),
                 "method": "Calendar- and season-aware recency-weighted quarter-hour analogues",
                 "history_retention_days": 730,
             }
