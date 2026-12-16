@@ -524,7 +524,7 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "reference_limit_kw": data.get("grid_limit_kw"),
                 "headroom_kw": data.get("quarter_import_headroom_kw"),
                 "elapsed_seconds": data.get("quarter_import_elapsed_seconds"),
-                "coverage_pct": data.get("quarter_import_coverage_pct"),
+                "interval_elapsed_pct": data.get("quarter_import_elapsed_pct"),
                 "sample_count": data.get("quarter_import_sample_count"),
                 "last_sample_age_seconds": data.get("quarter_import_last_sample_age_seconds"),
                 "maximum_sample_gap_seconds": data.get("quarter_import_max_sample_gap_seconds"),
