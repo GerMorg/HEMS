@@ -288,7 +288,7 @@ class EnergyHistory:
             "average_import_kw": None,
             "projected_import_kw": None,
             "elapsed_seconds": 0,
-            "coverage_pct": 0.0,
+            "interval_elapsed_pct": 0.0,
             "sample_count": 0,
             "last_sample_age_seconds": None,
             "max_sample_gap_seconds": None,
@@ -312,7 +312,7 @@ class EnergyHistory:
         result = {
             **empty,
             "elapsed_seconds": round(elapsed),
-            "coverage_pct": round(elapsed / 900 * 100, 1),
+            "interval_elapsed_pct": round(elapsed / 900 * 100, 1),
             "sample_count": sample_count,
             "last_sample_age_seconds": round(last_age, 1) if last_age >= 0 else None,
             "max_sample_gap_seconds": round(max_gap, 1),
@@ -350,15 +350,9 @@ class EnergyHistory:
                 "status": "ready",
                 "average_import_kw": round(max(0.0, average_kw), 4),
                 "projected_import_kw": round(max(0.0, projected_kw), 4),
-                "coverage_pct": 100.0,
             }
         )
         return result
-
-    def current_average_kw(self, now: datetime | None = None) -> float | None:
-        """Return the time-weighted mean import over the valid elapsed portion."""
-        metrics = self.current_quarter_metrics(now or datetime.now(UTC))
-        return metrics.get("average_import_kw")
 
     def add_learning_sample(self, sample: dict[str, Any]) -> None:
         """Add one raw five-minute sample and fold it into a compact quarter-hour."""
