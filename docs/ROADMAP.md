@@ -1,3 +1,17 @@
+## v0.5.0 — Trustworthy quarter-hour metering and lean entities
+
+- [x] Replace sample-count averaging with time-weighted trapezoidal integration of grid import.
+- [x] Hold interval-edge readings only when the edge gap is at most 120 seconds; reject the whole interval after any larger sampling gap.
+- [x] Publish a mean-to-date and a separate end-of-interval projection; withhold both when measurements are stale or have a material gap.
+- [x] Base Shadow peak-shaving candidates on the projected 15-minute mean rather than instantaneous grid power.
+- [x] Mark new completed intervals with an aggregation version and exclude legacy unweighted means from the new monthly peak.
+- [x] Preserve existing raw measurements and learned profiles; discard only an incompatible in-progress legacy grid interval.
+- [x] Reduce the sensor catalogue from 61 to at most 27 descriptions; expose detailed diagnostics as attributes and create optional entities only for mapped sources.
+- [x] Remove only exact retired/unconfigured HEMS sensor IDs from the current config entry's entity registry.
+- [x] Add regression tests for irregular sample cadence, long gaps, stale data, projection, legacy peak exclusion and sensor cleanup.
+- [ ] Validate quarter-hour values against a full month of Fronius/DSO smart-meter readings before any live control.
+- [ ] Add actual peak-shaving control only after the control adapter and native fail-safe behavior are separately verified.
+
 ## v0.4.8 — Preserve PV installation coordinates
 
 - [x] Keep latitude and longitude in the allowed persisted options instead of dropping them during normalization.
