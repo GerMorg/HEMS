@@ -88,7 +88,7 @@ def test_house_load_does_not_assume_missing_inputs_are_zero() -> None:
     assert (
         derive_house_load_power_w(
             inverter_power_w=4200,
-            grid_import_power_w=None,
+            projected_quarter_import_kw=None,
             grid_export_power_w=300,
         )
         is None
@@ -147,7 +147,7 @@ def test_monthly_peak_uses_only_requested_month() -> None:
 
 def test_shadow_mode_suggests_ev_reduction_inside_margin() -> None:
     result = shadow_peak_recommendation(
-        grid_import_power_w=9300,
+        projected_quarter_import_kw=9.3,
         ev_charging_power_w=7000,
         grid_limit_kw=10,
         safety_margin_pct=10,
@@ -166,7 +166,7 @@ def test_shadow_mode_never_treats_missing_meter_as_zero() -> None:
 
 def test_battery_support_requires_confirmed_backup_reserve() -> None:
     result = shadow_peak_recommendation(
-        grid_import_power_w=10500,
+        projected_quarter_import_kw=10.5,
         ev_charging_power_w=0,
         grid_limit_kw=10,
         battery_soc_pct=90,
@@ -177,7 +177,6 @@ def test_battery_support_requires_confirmed_backup_reserve() -> None:
 
 def test_peak_shaving_uses_projected_quarter_hour_mean_over_instantaneous_power() -> None:
     result = shadow_peak_recommendation(
-        grid_import_power_w=4000,
         ev_charging_power_w=5000,
         grid_limit_kw=10,
         safety_margin_pct=10,
