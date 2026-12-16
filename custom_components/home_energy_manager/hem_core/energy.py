@@ -187,7 +187,10 @@ def shadow_peak_recommendation(
 
     if import_kw >= grid_limit_kw and ev_is_charging:
         action = "pause_ev_candidate"
-        reason = "The projected 15-minute grid import is at or above the configured reference limit."
+        reason = (
+            "The projected 15-minute grid import is at or above the configured "
+            "reference limit."
+        )
     elif import_kw >= warning_limit_kw and ev_is_charging:
         action = "reduce_ev_candidate"
         reason = (
