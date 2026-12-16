@@ -290,8 +290,8 @@ def test_legacy_in_progress_grid_interval_is_dropped_without_losing_history(monk
 def test_current_quarter_projection_expires_at_quarter_boundary() -> None:
     history = _history()
     start = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
-    for offset, power in ((0, 1000), (15, 1500), (30, 2000), (885, 3000)):
-        history.record_grid_sample(start + timedelta(seconds=offset), power)
+    for offset in range(0, 886, 15):
+        history.record_grid_sample(start + timedelta(seconds=offset), 3000)
 
     metrics = history.current_quarter_metrics(start + timedelta(seconds=900))
 
