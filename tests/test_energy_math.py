@@ -117,16 +117,37 @@ def test_average_power_requires_samples() -> None:
 
 def test_monthly_peak_uses_only_requested_month() -> None:
     intervals = [
-        {"month_key": "2026-12", "average_import_kw": 8.2, "sample_count": 45},
-        {"month_key": "2026-12", "average_import_kw": 9.1, "sample_count": 60},
-        {"month_key": "2026-11", "average_import_kw": 12.0, "sample_count": 60},
+        {
+            "month_key": "2026-12",
+            "average_import_kw": 8.2,
+            "sample_count": 45,
+            "aggregation_method": "time_weighted_v1",
+        },
+        {
+            "month_key": "2026-12",
+            "average_import_kw": 9.1,
+            "sample_count": 60,
+            "aggregation_method": "time_weighted_v1",
+        },
+        {
+            "month_key": "2026-11",
+            "average_import_kw": 12.0,
+            "sample_count": 60,
+            "aggregation_method": "time_weighted_v1",
+        },
+        {
+            "month_key": "2026-12",
+            "average_import_kw": 99.0,
+            "sample_count": 60,
+            "aggregation_method": "sample_mean_legacy",
+        },
     ]
     assert monthly_peak_kw(intervals, "2026-12") == 9.1
 
 
 def test_shadow_mode_suggests_ev_reduction_inside_margin() -> None:
     result = shadow_peak_recommendation(
-        grid_import_power_w=9300,
+        projected_quarter_import_kw=9.3,
         ev_charging_power_w=7000,
         grid_limit_kw=10,
         safety_margin_pct=10,
@@ -136,7 +157,7 @@ def test_shadow_mode_suggests_ev_reduction_inside_margin() -> None:
 
 def test_shadow_mode_never_treats_missing_meter_as_zero() -> None:
     result = shadow_peak_recommendation(
-        grid_import_power_w=None,
+        projected_quarter_import_kw=None,
         ev_charging_power_w=5000,
         grid_limit_kw=10,
     )
@@ -145,9 +166,35 @@ def test_shadow_mode_never_treats_missing_meter_as_zero() -> None:
 
 def test_battery_support_requires_confirmed_backup_reserve() -> None:
     result = shadow_peak_recommendation(
-        grid_import_power_w=10500,
+        projected_quarter_import_kw=10.5,
         ev_charging_power_w=0,
         grid_limit_kw=10,
         battery_soc_pct=90,
     )
     assert result["action"] == "battery_support_review"
+
+
+
+def test_peak_shaving_uses_projected_quarter_hour_mean_over_instantaneous_power() -> None:
+    result = shadow_peak_recommendation(
+        ev_charging_power_w=5000,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        projected_quarter_import_kw=9.6,
+    )
+    assert result["action"] == "reduce_ev_candidate"
+    assert result["headroom_kw"] == 0.4
+
+
+def test_monthly_peak_ignores_legacy_unweighted_intervals() -> None:
+    assert monthly_peak_kw(
+        [
+            {
+                "month_key": "2026-12",
+                "average_import_kw": 12.0,
+                "sample_count": 60,
+                "aggregation_method": "sample_mean_legacy",
+            }
+        ],
+        "2026-12",
+    ) is None

@@ -123,13 +123,14 @@ def average_power_kw(sum_w: float, samples: int) -> float | None:
 
 
 def monthly_peak_kw(
-    intervals: Iterable[dict[str, float | int]], month_key: str
+    intervals: Iterable[dict[str, float | int | str]], month_key: str
 ) -> float | None:
-    """Return the highest sufficiently sampled quarter-hour value for YYYY-MM."""
+    """Return the peak from verified time-weighted quarter-hour intervals only."""
     values = [
         float(item["average_import_kw"])
         for item in intervals
         if str(item.get("month_key", "")) == month_key
+        and item.get("aggregation_method") == "time_weighted_v1"
         and int(item.get("sample_count", 0)) > 0
         and isfinite(float(item["average_import_kw"]))
     ]
@@ -138,58 +139,77 @@ def monthly_peak_kw(
 
 def shadow_peak_recommendation(
     *,
-    grid_import_power_w: float | None,
+    projected_quarter_import_kw: float | None,
     ev_charging_power_w: float | None,
     grid_limit_kw: float,
     safety_margin_pct: float = 10.0,
     battery_soc_pct: float | None = None,
     backup_reserve_pct: float | None = None,
 ) -> dict[str, str | float | None]:
-    """Describe a conservative peak-shaving suggestion; never controls hardware."""
-    if grid_import_power_w is None:
+    """Describe a conservative candidate from the projected 15-minute mean only."""
+    if projected_quarter_import_kw is None:
         return {
             "action": "insufficient_data",
-            "reason": "No valid grid-import power measurement is mapped.",
+            "reason": (
+                "No valid time-weighted 15-minute grid-import estimate is available."
+            ),
             "headroom_kw": None,
         }
-    if grid_limit_kw <= 0:
+
+    import_kw = float(projected_quarter_import_kw)
+    if not isfinite(import_kw) or import_kw < 0:
+        return {
+            "action": "insufficient_data",
+            "reason": "The projected 15-minute grid-import value is invalid.",
+            "headroom_kw": None,
+        }
+    if grid_limit_kw <= 0 or not isfinite(float(grid_limit_kw)):
         return {
             "action": "not_configured",
             "reason": "The grid import reference limit must be greater than zero.",
             "headroom_kw": None,
         }
 
-    import_kw = max(0.0, grid_import_power_w) / 1000
     headroom_kw = grid_limit_kw - import_kw
-    warning_limit_kw = grid_limit_kw * (1 - max(0.0, min(50.0, safety_margin_pct)) / 100)
+    warning_limit_kw = grid_limit_kw * (
+        1 - max(0.0, min(50.0, safety_margin_pct)) / 100
+    )
     ev_is_charging = ev_charging_power_w is not None and ev_charging_power_w > 200
 
     if import_kw >= grid_limit_kw and ev_is_charging:
         action = "pause_ev_candidate"
-        reason = "Measured grid import is at or above the configured reference limit."
+        reason = (
+            "The projected 15-minute grid import is at or above the configured "
+            "reference limit."
+        )
     elif import_kw >= warning_limit_kw and ev_is_charging:
         action = "reduce_ev_candidate"
-        reason = "Grid import is inside the configured safety margin while the EV is charging."
+        reason = (
+            "The projected 15-minute grid import is inside the configured safety margin "
+            "while the EV is charging."
+        )
     elif import_kw >= grid_limit_kw:
         action = "battery_support_review"
         if battery_soc_pct is None:
-            reason = "Grid limit is reached; battery state of charge is not available."
+            reason = "The grid limit is projected to be reached; battery SoC is unavailable."
         elif backup_reserve_pct is None:
             reason = (
-                "Grid limit is reached; confirm the native Fronius backup reserve "
-                "before considering battery support."
+                "The grid limit is projected to be reached; confirm the native Fronius "
+                "backup reserve before considering battery support."
             )
         elif battery_soc_pct <= backup_reserve_pct:
             reason = (
-                "Grid limit is reached, but the battery is at or below its "
-                "configured backup reserve."
+                "The grid limit is projected to be reached, but the battery is at or "
+                "below its configured backup reserve."
             )
         else:
             action = "battery_support_candidate"
-            reason = "Battery support may be evaluated above the confirmed backup reserve."
+            reason = (
+                "Battery support may be evaluated above the confirmed backup reserve."
+            )
     else:
         action = "no_action"
-        reason = "No immediate peak-shaving action is indicated by the current measurement."
+        reason = "The projected 15-minute mean remains below the warning threshold."
 
     return {
         "action": action,

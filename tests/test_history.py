@@ -145,3 +145,156 @@ def test_month_partitioned_profiles_survive_restart_without_rewriting_raw_store(
         assert restored.load_profiles[0]["total_house_load_w"] == 1130.0
 
     asyncio.run(exercise())
+
+
+
+def test_grid_import_interval_uses_time_weighted_integration_and_projection() -> None:
+    history = _history()
+    start = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    offsets = [0, 15, 30, 45, 60, 75, 90, 105, 120, 210, 300, 390, 480, 570, 660, 750, 840, 885]
+    powers = [1000 + index * 250 for index in range(len(offsets))]
+
+    for offset, power in zip(offsets[:14], powers[:14], strict=True):
+        history.record_grid_sample(start + timedelta(seconds=offset), power)
+
+    elapsed_energy_ws = sum(
+        (powers[index] + powers[index + 1]) * 0.5 * (offsets[index + 1] - offsets[index])
+        for index in range(13)
+    ) + powers[13] * 30
+    metrics = history.current_quarter_metrics(start + timedelta(seconds=600))
+
+    assert metrics["status"] == "ready"
+    assert metrics["average_import_kw"] == round(elapsed_energy_ws / 600 / 1000, 4)
+    assert metrics["projected_import_kw"] == round(
+        (elapsed_energy_ws + powers[13] * 300) / 900 / 1000, 4
+    )
+    assert metrics["interval_elapsed_pct"] == 66.7
+
+    for offset, power in zip(offsets[14:], powers[14:], strict=True):
+        history.record_grid_sample(start + timedelta(seconds=offset), power)
+
+    full_energy_ws = sum(
+        (powers[index] + powers[index + 1]) * 0.5 * (offsets[index + 1] - offsets[index])
+        for index in range(len(offsets) - 1)
+    ) + powers[-1] * 15
+    history.record_grid_sample(start + timedelta(seconds=900), 2000)
+
+    assert len(history.intervals) == 1
+    interval = history.intervals[0]
+    assert interval["aggregation_method"] == "time_weighted_v1"
+    assert interval["coverage_seconds"] == 900
+    assert interval["sample_count"] == len(offsets)
+    assert interval["average_import_kw"] == round(full_energy_ws / 900 / 1000, 4)
+
+
+def test_grid_import_interval_is_rejected_after_a_material_sample_gap() -> None:
+    history = _history()
+    start = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    offsets = [*range(0, 301, 15), *range(480, 886, 15)]
+
+    for offset in offsets:
+        history.record_grid_sample(start + timedelta(seconds=offset), 2500)
+
+    history.record_grid_sample(start + timedelta(seconds=900), 2500)
+
+    assert history.intervals == []
+
+
+def test_current_quarter_projection_rejects_stale_grid_samples() -> None:
+    history = _history()
+    start = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    for offset, power in ((0, 1000), (15, 1500), (30, 2000)):
+        history.record_grid_sample(start + timedelta(seconds=offset), power)
+
+    metrics = history.current_quarter_metrics(start + timedelta(seconds=180))
+
+    assert metrics["status"] == "stale"
+    assert metrics["average_import_kw"] is None
+    assert metrics["projected_import_kw"] is None
+
+
+
+def test_legacy_in_progress_grid_interval_is_dropped_without_losing_history(monkeypatch) -> None:
+    from custom_components.home_energy_manager import history as history_module
+
+    now = datetime.now(UTC)
+    profile_time = now - timedelta(minutes=15)
+    month_key = profile_time.strftime("%Y-%m")
+    profile = {
+        "timestamp": profile_time.isoformat(),
+        "house_load_w": 1000.0,
+        "total_house_load_w": 1200.0,
+        "pv_power_w": 2000.0,
+        "ev_charging_power_w": 200.0,
+        "sample_count": 4,
+        "coverage_seconds": 300,
+        "normalization_version": 3,
+    }
+    raw_sample = {
+        "timestamp": (profile_time - timedelta(minutes=15)).isoformat(),
+        "house_load_w": 900.0,
+        "total_house_load_w": 1100.0,
+        "normalization_version": 3,
+    }
+    completed_interval = {
+        "timestamp": profile_time.isoformat(),
+        "average_import_kw": 2.4,
+        "sample_count": 60,
+    }
+    persisted = {
+        "home_energy_manager_preserve-test_history": {
+            "samples": [raw_sample],
+            "intervals": [completed_interval],
+            "current_interval": {
+                "start": int(now.timestamp() // 900) * 900,
+                "sum_w": 10000.0,
+                "sample_count": 8,
+                "first_sample": now.timestamp() - 120,
+                "last_sample": now.timestamp(),
+            },
+            "profile_months": [month_key],
+        },
+        f"home_energy_manager_preserve-test_profiles_{month_key}": {
+            "profiles": [profile],
+        },
+    }
+
+    class FakeStore:
+        def __init__(self, hass, version, key, **kwargs):
+            self.key = key
+
+        async def async_load(self):
+            return persisted.get(self.key)
+
+        async def async_save(self, data):
+            persisted[self.key] = dict(data)
+
+        async def async_remove(self):
+            persisted.pop(self.key, None)
+
+    monkeypatch.setattr(history_module, "Store", FakeStore)
+
+    async def exercise() -> None:
+        history = EnergyHistory(object(), "preserve-test")
+        await history.async_load()
+
+        assert history.current_interval is None
+        assert history.samples == [raw_sample]
+        assert history.intervals == [completed_interval]
+        assert history.load_profiles == [profile]
+
+    asyncio.run(exercise())
+
+
+
+def test_current_quarter_projection_expires_at_quarter_boundary() -> None:
+    history = _history()
+    start = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+    for offset in range(0, 886, 15):
+        history.record_grid_sample(start + timedelta(seconds=offset), 3000)
+
+    metrics = history.current_quarter_metrics(start + timedelta(seconds=900))
+
+    assert metrics["status"] == "interval_elapsed"
+    assert metrics["average_import_kw"] is None
+    assert metrics["projected_import_kw"] is None

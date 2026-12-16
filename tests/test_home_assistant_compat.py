@@ -14,6 +14,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
+from custom_components.home_energy_manager.button import HEMSRediscoverButton
 from custom_components.home_energy_manager.config_flow import (
     HEMSOptionsFlow,
     normalise_options,
@@ -32,7 +33,12 @@ from custom_components.home_energy_manager.coordinator import (
     _normalise_value,
     _read_numeric_state,
 )
-from custom_components.home_energy_manager.sensor import SENSORS
+from custom_components.home_energy_manager.sensor import (
+    RETIRED_SENSOR_KEYS,
+    SENSORS,
+    _active_sensor_descriptions,
+    _cleanup_unneeded_sensor_entities,
+)
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
 
@@ -495,39 +501,145 @@ def test_behavior_form_only_shows_relevant_grid_and_optional_sensor_settings() -
     asyncio.run(verify_forms())
 
 
-def test_active_pv_forecast_and_learning_sensors_are_registered() -> None:
-    """The runtime model exposes forecast provenance and honest learning ranges."""
+def test_sensor_inventory_is_lean_and_keeps_primary_outputs() -> None:
+    """Expose useful measurements and consolidate intermediate diagnostics."""
     keys = {description.key for description in SENSORS}
+    assert len(SENSORS) <= 27
     assert {
+        "grid_import_power_w",
+        "grid_export_power_w",
+        "pv_power_w",
+        "house_load_power_w",
+        "battery_soc_pct",
+        "battery_power_w",
+        "ev_soc_pct",
+        "ev_charging_power_w",
         "pv_model_forecast_today_kwh",
         "pv_model_forecast_tomorrow_kwh",
-        "pv_model_forecast_today_p10_kwh",
-        "pv_model_forecast_today_p90_kwh",
-        "pv_forecast_next_hour_w",
-        "pv_forecast_today_coverage_pct",
         "pv_forecast_status",
-        "pv_forecast_verified_count",
-        "learned_house_load_next_hour_p10_w",
-        "learned_house_load_next_hour_p90_w",
-        "learning_confidence_pct",
-        "learning_status",
-        "learning_support_days",
-        "learned_house_load_next_72h_kwh",
-        "learned_house_load_next_7d_kwh",
+        "current_quarter_import_kw",
+        "projected_quarter_import_kw",
+        "monthly_peak_import_kw",
+        "learned_house_load_next_hour_w",
         "learned_total_house_load_next_72h_kwh",
         "learned_total_house_load_next_7d_kwh",
-        "learning_history_days",
-        "learning_history_intervals",
-        "learning_calendar_status",
-        "shadow_energy_plan_status",
-        "shadow_energy_cost_baseline_eur",
-        "shadow_energy_cost_optimized_eur",
-        "shadow_energy_cost_savings_eur",
-        "shadow_battery_charge_energy_kwh",
-        "shadow_battery_discharge_energy_kwh",
-        "shadow_energy_peak_grid_import_kw",
-        "shadow_battery_terminal_soc_pct",
+        "learning_status",
+        "data_quality_status",
     } <= keys
+    assert keys.isdisjoint(RETIRED_SENSOR_KEYS)
+    assert "battery_charge_power_w" in RETIRED_SENSOR_KEYS
+    assert "shadow_energy_cost_baseline_eur" in RETIRED_SENSOR_KEYS
+
+
+def test_optional_sensors_are_registered_only_for_configured_sources() -> None:
+    coordinator = SimpleNamespace(data={"entity_map": {}}, options={})
+    keys = {
+        description.key
+        for description in _active_sensor_descriptions(coordinator)
+    }
+    assert "battery_soc_pct" not in keys
+    assert "battery_power_w" not in keys
+    assert "ev_soc_pct" not in keys
+    assert "ev_charging_power_w" not in keys
+    assert "pv_energy_total_kwh" not in keys
+    assert "pv_forecast_today_kwh" not in keys
+    assert "house_base_load_power_w" not in keys
+    assert "shadow_energy_plan_status" not in keys
+
+    coordinator.data["entity_map"] = {
+        "battery_soc": "sensor.battery_soc",
+        "battery_power": "sensor.battery_power",
+        "ev_soc": "sensor.ev_soc",
+        "ev_charging_power": "sensor.ev_power",
+        "pv_energy_total": "sensor.pv_energy",
+        "pv_forecast_today": "sensor.pv_today",
+    }
+    coordinator.options = {
+        "house_load_includes_ev_charger": True,
+        "shadow_economics_enabled": True,
+    }
+    keys = {
+        description.key
+        for description in _active_sensor_descriptions(coordinator)
+    }
+    assert {
+        "battery_soc_pct",
+        "battery_power_w",
+        "ev_soc_pct",
+        "ev_charging_power_w",
+        "pv_energy_total_kwh",
+        "pv_forecast_today_kwh",
+        "house_base_load_power_w",
+        "shadow_energy_plan_status",
+        "shadow_energy_cost_savings_eur",
+    } <= keys
+
+
+def test_sensor_cleanup_removes_only_retired_or_unconfigured_hems_entities(
+    monkeypatch,
+) -> None:
+    from custom_components.home_energy_manager import sensor as sensor_module
+
+    removed: list[str] = []
+
+    class FakeRegistry:
+        def async_remove(self, entity_id: str) -> None:
+            removed.append(entity_id)
+
+    entries = [
+        SimpleNamespace(
+            domain="sensor",
+            unique_id="entry123_battery_charge_power_w",
+            entity_id="sensor.hems_battery_charge_power",
+        ),
+        SimpleNamespace(
+            domain="sensor",
+            unique_id="entry123_ev_soc_pct",
+            entity_id="sensor.hems_ev_soc",
+        ),
+        SimpleNamespace(
+            domain="sensor",
+            unique_id="entry123_grid_power_w",
+            entity_id="sensor.hems_grid_power",
+        ),
+        SimpleNamespace(
+            domain="binary_sensor",
+            unique_id="entry123_old_binary",
+            entity_id="binary_sensor.hems_old",
+        ),
+    ]
+    registry = FakeRegistry()
+    monkeypatch.setattr(sensor_module.er, "async_get", lambda hass: registry)
+    monkeypatch.setattr(
+        sensor_module.er,
+        "async_entries_for_config_entry",
+        lambda current_registry, entry_id: entries,
+    )
+    coordinator = SimpleNamespace(data={"entity_map": {}}, options={})
+    entry = SimpleNamespace(entry_id="entry123")
+
+    count = _cleanup_unneeded_sensor_entities(object(), entry, coordinator)
+
+    assert count == 2
+    assert removed == [
+        "sensor.hems_battery_charge_power",
+        "sensor.hems_ev_soc",
+    ]
+
+
+def test_rediscover_button_reloads_entry_to_rebuild_optional_entities() -> None:
+    async def exercise() -> None:
+        config_entries = SimpleNamespace(async_reload=AsyncMock(return_value=True))
+        button = SimpleNamespace(
+            hass=SimpleNamespace(config_entries=config_entries),
+            _entry=SimpleNamespace(entry_id="entry123"),
+        )
+
+        await HEMSRediscoverButton.async_press(button)
+
+        config_entries.async_reload.assert_awaited_once_with("entry123")
+
+    asyncio.run(exercise())
 
 
 def test_forecast_refresh_is_scheduled_without_waiting_for_provider() -> None:
