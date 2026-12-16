@@ -154,7 +154,7 @@ def test_grid_import_interval_uses_time_weighted_integration_and_projection() ->
     offsets = [0, 15, 30, 45, 60, 75, 90, 105, 120, 210, 300, 390, 480, 570, 660, 750, 840, 885]
     powers = [1000 + index * 250 for index in range(len(offsets))]
 
-    for offset, power in zip(offsets, powers, strict=True):
+    for offset, power in zip(offsets[:14], powers[:14], strict=True):
         history.record_grid_sample(start + timedelta(seconds=offset), power)
 
     elapsed_energy_ws = sum(
@@ -168,6 +168,10 @@ def test_grid_import_interval_uses_time_weighted_integration_and_projection() ->
     assert metrics["projected_import_kw"] == round(
         (elapsed_energy_ws + powers[13] * 300) / 900 / 1000, 4
     )
+    assert metrics["interval_elapsed_pct"] == 66.7
+
+    for offset, power in zip(offsets[14:], powers[14:], strict=True):
+        history.record_grid_sample(start + timedelta(seconds=offset), power)
 
     full_energy_ws = sum(
         (powers[index] + powers[index + 1]) * 0.5 * (offsets[index + 1] - offsets[index])
