@@ -211,3 +211,76 @@ def test_current_quarter_projection_rejects_stale_grid_samples() -> None:
     assert metrics["status"] == "stale"
     assert metrics["average_import_kw"] is None
     assert metrics["projected_import_kw"] is None
+
+
+
+def test_legacy_in_progress_grid_interval_is_dropped_without_losing_history(monkeypatch) -> None:
+    from custom_components.home_energy_manager import history as history_module
+
+    now = datetime.now(UTC)
+    profile_time = now - timedelta(minutes=15)
+    month_key = profile_time.strftime("%Y-%m")
+    profile = {
+        "timestamp": profile_time.isoformat(),
+        "house_load_w": 1000.0,
+        "total_house_load_w": 1200.0,
+        "pv_power_w": 2000.0,
+        "ev_charging_power_w": 200.0,
+        "sample_count": 4,
+        "coverage_seconds": 300,
+        "normalization_version": 3,
+    }
+    raw_sample = {
+        "timestamp": (profile_time - timedelta(minutes=15)).isoformat(),
+        "house_load_w": 900.0,
+        "total_house_load_w": 1100.0,
+        "normalization_version": 3,
+    }
+    completed_interval = {
+        "timestamp": profile_time.isoformat(),
+        "average_import_kw": 2.4,
+        "sample_count": 60,
+    }
+    persisted = {
+        "home_energy_manager_preserve-test_history": {
+            "samples": [raw_sample],
+            "intervals": [completed_interval],
+            "current_interval": {
+                "start": int(now.timestamp() // 900) * 900,
+                "sum_w": 10000.0,
+                "sample_count": 8,
+                "first_sample": now.timestamp() - 120,
+                "last_sample": now.timestamp(),
+            },
+            "profile_months": [month_key],
+        },
+        f"home_energy_manager_preserve-test_profiles_{month_key}": {
+            "profiles": [profile],
+        },
+    }
+
+    class FakeStore:
+        def __init__(self, hass, version, key, **kwargs):
+            self.key = key
+
+        async def async_load(self):
+            return persisted.get(self.key)
+
+        async def async_save(self, data):
+            persisted[self.key] = dict(data)
+
+        async def async_remove(self):
+            persisted.pop(self.key, None)
+
+    monkeypatch.setattr(history_module, "Store", FakeStore)
+
+    async def exercise() -> None:
+        history = EnergyHistory(object(), "preserve-test")
+        await history.async_load()
+
+        assert history.current_interval is None
+        assert history.samples == [raw_sample]
+        assert history.intervals == [completed_interval]
+        assert history.load_profiles == [profile]
+
+    asyncio.run(exercise())
