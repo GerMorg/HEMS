@@ -906,6 +906,13 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         margin = float(
             self.options.get(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
         )
+        quarter_import_metrics = self.history.current_quarter_metrics(now)
+        projected_quarter_import_kw = quarter_import_metrics.get("projected_import_kw")
+        quarter_import_headroom_kw = (
+            round(grid_limit - float(projected_quarter_import_kw), 3)
+            if projected_quarter_import_kw is not None
+            else None
+        )
         mode = self.options.get(CONF_MODE, DEFAULTS[CONF_MODE])
         if not self.options.get(
             CONF_SHADOW_ECONOMICS_ENABLED,
@@ -1023,11 +1030,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             self._last_shadow_dispatch_calculation = now.timestamp()
         recommendation = (
             shadow_peak_recommendation(
-                grid_import_power_w=grid_import_w,
+                grid_import_power_w=None,
                 ev_charging_power_w=ev_charging_w,
                 grid_limit_kw=grid_limit,
                 safety_margin_pct=margin,
                 battery_soc_pct=battery_soc,
+                projected_quarter_import_kw=projected_quarter_import_kw,
             )
             if mode == MODE_SHADOW
             else {
@@ -1151,7 +1159,19 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "pv_forecast_verified_count": verified_forecast_count,
             "pv_forecast_newly_verified_count": newly_verified_forecasts,
             "pv_forecast_verification_metrics": pv_forecast_metrics,
-            "current_quarter_import_kw": self.history.current_average_kw(),
+            "current_quarter_import_kw": quarter_import_metrics.get("average_import_kw"),
+            "projected_quarter_import_kw": projected_quarter_import_kw,
+            "quarter_import_status": quarter_import_metrics.get("status"),
+            "quarter_import_coverage_pct": quarter_import_metrics.get("coverage_pct"),
+            "quarter_import_elapsed_seconds": quarter_import_metrics.get("elapsed_seconds"),
+            "quarter_import_headroom_kw": quarter_import_headroom_kw,
+            "quarter_import_sample_count": quarter_import_metrics.get("sample_count"),
+            "quarter_import_last_sample_age_seconds": quarter_import_metrics.get(
+                "last_sample_age_seconds"
+            ),
+            "quarter_import_max_sample_gap_seconds": quarter_import_metrics.get(
+                "max_sample_gap_seconds"
+            ),
             "monthly_peak_import_kw": peak,
             "learned_house_load_next_hour_w": next_hour,
             "learned_house_load_next_hour_p10_w": next_hour_p10,
