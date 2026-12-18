@@ -327,6 +327,52 @@ def plan_ev_charge(
         "crosses_midnight": local_now.date() != local_departure.date(),
     }
 
+
+def plan_ev_charge_with_phase_control(
+    *,
+    phase_control_available: bool,
+    **plan_kwargs: Any,
+) -> dict[str, Any]:
+    """Plan a departure charge using native EVSE phase selection where mapped.
+
+    PV charging remains under the go-e firmware's automatic phase logic (psm=0).
+    For grid top-up, prefer one phase if it can meet the departure deadline;
+    otherwise use three phases when the live grid headroom supports it. If
+    three-phase charging can safely wait longer, remain in ECO/automatic mode.
+    """
+    configured_phases = int(plan_kwargs.get("phases", 3))
+    if not phase_control_available:
+        return {
+            **plan_ev_charge(**plan_kwargs),
+            "phases": configured_phases,
+            "phase_mode": None,
+        }
+
+    single_phase = plan_ev_charge(**{**plan_kwargs, "phases": 1})
+    if single_phase.get("mode") != "automatic_stop":
+        return {**single_phase, "phases": 1, "phase_mode": "0"}
+
+    if single_phase.get("deadline_feasible"):
+        return {**single_phase, "phases": 1, "phase_mode": "1"}
+
+    three_phase = plan_ev_charge(**{**plan_kwargs, "phases": 3})
+    if three_phase.get("mode") == "automatic_stop":
+        return {**three_phase, "phases": 3, "phase_mode": "2"}
+
+    # If three phases have enough time to defer grid top-up, keep native PV
+    # charging active and let the wallbox choose phases automatically.
+    if (
+        three_phase.get("estimated_charge_hours") is not None
+        and "enough time" in str(three_phase.get("reason", "")).lower()
+    ):
+        return {**three_phase, "phases": 3, "phase_mode": "0"}
+
+    # Three-phase charging is not currently supported by the verified grid
+    # headroom (for example, below its 6 A minimum). Retain the safe one-phase
+    # best-effort schedule rather than exceed the available import capacity.
+    return {**single_phase, "phases": 1, "phase_mode": "1"}
+
+
 def plan_solar_overflow_absorption(
     *,
     pv_profile: list[dict[str, Any]],
