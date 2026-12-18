@@ -4,7 +4,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 PLATFORMS = (Platform.SENSOR, Platform.SELECT, Platform.BUTTON)
 
 CONF_NAME = "name"
@@ -52,6 +52,43 @@ CONF_BATTERY_MAX_DISCHARGE = "battery_max_discharge_kw"
 CONF_BATTERY_RESERVE_SOC = "battery_reserve_soc_pct"
 CONF_BATTERY_ROUND_TRIP_EFFICIENCY = "battery_round_trip_efficiency_pct"
 CONF_BATTERY_WEAR_COST = "battery_wear_cost_eur_kwh"
+
+# Optional, explicitly enabled actuator mappings. These map existing native
+# Fronius/go-e entities; HEMS does not implement a second device protocol.
+CONF_AUTOMATIC_CONTROL_ENABLED = "automatic_control_enabled"
+CONF_EV_CONNECTED_ENTITY = "ev_connected_entity"
+CONF_GOE_PV_SURPLUS_SWITCH_ENTITY = "goe_pv_surplus_switch_entity"
+CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY = "goe_charge_pause_switch_entity"
+CONF_GOE_LOGIC_MODE_ENTITY = "goe_logic_mode_entity"
+CONF_GOE_ENERGY_TARGET_ENTITY = "goe_energy_target_entity"
+CONF_GOE_STOP_TIME_ENTITY = "goe_stop_time_entity"
+CONF_GOE_CURRENT_LIMIT_ENTITY = "goe_current_limit_entity"
+CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY = "fronius_discharge_limit_entity"
+CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY = "fronius_discharge_limit_switch_entity"
+CONF_EV_BATTERY_CAPACITY_KWH = "ev_battery_capacity_kwh"
+CONF_EV_CONSUMPTION_KWH_PER_100KM = "ev_consumption_kwh_per_100km"
+CONF_EV_TARGET_SOC_BUFFER_PCT = "ev_target_soc_buffer_pct"
+CONF_EV_MAX_CHARGING_CURRENT_A = "ev_max_charging_current_a"
+CONF_EV_CHARGING_PHASES = "ev_charging_phases"
+CONF_EV_SCHEDULE_LEAD_HOURS = "ev_schedule_lead_hours"
+CONF_BATTERY_PROTECT_SOC_PCT = "battery_protect_soc_pct"
+CONF_BATTERY_SAVER_DISCHARGE_PCT = "battery_saver_discharge_pct"
+CONF_FRONIUS_FALLBACK_CONFIRMED = "fronius_fallback_confirmed"
+
+CONTROL_ENTITY_KEYS = (
+    CONF_EV_CONNECTED_ENTITY,
+    CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
+    CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
+    CONF_GOE_LOGIC_MODE_ENTITY,
+    CONF_GOE_ENERGY_TARGET_ENTITY,
+    CONF_GOE_STOP_TIME_ENTITY,
+    CONF_GOE_CURRENT_LIMIT_ENTITY,
+    CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY,
+    CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
+)
+
+SERVICE_PLAN_TRIP = "plan_trip"
+SERVICE_CLEAR_TRIP = "clear_trip_plan"
 
 MAX_STALE_POWER_SECONDS = 900
 
@@ -149,12 +186,24 @@ DEFAULTS = {
     CONF_BATTERY_RESERVE_SOC: 20.0,
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY: 90.0,
     CONF_BATTERY_WEAR_COST: 0.05,
+    # Active actuation is opt-in. The EV capacity is deliberately unset until
+    # the exact ID.4 battery variant is confirmed.
+    CONF_AUTOMATIC_CONTROL_ENABLED: False,
+    CONF_EV_BATTERY_CAPACITY_KWH: 0.0,
+    CONF_EV_CONSUMPTION_KWH_PER_100KM: 20.0,
+    CONF_EV_TARGET_SOC_BUFFER_PCT: 5.0,
+    CONF_EV_MAX_CHARGING_CURRENT_A: 16,
+    CONF_EV_CHARGING_PHASES: 3,
+    CONF_EV_SCHEDULE_LEAD_HOURS: 6,
+    CONF_BATTERY_PROTECT_SOC_PCT: 55.0,
+    CONF_BATTERY_SAVER_DISCHARGE_PCT: 25.0,
+    CONF_FRONIUS_FALLBACK_CONFIRMED: False,
 }
 
 MAX_STALE_SOC_SECONDS = 86_400
 MAX_STALE_ENERGY_SECONDS = 172_800
 MAX_STALE_FORECAST_SECONDS = 21_600
-UPDATE_INTERVAL_SECONDS = 15
+UPDATE_INTERVAL_SECONDS = 5
 LEARNING_SAMPLE_SECONDS = 300
 HISTORY_RETENTION_DAYS = 45
 PROFILE_RETENTION_DAYS = 730
