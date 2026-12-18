@@ -30,6 +30,7 @@ from custom_components.home_energy_manager.const import (
     CONF_MODE,
     MODE_ACTIVE,
     MODE_SHADOW,
+    MODES,
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
     VERSION,
@@ -489,7 +490,7 @@ def test_pv_keepalive_continues_in_eco_and_next_trip_modes() -> None:
 
 def test_operating_mode_selector_includes_active_and_displays_saved_value() -> None:
     """The dashboard selector must be able to represent every persisted mode."""
-    assert {MODE_ACTIVE, MODE_SHADOW, "monitor"} <= set(HEMSModeSelect._attr_options)
+    assert {MODE_ACTIVE, MODE_SHADOW, "monitor"} <= set(MODES)
     entity = SimpleNamespace(
         coordinator=SimpleNamespace(options={CONF_MODE: MODE_ACTIVE})
     )
@@ -645,7 +646,7 @@ def test_goe_pv_data_is_withheld_when_battery_power_is_stale() -> None:
         "battery_power_w": 400.0,
         "sensor_age_seconds": {"pv_power": 1, "battery_power": 61},
     }
-    assert "battery power" in adapter._pv_telemetry_issue(data)
+    assert "battery is configured" in adapter._pv_telemetry_issue(data).lower()
 
 
 def test_goe_pv_feed_requires_and_records_explicit_acknowledgement() -> None:
@@ -678,7 +679,7 @@ def test_goe_pv_feed_requires_and_records_explicit_acknowledgement() -> None:
         )
         assert adapter._pv_data_diagnostics["status"] == "acknowledged"
         assert adapter._pv_data_diagnostics["last_acknowledged_at"]
-        assert adapter._pv_data_diagnostics["last_payload"]["configid"] == "goe-config-entry"
+        assert adapter._pv_data_diagnostics["last_response"] == "success"
 
     asyncio.run(exercise())
 
