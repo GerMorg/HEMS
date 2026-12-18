@@ -15,7 +15,9 @@ from homeassistant.helpers.event import async_track_time_interval
 from .const import (
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_DISCHARGE,
+    BATTERY_STANDBY_MAX_AGE_SECONDS,
     CONF_BATTERY_PROTECT_SOC_PCT,
+    CONF_BATTERY_STANDBY_ENTITY,
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_EV_BATTERY_CAPACITY_KWH,
@@ -184,11 +186,27 @@ class HEMSControlAdapter:
         ):
             return "PV generation is missing, invalid or older than 30 seconds."
         battery_configured = bool(
-            self._option("battery_soc_entity") or self._option("battery_power_entity")
+            self._option("battery_soc_entity")
+            or self._option("battery_power_entity")
+            or self._option(CONF_BATTERY_STANDBY_ENTITY)
         )
         if battery_configured:
             battery_age = ages.get("battery_power")
-            if (
+            battery_mode = data.get("battery_power_mode", "measured")
+            if battery_mode == "verified_standby_zero":
+                standby_age = data.get("battery_standby_age_seconds")
+                if (
+                    not self._option(CONF_BATTERY_STANDBY_ENTITY)
+                    or data.get("battery_standby") is not True
+                    or standby_age is None
+                    or standby_age > BATTERY_STANDBY_MAX_AGE_SECONDS
+                    or data.get("battery_power_w") != 0
+                ):
+                    return (
+                        "The 0 W battery fallback is not backed by a fresh "
+                        "Fronius battery-standby signal."
+                    )
+            elif (
                 not self._option("battery_power_entity")
                 or data.get("battery_power_w") is None
                 or battery_age is None
@@ -196,7 +214,7 @@ class HEMSControlAdapter:
             ):
                 return (
                     "A battery is configured but its live power measurement is missing "
-                    "or older than 60 seconds."
+                    "or older than 60 seconds, and standby is not freshly confirmed."
                 )
         return None
 
@@ -1183,7 +1201,11 @@ class HEMSControlAdapter:
             "ppv": round(float(data["pv_power_w"]), 1),
             "require_ack": True,
         }
-        if self._option("battery_soc_entity") or self._option("battery_power_entity"):
+        if (
+            self._option("battery_soc_entity")
+            or self._option("battery_power_entity")
+            or self._option(CONF_BATTERY_STANDBY_ENTITY)
+        ):
             # go-e uses positive battery discharge and negative battery charge;
             # HEMS normalizes the sign the other way around.
             payload["pakku"] = round(-float(data["battery_power_w"]), 1)
