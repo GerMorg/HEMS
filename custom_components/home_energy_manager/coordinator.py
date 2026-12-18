@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
+from .actuator import HEMSControlAdapter
 from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
     CONF_AUSTRIAN_STATE,
@@ -100,6 +101,27 @@ _POWER_ROLES = {
 }
 _SOC_ROLES = {ROLE_BATTERY_SOC, ROLE_EV_SOC}
 _FORECAST_ROLES = {ROLE_PV_FORECAST_TODAY, ROLE_PV_FORECAST_TOMORROW}
+
+
+def _read_binary_state(
+    hass: HomeAssistant,
+    entity_id: str | None,
+    now: datetime,
+    max_age_seconds: int = 120,
+) -> tuple[bool | None, float | None]:
+    """Read a fresh on/off state without interpreting unknown as off."""
+    if not entity_id:
+        return None, None
+    state = hass.states.get(entity_id)
+    if state is None or state.state not in {"on", "off"}:
+        return None, None
+    stamp = getattr(state, "last_reported", None) or state.last_updated or state.last_changed
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    age = max(0.0, (now - stamp).total_seconds())
+    if age > max_age_seconds:
+        return None, age
+    return state.state == "on", age
 
 
 def _max_age_for_role(role: str, options: dict) -> int:
@@ -278,6 +300,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if self.options.get(CONF_AUSTRIAN_STATE) == "unknown":
             self.options[CONF_AUSTRIAN_STATE] = DEFAULTS[CONF_AUSTRIAN_STATE]
         self.history = EnergyHistory(hass, entry.entry_id)
+        self.control_adapter = HEMSControlAdapter(hass, self)
         self.forecast_provider = PVForecastProvider(hass)
         self._pv_forecast_result = self.forecast_provider._empty_result()
         self._pv_forecast_task: asyncio.Task | None = None
@@ -306,6 +329,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
     async def async_initialize(self) -> None:
         """Load history and resolve entities before the first coordinator update."""
         await self.history.async_load()
+        # If Home Assistant restarted while controlling a device, restore the
+        # captured baseline before the first active control cycle takes ownership.
+        await self.control_adapter.async_restore_originals()
         self.refresh_entity_map()
 
     def refresh_entity_map(self) -> None:
@@ -484,6 +510,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 except asyncio.CancelledError:
                     pass
         try:
+            await self.control_adapter.async_shutdown()
             await self.history.async_save(force=True)
         except Exception as err:  # noqa: BLE001 - unload must still finish cleanly
             _LOGGER.error("Unable to persist final HEMS history snapshot: %s", err)
@@ -603,6 +630,11 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         battery_soc = normalized.get(ROLE_BATTERY_SOC)
         ev_soc = normalized.get(ROLE_EV_SOC)
         ev_charging_w = positive_power_w(normalized.get(ROLE_EV_CHARGING_POWER), ev_sign)
+        ev_connected, ev_connected_age_seconds = _read_binary_state(
+            self.hass,
+            self.options.get("ev_connected_entity"),
+            now,
+        )
         pv_power_w = normalized.get(ROLE_PV_POWER)
 
         include_battery_flow = bool(
@@ -671,6 +703,10 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "total_house_load_w": house_load_w,
                     "pv_power_w": pv_power_w,
                     "ev_charging_power_w": ev_charging_w,
+            "ev_connected": ev_connected,
+            "ev_connected_age_seconds": ev_connected_age_seconds,
+                    "ev_soc_pct": ev_soc,
+                    "ev_connected": ev_connected,
                     "battery_soc_pct": battery_soc,
                     "normalization_version": 3,
                 }
@@ -1088,7 +1124,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
 
         self._schedule_pv_forecast_refresh(now, timezone_name)
 
-        return {
+        result = {
             "updated_at": now.isoformat(),
             "update_count": self._update_count,
             "entity_map": dict(self.entity_map),
@@ -1286,3 +1322,5 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "setup_status": setup_status,
             "grid_status": grid_status,
         }
+        result["control_status"] = await self.control_adapter.async_apply(result, now)
+        return result
