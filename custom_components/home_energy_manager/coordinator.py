@@ -704,8 +704,6 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "total_house_load_w": house_load_w,
                     "pv_power_w": pv_power_w,
                     "ev_charging_power_w": ev_charging_w,
-            "ev_connected": ev_connected,
-            "ev_connected_age_seconds": ev_connected_age_seconds,
                     "ev_soc_pct": ev_soc,
                     "ev_connected": ev_connected,
                     "battery_soc_pct": battery_soc,
