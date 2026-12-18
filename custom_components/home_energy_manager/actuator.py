@@ -628,7 +628,13 @@ class HEMSControlAdapter:
                 0.0,
                 max_battery_discharge_kw * 1000 - other_battery_discharge_w,
             )
-            solar_current_limit_a = int(battery_headroom_w // (230.0 * phases))
+            # With active psm control, the later departure planner may select
+            # three phases. Keep this battery-derived current cap conservative
+            # for that maximum phase count rather than the static fallback.
+            solar_phases = 3 if phase_control_available else phases
+            solar_current_limit_a = int(
+                battery_headroom_w // (230.0 * solar_phases)
+            )
             overflow = plan_solar_overflow_absorption(
                 pv_profile=data.get("pv_forecast_profile_24h", []),
                 load_profile=data.get("learning_total_load_profile_24h", []),
