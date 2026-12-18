@@ -21,6 +21,10 @@ To add the form to a dashboard:
 3. Select the HEMS device and add the six entities listed above.
 4. Save the card.
 
+After upgrading to 0.6.8, replace the previous combined **ID.4 Abfahrt**
+entity in an existing card with the new **ID.4 Abfahrtsdatum** and
+**ID.4 Abfahrtszeit** entities.
+
 The date, time and distance values are stored together in the HEMS local history
 and survive Home Assistant restarts. Date and time are separate native input
 rows, so both can be changed directly in the card without opening a second
