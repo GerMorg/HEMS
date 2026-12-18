@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from math import isfinite
 from datetime import UTC, datetime, timedelta
+from math import isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -193,7 +193,9 @@ class HEMSControlAdapter:
                 return False
             limits = self._number_limits(entity_id)
             if limits is None:
-                _LOGGER.warning("HEMS refusing number write without live min/max/step: %s", entity_id)
+                _LOGGER.warning(
+                    "HEMS refusing number write without live min/max/step: %s", entity_id
+                )
                 return False
             minimum, maximum, step = limits
             # Never silently exceed an entity's allowed range. For the go-e
