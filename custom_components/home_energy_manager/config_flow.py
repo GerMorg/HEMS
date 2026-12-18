@@ -32,6 +32,9 @@ from .const import (
     CONF_BATTERY_PROTECT_SOC_PCT,
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_EV_BATTERY_CAPACITY_KWH,
+    CONF_EV_CHARGING_EFFICIENCY_PCT,
+    CONF_EV_SOLAR_OVERFLOW_ENABLED,
+    CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
     CONF_EV_CHARGING_PHASES,
     CONF_EV_CONNECTED_ENTITY,
     CONF_EV_CONSUMPTION_KWH_PER_100KM,
@@ -40,7 +43,6 @@ from .const import (
     CONF_EV_TARGET_SOC_BUFFER_PCT,
     CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY,
     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
-    CONF_FRONIUS_FALLBACK_CONFIRMED,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
@@ -140,6 +142,8 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_EV_MAX_CHARGING_CURRENT_A: (6, 32, True),
         CONF_EV_CHARGING_PHASES: (1, 3, True),
         CONF_EV_SCHEDULE_LEAD_HOURS: (1, 12, True),
+        CONF_EV_CHARGING_EFFICIENCY_PCT: (80, 100, False),
+        CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT: (60, 100, False),
         CONF_BATTERY_PROTECT_SOC_PCT: (20, 90, False),
         CONF_BATTERY_SAVER_DISCHARGE_PCT: (0, 100, True),
         CONF_POWER_SENSOR_MAX_AGE_SECONDS: (15, 3600, True),
@@ -195,7 +199,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
         CONF_SHADOW_ECONOMICS_ENABLED,
         CONF_AUTOMATIC_CONTROL_ENABLED,
-        CONF_FRONIUS_FALLBACK_CONFIRMED,
+        CONF_EV_SOLAR_OVERFLOW_ENABLED,
     ):
         value = cleaned.get(key, DEFAULTS[key])
         if isinstance(value, str):
@@ -1015,6 +1019,31 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     selector.NumberSelectorConfig(min=1, max=12, step=1, mode="slider")
                 ),
                 probatio.Required(
+                    CONF_EV_CHARGING_EFFICIENCY_PCT,
+                    default=self._options.get(
+                        CONF_EV_CHARGING_EFFICIENCY_PCT,
+                        defaults[CONF_EV_CHARGING_EFFICIENCY_PCT],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=80, max=100, step=1, mode="slider")
+                ),
+                probatio.Required(
+                    CONF_EV_SOLAR_OVERFLOW_ENABLED,
+                    default=self._options.get(
+                        CONF_EV_SOLAR_OVERFLOW_ENABLED,
+                        defaults[CONF_EV_SOLAR_OVERFLOW_ENABLED],
+                    ),
+                ): selector.BooleanSelector(),
+                probatio.Required(
+                    CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
+                    default=self._options.get(
+                        CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
+                        defaults[CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=60, max=100, step=1, mode="slider")
+                ),
+                probatio.Required(
                     CONF_BATTERY_PROTECT_SOC_PCT,
                     default=self._options.get(
                         CONF_BATTERY_PROTECT_SOC_PCT,
@@ -1032,13 +1061,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=0, max=100, step=5, mode="slider")
                 ),
-                probatio.Required(
-                    CONF_FRONIUS_FALLBACK_CONFIRMED,
-                    default=self._options.get(
-                        CONF_FRONIUS_FALLBACK_CONFIRMED,
-                        defaults[CONF_FRONIUS_FALLBACK_CONFIRMED],
-                    ),
-                ): selector.BooleanSelector(),
             }
         )
         return self.async_show_form(
