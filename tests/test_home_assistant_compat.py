@@ -30,10 +30,10 @@ from custom_components.home_energy_manager.const import (
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_MODE,
-    PLATFORMS,
     MODE_ACTIVE,
     MODE_SHADOW,
     MODES,
+    PLATFORMS,
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
     VERSION,
@@ -934,7 +934,7 @@ def test_behavior_form_only_shows_relevant_grid_and_optional_sensor_settings() -
 def test_sensor_inventory_is_lean_and_keeps_primary_outputs() -> None:
     """Expose useful measurements and consolidate intermediate diagnostics."""
     keys = {description.key for description in SENSORS}
-    assert len(SENSORS) <= 27
+    assert len(SENSORS) <= 28
     assert {
         "grid_import_power_w",
         "grid_export_power_w",
@@ -943,6 +943,7 @@ def test_sensor_inventory_is_lean_and_keeps_primary_outputs() -> None:
         "battery_soc_pct",
         "battery_power_w",
         "ev_soc_pct",
+        "ev_trip_plan_status",
         "ev_charging_power_w",
         "pv_model_forecast_today_kwh",
         "pv_model_forecast_tomorrow_kwh",
@@ -970,6 +971,7 @@ def test_optional_sensors_are_registered_only_for_configured_sources() -> None:
     assert "battery_soc_pct" not in keys
     assert "battery_power_w" not in keys
     assert "ev_soc_pct" not in keys
+    assert "ev_trip_plan_status" not in keys
     assert "ev_charging_power_w" not in keys
     assert "pv_energy_total_kwh" not in keys
     assert "pv_forecast_today_kwh" not in keys
