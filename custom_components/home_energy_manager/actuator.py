@@ -216,9 +216,16 @@ class HEMSControlAdapter:
             return None
         return round(sum(values) * 0.25 / 1000, 3)
 
+    async def _release_fronius_control(self) -> None:
+        """Return Fronius setpoints to their captured native baseline."""
+        await self.async_restore_originals(
+            roles={"fronius_discharge_limit", "fronius_discharge_limit_switch"}
+        )
+
     async def _apply_fronius(self, data: dict, now: datetime) -> dict:
         """Apply the bounded battery discharge cap through official Fronius entities."""
         if not self._fronius_watchdog_ready():
+            await self._release_fronius_control()
             return {
                 "status": "not_ready",
                 "reason": (
@@ -230,22 +237,26 @@ class HEMSControlAdapter:
         sensor_ages = data.get("sensor_age_seconds", {})
         battery_soc_age = sensor_ages.get("battery_soc")
         if battery_soc_age is None or battery_soc_age > 900:
+            await self._release_fronius_control()
             return {
                 "status": "stale_battery_soc",
                 "reason": "Battery SoC must be fresh within 15 minutes.",
             }
         if data.get("quarter_import_status") != "ready":
+            await self._release_fronius_control()
             return {
                 "status": "grid_data_unavailable",
                 "reason": "A complete, fresh quarter-hour net-grid projection is required.",
             }
         if data.get("pv_forecast_age_seconds") is None or data["pv_forecast_age_seconds"] > 21_600:
+            await self._release_fronius_control()
             return {
                 "status": "stale_pv_forecast",
                 "reason": "The PV forecast must be no older than six hours.",
             }
         load_age = data.get("load_forecast_sample_age_seconds")
         if load_age is None or load_age > 3600:
+            await self._release_fronius_control()
             return {
                 "status": "stale_load_forecast",
                 "reason": "A valid household-load sample no older than one hour is required.",
@@ -280,6 +291,7 @@ class HEMSControlAdapter:
             ),
         )
         if plan.get("limit_pct") is None:
+            await self._release_fronius_control()
             return plan
 
         number_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
