@@ -4,7 +4,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.6.2"
+VERSION = "0.6.3"
 PLATFORMS = (Platform.SENSOR, Platform.SELECT, Platform.BUTTON)
 
 CONF_NAME = "name"
@@ -55,7 +55,7 @@ CONF_BATTERY_WEAR_COST = "battery_wear_cost_eur_kwh"
 
 # Optional, explicitly enabled actuator mappings. These map existing native
 # Fronius/go-e entities; HEMS does not implement a second device protocol.
-CONF_AUTOMATIC_CONTROL_ENABLED = "automatic_control_enabled"
+CONF_AUTOMATIC_CONTROL_ENABLED = "automatic_control_enabled"  # Legacy migration only
 CONF_EV_CONNECTED_ENTITY = "ev_connected_entity"
 CONF_GOE_PV_SURPLUS_SWITCH_ENTITY = "goe_pv_surplus_switch_entity"
 CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY = "goe_charge_pause_switch_entity"
