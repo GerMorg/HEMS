@@ -50,6 +50,7 @@ GOE_DOMAIN = "goecharger_api2"
 GOE_PV_DATA_SERVICE = "set_pv_data"
 GOE_PV_DATA_INTERVAL_SECONDS = 4.0
 EV_CONNECTION_MAX_AGE_SECONDS = 120
+EV_SOC_MAX_AGE_SECONDS = 1800
 
 
 def _boolean_state(
@@ -366,6 +367,9 @@ class HEMSControlAdapter:
             }
 
         ev_soc = data.get("ev_soc_pct")
+        ev_soc_age = data.get("sensor_age_seconds", {}).get("ev_soc")
+        if ev_soc_age is None or ev_soc_age > EV_SOC_MAX_AGE_SECONDS:
+            ev_soc = None
         trip = self._departure_target(now, ev_soc)
         departure = (
             trip.get("departure_at")
