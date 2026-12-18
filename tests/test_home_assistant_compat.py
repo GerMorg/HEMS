@@ -48,6 +48,7 @@ def test_all_home_assistant_modules_import() -> None:
     modules = (
         "__init__",
         "button",
+        "actuator",
         "config_flow",
         "const",
         "coordinator",
@@ -64,10 +65,12 @@ def test_all_home_assistant_modules_import() -> None:
 
     for module in (
         "calendar_features",
+        "control",
         "dispatch",
         "energy",
         "forecast_metrics",
         "learning",
+        "mobility",
         "solar",
     ):
         imported = importlib.import_module(
@@ -107,7 +110,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
     assert manifest["version"] == VERSION
     assert manifest["single_config_entry"] is True
 
-    required_steps = {"install", "entities", "grid", "behavior", "forecast", "economics"}
+    required_steps = {"install", "entities", "grid", "behavior", "forecast", "economics", "control"}
     required_forecast_fields = {
         "pv_forecast_source",
         "geosphere_model",
@@ -153,6 +156,24 @@ def test_manifest_and_translations_are_valid_json() -> None:
             "battery_round_trip_efficiency_pct",
             "battery_wear_cost_eur_kwh",
         } <= options["economics"]["data"].keys()
+        assert {
+            "automatic_control_enabled",
+            "ev_connected_entity",
+            "goe_pv_surplus_switch_entity",
+            "goe_charge_pause_switch_entity",
+            "goe_logic_mode_entity",
+            "goe_energy_target_entity",
+            "goe_stop_time_entity",
+            "goe_current_limit_entity",
+            "fronius_discharge_limit_entity",
+            "fronius_discharge_limit_switch_entity",
+            "ev_battery_capacity_kwh",
+            "ev_charging_efficiency_pct",
+            "ev_solar_overflow_enabled",
+            "ev_solar_overflow_max_soc_pct",
+            "battery_protect_soc_pct",
+            "battery_saver_discharge_pct",
+        } <= options["control"]["data"].keys()
         for step in options.values():
             assert set(step.get("data_description", {})) <= set(step.get("data", {}))
         selector_keys = {
@@ -327,7 +348,10 @@ def test_pv_coordinates_survive_complete_options_submission_and_reopen() -> None
         assert economics_form["type"] is FlowResultType.FORM
         assert economics_form["step_id"] == "economics"
 
-        result = await flow.async_step_economics(user_input={})
+        control_form = await flow.async_step_economics(user_input={})
+        assert control_form["type"] is FlowResultType.FORM
+        assert control_form["step_id"] == "control"
+        result = await flow.async_step_control(user_input={})
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert result["data"][CONF_LATITUDE] == latitude
         assert result["data"][CONF_LONGITUDE] == longitude
@@ -439,7 +463,10 @@ def test_final_options_submission_returns_create_entry_data() -> None:
         economics_form = await flow.async_step_forecast(user_input={})
         assert economics_form["type"] is FlowResultType.FORM
         assert economics_form["step_id"] == "economics"
-        result = await flow.async_step_economics(user_input={})
+        control_form = await flow.async_step_economics(user_input={})
+        assert control_form["type"] is FlowResultType.FORM
+        assert control_form["step_id"] == "control"
+        result = await flow.async_step_control(user_input={})
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
         assert "title" not in result
@@ -449,6 +476,8 @@ def test_final_options_submission_returns_create_entry_data() -> None:
         assert result["data"]["shadow_economics_enabled"] is False
         assert result["data"]["battery_capacity_kwh"] == 0.0
         assert result["data"]["battery_wear_cost_eur_kwh"] == 0.05
+        assert result["data"]["automatic_control_enabled"] is False
+        assert result["data"]["ev_solar_overflow_enabled"] is True
 
     asyncio.run(submit_options())
 
