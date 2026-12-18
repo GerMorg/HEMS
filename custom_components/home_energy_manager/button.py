@@ -81,7 +81,21 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
     @property
     def available(self) -> bool:
         """Disable submission until both input values have been explicitly edited."""
-        return super().available and trip_draft_is_ready(self.coordinator.history)
+        now = dt_util.now()
+        departure = trip_draft_departure(self.coordinator.history, now)
+        data = self.coordinator.data or {}
+        soc_age = (data.get("sensor_age_seconds") or {}).get("ev_soc")
+        soc_fresh = (
+            data.get("ev_soc_pct") is not None
+            and soc_age is not None
+            and soc_age <= 1800
+        )
+        return (
+            super().available
+            and trip_draft_is_ready(self.coordinator.history)
+            and departure > now
+            and soc_fresh
+        )
 
     async def async_press(self) -> None:
         """Call the same validated service exposed in Developer Tools."""
@@ -135,6 +149,16 @@ class HEMSClearTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
         await self.hass.services.async_call(
             DOMAIN, SERVICE_CLEAR_TRIP, {}, blocking=True
         )
+        draft = dict(self.coordinator.history.trip_draft or {})
+        draft.update(
+            departure_confirmed=False,
+            distance_confirmed=False,
+            submitted=False,
+        )
+        self.coordinator.history.set_trip_draft(draft)
+        await self.coordinator.history.async_save(force=True)
+        if self.coordinator.data is not None:
+            self.coordinator.async_set_updated_data(self.coordinator.data)
 
 
 def _device_info(entry: ConfigEntry) -> DeviceInfo:
