@@ -466,6 +466,12 @@ class HEMSControlAdapter:
                         DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
                     )
                 ),
+                ev_charging_efficiency_pct=float(
+                    self._option(
+                        CONF_EV_CHARGING_EFFICIENCY_PCT,
+                        DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
+                    )
+                ),
                 ev_max_target_soc_pct=float(
                     self._option(
                         CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
