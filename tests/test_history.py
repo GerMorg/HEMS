@@ -90,6 +90,45 @@ def test_invalid_or_inadequately_covered_quarters_are_not_learned() -> None:
 
 
 
+def test_manual_trip_dashboard_draft_survives_restart(monkeypatch) -> None:
+    from custom_components.home_energy_manager import history as history_module
+
+    persisted: dict[str, dict] = {}
+
+    class FakeStore:
+        def __init__(self, hass, version, key, **kwargs):
+            self.key = key
+
+        async def async_load(self):
+            return persisted.get(self.key)
+
+        async def async_save(self, data):
+            persisted[self.key] = dict(data)
+
+        async def async_remove(self):
+            persisted.pop(self.key, None)
+
+    monkeypatch.setattr(history_module, "Store", FakeStore)
+
+    async def exercise() -> None:
+        history = EnergyHistory(object(), "trip-draft")
+        draft = {
+            "departure_at": "2026-12-20T07:30:00+01:00",
+            "distance_km": 245.0,
+            "departure_confirmed": True,
+            "distance_confirmed": True,
+            "submitted": False,
+        }
+        history.set_trip_draft(draft)
+        await history.async_save(force=True)
+
+        restored = EnergyHistory(object(), "trip-draft")
+        await restored.async_load()
+        assert restored.trip_draft == draft
+
+    asyncio.run(exercise())
+
+
 def test_month_partitioned_profiles_survive_restart_without_rewriting_raw_store(
     monkeypatch,
 ) -> None:
