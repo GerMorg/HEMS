@@ -6,7 +6,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.6.3"
+VERSION = "0.6.4"
 PLATFORMS = (Platform.SENSOR, Platform.SELECT, Platform.BUTTON)
 
 CONF_NAME = "name"
@@ -16,7 +16,6 @@ CONF_GRID_POWER_SIGN = "grid_power_sign"  # Legacy signed/net meter
 CONF_GRID_IMPORT_POWER_SIGN = "grid_import_power_sign"
 CONF_GRID_EXPORT_POWER_SIGN = "grid_export_power_sign"
 CONF_HOUSE_LOAD_INCLUDES_EV = "house_load_includes_ev_charger"
-CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW = "house_load_include_battery_flow"
 CONF_BATTERY_POWER_SIGN = "battery_power_sign"
 CONF_BATTERY_POWER_MAX_AGE_SECONDS = "battery_power_max_age_seconds"
 CONF_EV_CHARGING_POWER_SIGN = "ev_charging_power_sign"
@@ -137,7 +136,7 @@ BATTERY_SIGN_NEGATIVE_CHARGING = "negative_charging"
 ROLE_GRID_POWER = "grid_power"  # Legacy signed/net grid sensor
 ROLE_GRID_IMPORT_POWER = "grid_import_power"
 ROLE_GRID_EXPORT_POWER = "grid_export_power"
-ROLE_PV_POWER = "pv_power"  # AC inverter/PV generation power
+ROLE_PV_POWER = "pv_power"  # PV generator production only; not total inverter AC output
 ROLE_PV_ENERGY_TOTAL = "pv_energy_total"
 ROLE_HOUSE_LOAD_POWER = "house_load_power"  # Derived; no source entity is required
 ROLE_BATTERY_SOC = "battery_soc"
@@ -171,7 +170,6 @@ DEFAULTS = {
     CONF_GRID_IMPORT_POWER_SIGN: GRID_SIGN_POSITIVE_IMPORT,
     CONF_GRID_EXPORT_POWER_SIGN: GRID_SIGN_POSITIVE_FLOW,
     CONF_HOUSE_LOAD_INCLUDES_EV: False,
-    CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW: False,
     CONF_BATTERY_POWER_SIGN: BATTERY_SIGN_POSITIVE_CHARGING,
     # Battery telemetry often updates less frequently than grid/PV power.
     CONF_BATTERY_POWER_MAX_AGE_SECONDS: MAX_STALE_POWER_SECONDS,
