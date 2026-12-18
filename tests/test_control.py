@@ -8,7 +8,7 @@ from custom_components.home_energy_manager.hem_core.control import (
 
 def test_fronius_limits_normal_discharge_when_battery_must_be_preserved() -> None:
     result = recommend_battery_discharge_limit(
-        projected_quarter_import_kw=4.0,
+        projected_quarter_net_import_kw=4.0,
         grid_limit_kw=10,
         safety_margin_pct=10,
         battery_soc_pct=40,
@@ -23,7 +23,7 @@ def test_fronius_limits_normal_discharge_when_battery_must_be_preserved() -> Non
 
 def test_fronius_releases_discharge_limit_for_a_quarter_hour_peak() -> None:
     result = recommend_battery_discharge_limit(
-        projected_quarter_import_kw=9.2,
+        projected_quarter_net_import_kw=9.2,
         grid_limit_kw=10,
         safety_margin_pct=10,
         battery_soc_pct=35,
@@ -38,7 +38,7 @@ def test_fronius_releases_discharge_limit_for_a_quarter_hour_peak() -> None:
 
 def test_fronius_requires_complete_forecast_and_soc_inputs() -> None:
     result = recommend_battery_discharge_limit(
-        projected_quarter_import_kw=5,
+        projected_quarter_net_import_kw=5,
         grid_limit_kw=10,
         safety_margin_pct=10,
         battery_soc_pct=50,
@@ -61,7 +61,7 @@ def test_ev_prefers_pv_surplus_until_the_departure_window() -> None:
         now=now,
         timezone_name="UTC",
         battery_capacity_kwh=77,
-        projected_quarter_import_kw=3,
+        projected_quarter_net_import_kw=3,
         current_ev_power_w=0,
         grid_limit_kw=10,
         safety_margin_pct=10,
@@ -82,7 +82,7 @@ def test_ev_uses_goe_automatic_stop_only_with_verified_grid_headroom() -> None:
         now=now,
         timezone_name="UTC",
         battery_capacity_kwh=77,
-        projected_quarter_import_kw=7,
+        projected_quarter_net_import_kw=7,
         current_ev_power_w=0,
         grid_limit_kw=10,
         safety_margin_pct=10,
@@ -91,7 +91,7 @@ def test_ev_uses_goe_automatic_stop_only_with_verified_grid_headroom() -> None:
         schedule_lead_hours=6,
     )
     assert result["mode"] == "automatic_stop"
-    assert result["energy_wh"] == 23100
+    assert result["energy_wh"] == 25667
     assert result["current_a"] == 8
     assert result["stop_time_seconds"] == 11 * 3600
 
@@ -106,7 +106,7 @@ def test_ev_does_not_start_scheduled_grid_charging_without_headroom() -> None:
         now=now,
         timezone_name="UTC",
         battery_capacity_kwh=77,
-        projected_quarter_import_kw=8.8,
+        projected_quarter_net_import_kw=8.8,
         current_ev_power_w=0,
         grid_limit_kw=10,
         safety_margin_pct=10,
@@ -128,7 +128,7 @@ def test_ev_requires_fresh_quarter_hour_projection_for_scheduled_charge() -> Non
         now=now,
         timezone_name="UTC",
         battery_capacity_kwh=77,
-        projected_quarter_import_kw=None,
+        projected_quarter_net_import_kw=None,
         current_ev_power_w=0,
         grid_limit_kw=10,
         safety_margin_pct=10,
