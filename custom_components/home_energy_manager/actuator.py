@@ -621,7 +621,13 @@ class HEMSControlAdapter:
                             "status": status,
                             "departure_at": departure,
                             "distance_km": distance_km,
-                            "target_soc_pct": None,
+                            # A journey beyond estimated full-charge range must
+                            # not be treated as ready. Still prepare 100% where
+                            # the configuration is valid, while surfacing the
+                            # explicit range warning to the user.
+                            "target_soc_pct": (
+                                100.0 if status == "range_insufficient" else None
+                            ),
                             "source": "manual_trip",
                             "reason": reason,
                         }
