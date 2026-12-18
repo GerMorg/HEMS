@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -377,8 +376,6 @@ def _cleanup_unneeded_sensor_entities(
             registry.async_remove(entity.entity_id)
             removed += 1
     return removed
-
-
 
 
 def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
