@@ -275,7 +275,7 @@
   "services": {
     "plan_trip": {
       "name": "Außergewöhnliche ID.4-Fahrt planen",
-      "description": "Eine einmalige Strecke samt Abfahrtszeit vormerken. HEMS berechnet das Ladeziel anhand der eingestellten nutzbaren Batteriekapazität und des Verbrauchs.",
+      "description": "Store a one-off distance and departure time. The same form is available as native HEMS dashboard entities.",
       "fields": {
         "departure": {
           "name": "Abfahrt",
@@ -290,6 +290,26 @@
     "clear_trip_plan": {
       "name": "Sonderfahrt löschen",
       "description": "Die vorgemerkte einmalige Fahrt löschen und wieder die gelernten Gewohnheiten verwenden."
+    }
+  },
+  "entity": {
+    "datetime": {
+      "id4_trip_departure": {
+        "name": "ID.4 departure"
+      }
+    },
+    "number": {
+      "id4_trip_distance": {
+        "name": "ID.4 trip distance"
+      }
+    },
+    "button": {
+      "plan_id4_trip": {
+        "name": "Plan ID.4 trip"
+      },
+      "clear_id4_trip": {
+        "name": "Clear ID.4 trip plan"
+      }
     }
   }
 }
