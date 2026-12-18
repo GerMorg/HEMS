@@ -15,6 +15,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from .actuator import HEMSControlAdapter
 from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
+    BATTERY_STANDBY_MAX_AGE_SECONDS,
     CONF_AUSTRIAN_STATE,
     CONF_AUTO_DISCOVERY,
     CONF_BATTERY_CAPACITY,
@@ -25,7 +26,6 @@ from .const import (
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
     CONF_BATTERY_STANDBY_ENTITY,
-    BATTERY_STANDBY_MAX_AGE_SECONDS,
     CONF_BATTERY_WEAR_COST,
     CONF_EV_CHARGING_POWER_SIGN,
     CONF_EXPORT_COMPENSATION,
