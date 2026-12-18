@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.6.1 alpha / opt-in guarded control (hardware validation pending)**
+> **Current status — v0.6.2 alpha / opt-in guarded control (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus inverter AC production power; household demand is derived from the energy balance. A legacy signed grid sensor remains a fallback.
@@ -20,7 +20,7 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 > - Austrian statutory public holidays, regional patron/school-free days, standard state-specific school breaks (autumn, Christmas, semester, Easter, Pentecost and summer), bridge days and an optional read-only Home Assistant calendar for local exceptions or household absences.
 > - Time-weighted 15-minute grid-import metering: trapezoidal integration between samples, conservative rejection after material gaps, a live mean-to-date and a projected quarter-hour mean for Shadow peak-shaving recommendations.
 > - Lean sensor inventory: core measurements, key forecasts and outcome metrics remain separate entities; intermediate values are grouped as attributes and retired HEMS entity IDs are removed safely.
-> - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and overnight departure charging (live min/max/step aware) plus a Fronius battery-discharge cap using the official integration's native 15-minute auto-revert heartbeat.
+> - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and overnight departure charging (live min/max/step aware), automatic phase selection for PV ECO and deadline-aware 1-/3-phase selection for grid top-up, plus a Fronius battery-discharge cap using the official integration's native 15-minute auto-revert heartbeat.
 
 ## Design principles
 

@@ -48,6 +48,15 @@
 - [ ] Verify and tune standard school-date rules against each annual official school calendar and support school-type exceptions via a dedicated HA calendar.
 - [ ] Validate long-horizon demand estimates against at least one full year of actual household measurements.
 
+## v0.6.2 — go-e phase-aware EV charging
+
+- [x] Reuse the go-e APIv2 integration's native `psm` select entity; no private API client or modification of the go-e integration is required.
+- [x] Set phase preference to automatic (`psm=0`) in PV ECO mode so the wallbox retains its native surplus thresholds and phase-switch behavior.
+- [x] Prefer one-phase grid top-up when it can meet the departure deadline; promote to three phases when one phase is too slow and live grid headroom supports three-phase minimum current.
+- [x] Keep the previous configured phase count as a compatibility fallback when no phase-mode entity is mapped.
+- [x] Capture and restore the original phase preference with the other HEMS setpoints; require the mapped select to expose the live `0/1/2` options.
+- [ ] Verify phase preference read-back, safe relay transition, supported firmware/charger hardware, and ID.4 acceptance during real charging before active control is enabled.
+
 ## v0.6.1 — Overnight departure charging and live setpoint capabilities
 
 - [x] Support next-calendar-day departures within the next 24 hours using the go-e native Automatic Stop time-of-day target.

@@ -4,7 +4,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.6.1"
+VERSION = "0.6.2"
 PLATFORMS = (Platform.SENSOR, Platform.SELECT, Platform.BUTTON)
 
 CONF_NAME = "name"
@@ -60,6 +60,7 @@ CONF_EV_CONNECTED_ENTITY = "ev_connected_entity"
 CONF_GOE_PV_SURPLUS_SWITCH_ENTITY = "goe_pv_surplus_switch_entity"
 CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY = "goe_charge_pause_switch_entity"
 CONF_GOE_LOGIC_MODE_ENTITY = "goe_logic_mode_entity"
+CONF_GOE_PHASE_MODE_ENTITY = "goe_phase_mode_entity"
 CONF_GOE_ENERGY_TARGET_ENTITY = "goe_energy_target_entity"
 CONF_GOE_STOP_TIME_ENTITY = "goe_stop_time_entity"
 CONF_GOE_CURRENT_LIMIT_ENTITY = "goe_current_limit_entity"
@@ -82,6 +83,7 @@ CONTROL_ENTITY_KEYS = (
     CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_LOGIC_MODE_ENTITY,
+    CONF_GOE_PHASE_MODE_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
     CONF_GOE_STOP_TIME_ENTITY,
     CONF_GOE_CURRENT_LIMIT_ENTITY,
@@ -192,6 +194,7 @@ DEFAULTS = {
     # the exact ID.4 battery variant is confirmed.
     CONF_AUTOMATIC_CONTROL_ENABLED: False,
     CONF_EV_BATTERY_CAPACITY_KWH: 0.0,
+    CONF_GOE_PHASE_MODE_ENTITY: None,
     CONF_EV_CONSUMPTION_KWH_PER_100KM: 20.0,
     CONF_EV_TARGET_SOC_BUFFER_PCT: 5.0,
     CONF_EV_MAX_CHARGING_CURRENT_A: 16,

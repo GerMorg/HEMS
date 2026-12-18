@@ -52,6 +52,7 @@ from .const import (
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
     CONF_GOE_LOGIC_MODE_ENTITY,
+    CONF_GOE_PHASE_MODE_ENTITY,
     CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
     CONF_GOE_STOP_TIME_ENTITY,
     CONF_GRID_EXPORT_POWER_SIGN,
@@ -944,6 +945,9 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     selector.EntitySelectorConfig(domain="switch")
                 ),
                 probatio.Optional(CONF_GOE_LOGIC_MODE_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="select")
+                ),
+                probatio.Optional(CONF_GOE_PHASE_MODE_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="select")
                 ),
                 probatio.Optional(CONF_GOE_ENERGY_TARGET_ENTITY): selector.EntitySelector(
