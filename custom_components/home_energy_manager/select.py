@@ -61,7 +61,7 @@ class HEMSModeSelect(CoordinatorEntity[HEMSCoordinator], SelectEntity):
         return option if option in self._attr_options else MODE_MONITOR
 
     async def async_select_option(self, option: str) -> None:
-        """Persist the mode and reload through Home Assistant's config-entry listener."""
+        """Persist and apply the selected mode immediately."""
         if option not in self._attr_options:
             return
         new_options = {**self._entry.options, CONF_MODE: option}
