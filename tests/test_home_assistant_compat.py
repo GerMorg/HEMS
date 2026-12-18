@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 
 import probatio
 from homeassistant.config_entries import OptionsFlowWithReload
+from homeassistant.const import Platform
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
@@ -62,6 +63,9 @@ def test_all_home_assistant_modules_import() -> None:
     modules = (
         "__init__",
         "button",
+        "datetime",
+        "number",
+        "trip_form",
         "actuator",
         "config_flow",
         "const",
@@ -123,6 +127,8 @@ def test_manifest_and_translations_are_valid_json() -> None:
     assert manifest["config_flow"] is True
     assert manifest["version"] == VERSION
     assert manifest["single_config_entry"] is True
+    assert Platform.DATETIME in PLATFORMS
+    assert Platform.NUMBER in PLATFORMS
 
     required_steps = {"install", "entities", "grid", "behavior", "forecast", "economics", "control"}
     required_forecast_fields = {
@@ -147,6 +153,10 @@ def test_manifest_and_translations_are_valid_json() -> None:
     for filename in ("strings.json", "translations/de.json", "translations/en.json"):
         translations = json.loads((INTEGRATION / filename).read_text())
         options = translations["options"]["step"]
+        assert {"datetime", "number", "button"} <= translations["entity"].keys()
+        assert "id4_trip_departure" in translations["entity"]["datetime"]
+        assert "id4_trip_distance" in translations["entity"]["number"]
+        assert {"plan_id4_trip", "clear_id4_trip"} <= translations["entity"]["button"].keys()
         assert required_steps <= options.keys()
         assert "tariffs" not in options
         assert all(
