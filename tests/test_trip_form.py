@@ -53,7 +53,7 @@ def test_dashboard_trip_draft_requires_both_explicit_inputs() -> None:
     assert history.trip_draft["departure_confirmed"] is True
     assert trip_draft_is_ready(history)
 
-    update_trip_draft(history, submitted=True)
+    history.set_trip_draft({**history.trip_draft, "submitted": True})
     assert not trip_draft_is_ready(history)
 
 
