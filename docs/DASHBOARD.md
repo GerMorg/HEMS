@@ -11,7 +11,7 @@ integration creates these native Home Assistant entities on the HEMS device:
 | **ID.4 Streckenlänge** | Total route distance in kilometres |
 | **ID.4-Fahrt planen** | Saves the one-off trip using the same validation as the HEMS service |
 | **ID.4-Fahrtplan löschen** | Removes the manual plan and returns priority to learned mobility |
-| **ID.4 trip planning status** | Shows input readiness, SoC freshness, range and control-mode status |
+| **ID.4-Fahrtplanung** | Shows input readiness, SoC freshness, range and control-mode status |
 
 To add the form to a dashboard:
 
