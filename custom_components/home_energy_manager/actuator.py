@@ -521,7 +521,7 @@ class HEMSControlAdapter:
                     ),
                     await self._write_entity(
                         self._option(CONF_GOE_STOP_TIME_ENTITY),
-                        schedule["stop_time_seconds"],
+                        schedule["stop_time_seconds"] // 60,
                     ),
                     await self._write_entity(
                         self._option(CONF_GOE_CURRENT_LIMIT_ENTITY),
