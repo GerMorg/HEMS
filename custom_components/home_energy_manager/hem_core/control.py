@@ -8,6 +8,7 @@ from typing import Any
 
 from .mobility import required_charge_energy_wh, stop_time_seconds
 
+
 def normalize_number_setpoint(
     value: float,
     minimum: float,
