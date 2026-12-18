@@ -162,7 +162,8 @@ class HEMSClearTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
         )
         draft = dict(self.coordinator.history.trip_draft or {})
         draft.update(
-            departure_confirmed=False,
+            date_confirmed=False,
+            time_confirmed=False,
             distance_confirmed=False,
             submitted=False,
         )

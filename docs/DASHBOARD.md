@@ -7,7 +7,8 @@ integration creates these native Home Assistant entities on the HEMS device:
 
 | Entity | Purpose |
 | --- | --- |
-| **ID.4 Abfahrt** | Date and local time when the vehicle must be ready |
+| **ID.4 Abfahrtsdatum** | Local departure date |
+| **ID.4 Abfahrtszeit** | Local departure time |
 | **ID.4 Streckenlänge** | Total route distance in kilometres |
 | **ID.4-Fahrt planen** | Saves the one-off trip using the same validation as the HEMS service |
 | **ID.4-Fahrtplan löschen** | Removes the manual plan and returns priority to learned mobility |
@@ -17,13 +18,18 @@ To add the form to a dashboard:
 
 1. Open the dashboard and select **Edit dashboard**.
 2. Add the built-in **Entities** card.
-3. Select the HEMS device and add the five entities listed above.
+3. Select the HEMS device and add the six entities listed above.
 4. Save the card.
 
-The date/time and distance values are stored in the HEMS local history. They
-survive Home Assistant restarts. The plan button stays unavailable until both
-fields have been changed explicitly; the initial displayed values are only
-placeholders and cannot accidentally be submitted.
+After upgrading to 0.6.8, replace the previous combined **ID.4 Abfahrt**
+entity in an existing card with the new **ID.4 Abfahrtsdatum** and
+**ID.4 Abfahrtszeit** entities.
+
+The date, time and distance values are stored together in the HEMS local history
+and survive Home Assistant restarts. Date and time are separate native input
+rows, so both can be changed directly in the card without opening a second
+dialog. The plan button stays unavailable until all three values have been
+changed explicitly; the displayed defaults cannot accidentally be submitted.
 
 A manual plan requires a mapped ID.4 SoC sensor with a reading no older than
 30 minutes and a configured usable vehicle battery capacity and consumption

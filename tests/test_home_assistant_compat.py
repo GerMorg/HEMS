@@ -15,6 +15,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
+import custom_components.home_energy_manager as integration_module
 from custom_components.home_energy_manager import actuator as actuator_module
 from custom_components.home_energy_manager.actuator import HEMSControlAdapter
 from custom_components.home_energy_manager.button import HEMSRediscoverButton
@@ -64,8 +65,9 @@ def test_all_home_assistant_modules_import() -> None:
     modules = (
         "__init__",
         "button",
-        "datetime",
+        "date",
         "number",
+        "time",
         "trip_form",
         "actuator",
         "config_flow",
@@ -82,6 +84,11 @@ def test_all_home_assistant_modules_import() -> None:
     for module in modules:
         importlib.import_module(f"custom_components.home_energy_manager.{module}")
 
+    assert integration_module.DateTime is datetime
+    assert isinstance(datetime.now(UTC), integration_module.DateTime)
+    validated_departure = cv.datetime("2026-12-20T07:30:00+01:00")
+    assert isinstance(validated_departure, integration_module.DateTime)
+
     for module in (
         "calendar_features",
         "control",
@@ -96,6 +103,50 @@ def test_all_home_assistant_modules_import() -> None:
             f"custom_components.home_energy_manager.hem_core.{module}"
         )
         assert Path(imported.__file__).is_relative_to(INTEGRATION)
+
+
+def test_upgrade_removes_only_the_retired_combined_trip_datetime_entity(
+    monkeypatch,
+) -> None:
+    from custom_components.home_energy_manager import date as date_module
+    from custom_components.home_energy_manager.date import (
+        _remove_retired_datetime_entity,
+    )
+
+    removed: list[str] = []
+
+    class FakeRegistry:
+        def async_remove(self, entity_id: str) -> None:
+            removed.append(entity_id)
+
+    entries = [
+        SimpleNamespace(
+            domain="datetime",
+            unique_id="entry123_id4_trip_departure",
+            entity_id="datetime.hems_id4_abfahrt",
+        ),
+        SimpleNamespace(
+            domain="datetime",
+            unique_id="entry123_other_datetime",
+            entity_id="datetime.hems_other",
+        ),
+        SimpleNamespace(
+            domain="date",
+            unique_id="entry123_id4_trip_date",
+            entity_id="date.hems_abfahrtsdatum",
+        ),
+    ]
+    registry = FakeRegistry()
+    monkeypatch.setattr(date_module.er, "async_get", lambda hass: registry)
+    monkeypatch.setattr(
+        date_module.er,
+        "async_entries_for_config_entry",
+        lambda current_registry, entry_id: entries,
+    )
+
+    _remove_retired_datetime_entity(object(), SimpleNamespace(entry_id="entry123"))
+
+    assert removed == ["datetime.hems_id4_abfahrt"]
 
 
 def test_options_flow_uses_home_assistants_reload_helper() -> None:
@@ -128,7 +179,8 @@ def test_manifest_and_translations_are_valid_json() -> None:
     assert manifest["config_flow"] is True
     assert manifest["version"] == VERSION
     assert manifest["single_config_entry"] is True
-    assert Platform.DATETIME in PLATFORMS
+    assert Platform.DATE in PLATFORMS
+    assert Platform.TIME in PLATFORMS
     assert Platform.NUMBER in PLATFORMS
 
     required_steps = {"install", "entities", "grid", "behavior", "forecast", "economics", "control"}
@@ -154,8 +206,9 @@ def test_manifest_and_translations_are_valid_json() -> None:
     for filename in ("strings.json", "translations/de.json", "translations/en.json"):
         translations = json.loads((INTEGRATION / filename).read_text())
         options = translations["options"]["step"]
-        assert {"datetime", "number", "button"} <= translations["entity"].keys()
-        assert "id4_trip_departure" in translations["entity"]["datetime"]
+        assert {"date", "time", "number", "button"} <= translations["entity"].keys()
+        assert "id4_trip_date" in translations["entity"]["date"]
+        assert "id4_trip_time" in translations["entity"]["time"]
         assert "id4_trip_distance" in translations["entity"]["number"]
         assert {"plan_id4_trip", "clear_id4_trip"} <= translations["entity"]["button"].keys()
         assert required_steps <= options.keys()

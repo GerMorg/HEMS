@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime as DateTime
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
@@ -44,7 +44,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HEMSConfigEntry) -> bool
         """Register a one-off distance/departure plan for the ID.4."""
         current: HEMSCoordinator = hass.data[DOMAIN][entry.entry_id]
         departure = call.data["departure"]
-        if not isinstance(departure, datetime):
+        if not isinstance(departure, DateTime):
             raise HomeAssistantError("Departure must be a valid date and time.")
         if departure.tzinfo is None:
             departure = dt_util.as_local(departure)

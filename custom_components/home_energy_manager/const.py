@@ -6,12 +6,13 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.6.7"
+VERSION = "0.6.8"
 PLATFORMS = (
     Platform.SENSOR,
     Platform.SELECT,
     Platform.BUTTON,
-    Platform.DATETIME,
+    Platform.DATE,
+    Platform.TIME,
     Platform.NUMBER,
 )
 
