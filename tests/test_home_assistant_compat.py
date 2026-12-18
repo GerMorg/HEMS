@@ -544,7 +544,7 @@ def test_final_options_submission_returns_create_entry_data() -> None:
         assert result["data"]["shadow_economics_enabled"] is False
         assert result["data"]["battery_capacity_kwh"] == 0.0
         assert result["data"]["battery_wear_cost_eur_kwh"] == 0.05
-        assert result["data"]["automatic_control_enabled"] is False
+        assert CONF_AUTOMATIC_CONTROL_ENABLED not in result["data"]
         assert result["data"]["ev_solar_overflow_enabled"] is True
 
     asyncio.run(submit_options())
