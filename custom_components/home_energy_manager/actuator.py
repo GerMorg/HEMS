@@ -1127,10 +1127,16 @@ class HEMSControlAdapter:
             )
 
     async def async_stop(self) -> None:
-        """Stop the go-e keepalive timer before unloading the integration."""
+        """Stop the keepalive and cancel an in-flight PV-data update."""
         if self._pv_unsub is not None:
             self._pv_unsub()
             self._pv_unsub = None
+        if self._pv_task is not None and not self._pv_task.done():
+            self._pv_task.cancel()
+            try:
+                await self._pv_task
+            except asyncio.CancelledError:
+                pass
 
     def _schedule_pv_data(self, data: dict, now: datetime) -> None:
         """Keep the go-e PV-surplus data alive without blocking metering."""
