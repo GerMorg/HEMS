@@ -40,10 +40,10 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"(smart.?meter).*(power|leistung)"),
     ),
     ROLE_PV_POWER: (
-        re.compile(r"(inverter|wechselrichter).*(ac)?.*(power|leistung)"),
+        re.compile(r"(power|leistung)[ _-]*photovoltaics?"),
+        re.compile(r"photovoltaics?.*(power|leistung)"),
         re.compile(r"(pv|solar|photovoltaik).*(power|leistung)"),
         re.compile(r"(power|leistung).*(pv|solar|photovoltaik)"),
-        re.compile(r"power_photovoltaics"),
     ),
     ROLE_PV_ENERGY_TOTAL: (
         re.compile(r"(pv|solar|photovoltaik).*(energy|energie).*(total|gesamt|yield|produced)"),
@@ -121,6 +121,12 @@ def _score(role: str, state: State) -> int:
     if role == ROLE_EV_SOC and not re.search(
         r"(id.?4|volkswagen|vehicle|fahrzeug|vag)", haystack
     ):
+        return 0
+    if role == ROLE_PV_POWER and re.search(
+        r"(inverter|wechselrichter).*(ac|output)|(ac|output).*(inverter|wechselrichter)",
+        haystack,
+    ) and not re.search(r"photovoltaics?", haystack):
+        # Total inverter AC power can include battery discharge on a hybrid system.
         return 0
     if role == ROLE_PV_ENERGY_TOTAL:
         if (
