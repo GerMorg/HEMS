@@ -1212,7 +1212,10 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         healthy_count = sum(
             item.get("status") in {"ok", "standby_zero"} for item in mapped_diagnostics
         )
-        issue_count = sum(item.get("status") != "ok" for item in mapped_diagnostics)
+        issue_count = sum(
+            item.get("status") not in {"ok", "standby_zero"}
+            for item in mapped_diagnostics
+        )
 
         if grid_status == "ok":
             if house_load_status == "derived":
