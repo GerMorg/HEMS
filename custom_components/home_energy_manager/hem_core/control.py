@@ -227,6 +227,7 @@ def plan_solar_overflow_absorption(
     battery_reserve_soc_pct: float,
     ev_soc_pct: float | None,
     ev_battery_capacity_kwh: float,
+    ev_charging_efficiency_pct: float = 90.0,
     ev_max_target_soc_pct: float = 90.0,
     minimum_overflow_kwh: float = 0.8,
 ) -> dict[str, Any]:
@@ -252,6 +253,7 @@ def plan_solar_overflow_absorption(
         ev_soc = float(ev_soc_pct)
         battery_capacity = float(battery_capacity_kwh)
         ev_capacity = float(ev_battery_capacity_kwh)
+        charging_efficiency = float(ev_charging_efficiency_pct)
         reserve_pct = float(battery_reserve_soc_pct)
         max_ev_soc = float(ev_max_target_soc_pct)
         minimum_overflow = float(minimum_overflow_kwh)
@@ -263,6 +265,7 @@ def plan_solar_overflow_absorption(
         ev_soc,
         battery_capacity,
         ev_capacity,
+        charging_efficiency,
         reserve_pct,
         max_ev_soc,
         minimum_overflow,
@@ -273,7 +276,11 @@ def plan_solar_overflow_absorption(
         return {"status": "invalid_input", "shift_kwh": 0.0}
     if not 0 < battery_capacity <= 100 or not 0 < ev_capacity <= 120:
         return {"status": "capacity_unavailable", "shift_kwh": 0.0}
-    if not 0 <= reserve_pct < 100 or not ev_soc < max_ev_soc <= 100:
+    if (
+        not 0 <= reserve_pct < 100
+        or not 80 <= charging_efficiency <= 100
+        or not ev_soc < max_ev_soc <= 100
+    ):
         return {"status": "target_unavailable", "shift_kwh": 0.0}
 
     reserve_kwh = battery_capacity * reserve_pct / 100
@@ -344,7 +351,7 @@ def plan_solar_overflow_absorption(
     deadline = first_overflow_at - timedelta(minutes=15)
     target_soc = min(
         max_ev_soc,
-        ev_soc + shift_kwh / ev_capacity * 100,
+        ev_soc + shift_kwh * (charging_efficiency / 100) / ev_capacity * 100,
     )
     return {
         "status": "shift_available",
