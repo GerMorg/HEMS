@@ -253,6 +253,13 @@ def _normalise_value(
     return None, "unsupported_role"
 
 
+def _battery_flow_required(entity_map: dict[str, str | None]) -> bool:
+    """Require signed battery power whenever any battery role is configured."""
+    return bool(
+        entity_map.get(ROLE_BATTERY_SOC) or entity_map.get(ROLE_BATTERY_POWER)
+    )
+
+
 def _latest_total_load_sample_age_seconds(
     samples: list[dict],
     *,
@@ -654,10 +661,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         # total inverter AC output. When a battery is configured, its signed
         # power must always be included in the balance; an optional checkbox
         # here would permit a silently wrong household-load measurement.
-        include_battery_flow = bool(
-            self.entity_map.get(ROLE_BATTERY_SOC)
-            or self.entity_map.get(ROLE_BATTERY_POWER)
-        )
+        include_battery_flow = _battery_flow_required(self.entity_map)
         house_load_w = derive_house_load_power_w(
             inverter_power_w=pv_power_w,
             grid_import_power_w=grid_import_w,
