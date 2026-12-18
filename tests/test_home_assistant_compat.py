@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock
 
 import probatio
 from homeassistant.config_entries import OptionsFlowWithReload
+from homeassistant.const import Platform
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
@@ -32,6 +33,7 @@ from custom_components.home_energy_manager.const import (
     MODE_ACTIVE,
     MODE_SHADOW,
     MODES,
+    PLATFORMS,
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
     VERSION,
@@ -62,6 +64,9 @@ def test_all_home_assistant_modules_import() -> None:
     modules = (
         "__init__",
         "button",
+        "datetime",
+        "number",
+        "trip_form",
         "actuator",
         "config_flow",
         "const",
@@ -123,6 +128,8 @@ def test_manifest_and_translations_are_valid_json() -> None:
     assert manifest["config_flow"] is True
     assert manifest["version"] == VERSION
     assert manifest["single_config_entry"] is True
+    assert Platform.DATETIME in PLATFORMS
+    assert Platform.NUMBER in PLATFORMS
 
     required_steps = {"install", "entities", "grid", "behavior", "forecast", "economics", "control"}
     required_forecast_fields = {
@@ -147,6 +154,10 @@ def test_manifest_and_translations_are_valid_json() -> None:
     for filename in ("strings.json", "translations/de.json", "translations/en.json"):
         translations = json.loads((INTEGRATION / filename).read_text())
         options = translations["options"]["step"]
+        assert {"datetime", "number", "button"} <= translations["entity"].keys()
+        assert "id4_trip_departure" in translations["entity"]["datetime"]
+        assert "id4_trip_distance" in translations["entity"]["number"]
+        assert {"plan_id4_trip", "clear_id4_trip"} <= translations["entity"]["button"].keys()
         assert required_steps <= options.keys()
         assert "tariffs" not in options
         assert all(
@@ -923,7 +934,7 @@ def test_behavior_form_only_shows_relevant_grid_and_optional_sensor_settings() -
 def test_sensor_inventory_is_lean_and_keeps_primary_outputs() -> None:
     """Expose useful measurements and consolidate intermediate diagnostics."""
     keys = {description.key for description in SENSORS}
-    assert len(SENSORS) <= 27
+    assert len(SENSORS) <= 28
     assert {
         "grid_import_power_w",
         "grid_export_power_w",
@@ -932,6 +943,7 @@ def test_sensor_inventory_is_lean_and_keeps_primary_outputs() -> None:
         "battery_soc_pct",
         "battery_power_w",
         "ev_soc_pct",
+        "ev_trip_plan_status",
         "ev_charging_power_w",
         "pv_model_forecast_today_kwh",
         "pv_model_forecast_tomorrow_kwh",
@@ -959,6 +971,7 @@ def test_optional_sensors_are_registered_only_for_configured_sources() -> None:
     assert "battery_soc_pct" not in keys
     assert "battery_power_w" not in keys
     assert "ev_soc_pct" not in keys
+    assert "ev_trip_plan_status" not in keys
     assert "ev_charging_power_w" not in keys
     assert "pv_energy_total_kwh" not in keys
     assert "pv_forecast_today_kwh" not in keys
