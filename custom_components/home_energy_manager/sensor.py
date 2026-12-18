@@ -75,7 +75,7 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
     ),
     HEMSSensorDescription(
         key="pv_power_w",
-        name="PV power",
+        name="PV generation power",
         icon="mdi:solar-power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
