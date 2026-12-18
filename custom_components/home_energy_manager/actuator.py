@@ -4,25 +4,30 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
     CONF_AUTOMATIC_CONTROL_ENABLED,
     CONF_BATTERY_PROTECT_SOC_PCT,
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_RESERVE_SOC,
     CONF_EV_BATTERY_CAPACITY_KWH,
+    CONF_EV_CHARGING_EFFICIENCY_PCT,
     CONF_EV_CHARGING_PHASES,
     CONF_EV_CONNECTED_ENTITY,
     CONF_EV_CONSUMPTION_KWH_PER_100KM,
     CONF_EV_MAX_CHARGING_CURRENT_A,
     CONF_EV_SCHEDULE_LEAD_HOURS,
+    CONF_EV_SOLAR_OVERFLOW_ENABLED,
+    CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
     CONF_EV_TARGET_SOC_BUFFER_PCT,
     CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY,
     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
-    CONF_FRONIUS_FALLBACK_CONFIRMED,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
@@ -35,6 +40,7 @@ from .const import (
 )
 from .hem_core.control import (
     plan_ev_charge,
+    plan_solar_overflow_absorption,
     recommend_battery_discharge_limit,
 )
 from .hem_core.mobility import infer_next_trip_plan, manual_trip_target_soc
@@ -44,7 +50,6 @@ GOE_DOMAIN = "goecharger_api2"
 GOE_PV_DATA_SERVICE = "set_pv_data"
 GOE_PV_DATA_INTERVAL_SECONDS = 4.0
 EV_CONNECTION_MAX_AGE_SECONDS = 120
-MIN_GO_E_CURRENT_A = 6
 
 
 def _boolean_state(
@@ -74,6 +79,7 @@ class HEMSControlAdapter:
         self.history = coordinator.history
         self.options = coordinator.options
         self._pv_task: asyncio.Task | None = None
+        self._pv_unsub = None
         self._pv_last_sent = 0.0
         self._pv_last_error: str | None = None
         self._last_fronius_action: dict = {}
@@ -162,9 +168,7 @@ class HEMSControlAdapter:
         """Only control a mapped official Fronius setpoint with native auto-revert."""
         number_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
         switch_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY)
-        if not number_id or not switch_id or not self._option(
-            CONF_FRONIUS_FALLBACK_CONFIRMED, False
-        ):
+        if not number_id or not switch_id:
             return False
         registry = er.async_get(self.hass)
         number_entry = registry.async_get(number_id)
@@ -185,13 +189,17 @@ class HEMSControlAdapter:
         )
 
     def _forecast_energy(self, points: list[dict], *, key: str) -> float | None:
-        """Integrate a complete 24-hour quarter-hour profile into kWh."""
+        """Integrate a conservative 24-hour forecast profile into kWh."""
         if len(points) < 90:
             return None
         values = []
         for point in points[:96]:
             raw = point.get(key)
             try:
+                if raw is None and key == "p10":
+                    raw = float(point["watts"]) * 0.85
+                elif raw is None and key == "p90_w":
+                    raw = float(point["watts"]) * 1.10
                 value = float(raw)
             except (TypeError, ValueError, OverflowError):
                 return None
@@ -216,12 +224,31 @@ class HEMSControlAdapter:
         sensor_ages = data.get("sensor_age_seconds", {})
         battery_soc_age = sensor_ages.get("battery_soc")
         if battery_soc_age is None or battery_soc_age > 900:
-            return {"status": "stale_battery_soc", "reason": "Battery SoC must be fresh within 15 minutes."}
+            return {
+                "status": "stale_battery_soc",
+                "reason": "Battery SoC must be fresh within 15 minutes.",
+            }
+        if data.get("quarter_import_status") != "ready":
+            return {
+                "status": "grid_data_unavailable",
+                "reason": "A complete, fresh quarter-hour net-grid projection is required.",
+            }
+        if data.get("pv_forecast_age_seconds") is None or data["pv_forecast_age_seconds"] > 21_600:
+            return {
+                "status": "stale_pv_forecast",
+                "reason": "The PV forecast must be no older than six hours.",
+            }
+        load_age = data.get("load_forecast_sample_age_seconds")
+        if load_age is None or load_age > 3600:
+            return {
+                "status": "stale_load_forecast",
+                "reason": "A valid household-load sample no older than one hour is required.",
+            }
 
         pv_points = data.get("pv_forecast_profile_24h", [])
         load_points = data.get("learning_total_load_profile_24h", [])
-        pv_energy = self._forecast_energy(pv_points, key="watts")
-        load_energy = self._forecast_energy(load_points, key="watts")
+        pv_energy = self._forecast_energy(pv_points, key="p10")
+        load_energy = self._forecast_energy(load_points, key="p90_w")
         plan = recommend_battery_discharge_limit(
             projected_quarter_import_kw=data.get("projected_quarter_import_kw"),
             grid_limit_kw=float(
@@ -340,10 +367,68 @@ class HEMSControlAdapter:
 
         ev_soc = data.get("ev_soc_pct")
         trip = self._departure_target(now, ev_soc)
-        departure = trip.get("departure_at") if isinstance(trip.get("departure_at"), datetime) else None
+        departure = (
+            trip.get("departure_at")
+            if isinstance(trip.get("departure_at"), datetime)
+            else None
+        )
         target_soc = trip.get("target_soc_pct")
         if not isinstance(target_soc, (int, float)):
             target_soc = None
+
+        # A manually planned journey has priority. Otherwise, when the
+        # forecast predicts PV export after the battery fills, consume some
+        # of the stored energy in the connected EV before that surplus arrives.
+        if (
+            trip.get("source") != "manual_trip"
+            and self._option(CONF_EV_SOLAR_OVERFLOW_ENABLED, True)
+            and ev_soc is not None
+            and data.get("battery_soc_pct") is not None
+        ):
+            overflow = plan_solar_overflow_absorption(
+                pv_profile=data.get("pv_forecast_profile_24h", []),
+                load_profile=data.get("learning_total_load_profile_24h", []),
+                battery_soc_pct=data.get("battery_soc_pct"),
+                battery_capacity_kwh=float(
+                    self._option(CONF_BATTERY_CAPACITY, DEFAULTS[CONF_BATTERY_CAPACITY])
+                ),
+                battery_reserve_soc_pct=max(
+                    float(self._option(
+                        CONF_BATTERY_RESERVE_SOC,
+                        DEFAULTS[CONF_BATTERY_RESERVE_SOC],
+                    )),
+                    float(self._option(
+                        CONF_BATTERY_PROTECT_SOC_PCT,
+                        DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
+                    )),
+                ),
+                ev_soc_pct=ev_soc,
+                ev_battery_capacity_kwh=float(
+                    self._option(
+                        CONF_EV_BATTERY_CAPACITY_KWH,
+                        DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
+                    )
+                ),
+                ev_max_target_soc_pct=float(
+                    self._option(
+                        CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
+                        DEFAULTS[CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT],
+                    )
+                ),
+            )
+            if overflow.get("status") == "shift_available":
+                deadline = datetime.fromisoformat(overflow["deadline_at"])
+                if target_soc is None or overflow["target_soc_pct"] > target_soc:
+                    target_soc = overflow["target_soc_pct"]
+                if departure is None or deadline < departure:
+                    departure = deadline
+                trip = {
+                    **trip,
+                    "source": "solar_overflow",
+                    "departure_at": departure,
+                    "target_soc_pct": target_soc,
+                    "solar_overflow": overflow,
+                }
 
         schedule = plan_ev_charge(
             connected=connected,
@@ -358,7 +443,9 @@ class HEMSControlAdapter:
                     DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
                 )
             ),
-            projected_quarter_import_kw=data.get("projected_quarter_import_kw"),
+            projected_quarter_net_import_kw=data.get(
+                "projected_quarter_net_import_kw"
+            ),
             current_ev_power_w=data.get("ev_charging_power_w"),
             grid_limit_kw=float(
                 self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
@@ -381,6 +468,12 @@ class HEMSControlAdapter:
                 self._option(
                     CONF_EV_SCHEDULE_LEAD_HOURS,
                     DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
+                )
+            ),
+            charging_efficiency_pct=float(
+                self._option(
+                    CONF_EV_CHARGING_EFFICIENCY_PCT,
+                    DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
                 )
             ),
         )
@@ -462,7 +555,46 @@ class HEMSControlAdapter:
             "scheduled_current_a": schedule.get("current_a"),
             "connection_age_seconds": connection_age,
             "pv_data_error": self._pv_last_error,
+            "solar_overflow": trip.get("solar_overflow"),
         }
+
+
+    async def async_start(self) -> None:
+        """Start the 4-second go-e PV-data keepalive when active control is enabled."""
+        if not self._option(CONF_AUTOMATIC_CONTROL_ENABLED, False):
+            return
+        if self._pv_unsub is None:
+            self._pv_unsub = async_track_time_interval(
+                self.hass,
+                self._handle_pv_tick,
+                timedelta(seconds=GOE_PV_DATA_INTERVAL_SECONDS),
+            )
+
+    @callback
+    def _handle_pv_tick(self, now: datetime) -> None:
+        """Queue a non-blocking go-e update at the EVSE's required cadence."""
+        self.hass.async_create_task(self._async_pv_tick(now))
+
+    async def _async_pv_tick(self, now: datetime) -> None:
+        """Feed current grid/PV/battery values to the go-e ECO controller."""
+        if not self._option(CONF_AUTOMATIC_CONTROL_ENABLED, False):
+            return
+        if self._last_ev_action.get("status") != "eco":
+            return
+        data = self.coordinator.data
+        if not isinstance(data, dict) or data.get("grid_status") != "ok":
+            return
+        connected, _ = _boolean_state(
+            self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
+        )
+        if connected is True:
+            self._schedule_pv_data(data, now)
+
+    async def async_stop(self) -> None:
+        """Stop the go-e keepalive timer before unloading the integration."""
+        if self._pv_unsub is not None:
+            self._pv_unsub()
+            self._pv_unsub = None
 
     def _schedule_pv_data(self, data: dict, now: datetime) -> None:
         """Keep the go-e PV-surplus data alive without blocking metering."""
@@ -510,6 +642,8 @@ class HEMSControlAdapter:
             CONF_AUTOMATIC_CONTROL_ENABLED,
             DEFAULTS[CONF_AUTOMATIC_CONTROL_ENABLED],
         ):
+            if self.history.control_baselines:
+                await self.async_restore_originals()
             return {"status": "disabled", "reason": "Automatic control is disabled."}
 
         ev_task = self._apply_goe(data, now)
@@ -628,7 +762,8 @@ class HEMSControlAdapter:
         return {"restored": restored, "failures": failures}
 
     async def async_shutdown(self) -> None:
-        """Cancel pending PV writes and return mapped device setpoints to their baselines."""
+        """Cancel timers and restore mapped device setpoints to their baselines."""
+        await self.async_stop()
         if self._pv_task is not None and not self._pv_task.done():
             self._pv_task.cancel()
             try:
