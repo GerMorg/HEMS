@@ -1,5 +1,7 @@
 """Constants for the Home Energy Manager integration."""
 
+from typing import Any
+
 from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
@@ -100,6 +102,22 @@ MODE_MONITOR = "monitor"
 MODE_SHADOW = "shadow"
 MODE_ACTIVE = "active"
 MODES = (MODE_MONITOR, MODE_SHADOW, MODE_ACTIVE)
+
+
+def migrate_operating_mode_options(options: dict[str, Any]) -> dict[str, Any]:
+    """Migrate the former separate control toggle into the single mode setting."""
+    migrated = dict(options)
+    legacy_enabled = migrated.pop(CONF_AUTOMATIC_CONTROL_ENABLED, False)
+    if isinstance(legacy_enabled, str):
+        legacy_enabled = legacy_enabled.strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+    if legacy_enabled:
+        migrated[CONF_MODE] = MODE_ACTIVE
+    return migrated
 
 FORECAST_SOURCE_AUTO = "auto"
 FORECAST_SOURCE_HELIOS_ONLY = "helios_only"
