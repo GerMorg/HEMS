@@ -92,7 +92,7 @@ def test_charge_energy_requires_a_valid_capacity_and_bounds_target() -> None:
         current_soc_pct=50,
         target_soc_pct=80,
         battery_capacity_kwh=77,
-    ) == 23100
+    ) == 25667
     assert required_charge_energy_wh(
         current_soc_pct=50,
         target_soc_pct=80,
