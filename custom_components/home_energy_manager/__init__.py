@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from datetime import datetime
-from typing import Any
-
 import voluptuous as vol
 
 from homeassistant.core import HomeAssistant, ServiceCall
