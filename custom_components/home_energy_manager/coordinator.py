@@ -692,8 +692,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             else:
                 house_base_load_w = max(0.0, house_load_w - ev_charging_w)
 
-        if grid_import_w is not None:
-            self.history.record_grid_sample(now, grid_import_w)
+        if grid_power_signed_w is not None and grid_status == "ok":
+            self.history.record_grid_sample(now, grid_power_signed_w)
 
         if now.timestamp() - self._last_learning_sample >= LEARNING_SAMPLE_SECONDS:
             self.history.add_learning_sample(
@@ -944,6 +944,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         )
         quarter_import_metrics = self.history.current_quarter_metrics(now)
         projected_quarter_import_kw = quarter_import_metrics.get("projected_import_kw")
+        projected_quarter_net_import_kw = quarter_import_metrics.get(
+            "projected_net_import_kw"
+        )
         quarter_import_headroom_kw = (
             round(grid_limit - float(projected_quarter_import_kw), 3)
             if projected_quarter_import_kw is not None
@@ -1196,6 +1199,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "pv_forecast_verification_metrics": pv_forecast_metrics,
             "current_quarter_import_kw": quarter_import_metrics.get("average_import_kw"),
             "projected_quarter_import_kw": projected_quarter_import_kw,
+            "projected_quarter_net_import_kw": projected_quarter_net_import_kw,
             "quarter_import_status": quarter_import_metrics.get("status"),
             "quarter_import_elapsed_pct": quarter_import_metrics.get("interval_elapsed_pct"),
             "quarter_import_elapsed_seconds": quarter_import_metrics.get("elapsed_seconds"),
