@@ -13,12 +13,12 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
+    BATTERY_STANDBY_MAX_AGE_SECONDS,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_DISCHARGE,
     CONF_BATTERY_PROTECT_SOC_PCT,
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_STANDBY_ENTITY,
-    BATTERY_STANDBY_MAX_AGE_SECONDS,
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_EV_BATTERY_CAPACITY_KWH,
     CONF_EV_CHARGING_EFFICIENCY_PCT,
