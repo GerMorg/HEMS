@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from homeassistant.config_entries import ConfigEntry
 from datetime import datetime
+
 import voluptuous as vol
+
+from homeassistant.config_entries import ConfigEntry
 
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
@@ -51,7 +53,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: HEMSConfigEntry) -> bool
         soc = (current.data or {}).get("ev_soc_pct")
         soc_age = (current.data or {}).get("sensor_age_seconds", {}).get("ev_soc")
         if soc is None or soc_age is None or soc_age > 86_400:
-            raise HomeAssistantError("A fresh ID.4 state-of-charge sensor is required to plan a trip.")
+            raise HomeAssistantError(
+                "A fresh ID.4 state-of-charge sensor is required to plan a trip."
+            )
         try:
             await current.control_adapter.async_plan_trip(
                 departure=departure,
