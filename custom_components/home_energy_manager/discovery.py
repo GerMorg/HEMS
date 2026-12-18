@@ -128,6 +128,12 @@ def _score(role: str, state: State) -> int:
     ) and not re.search(r"photovoltaics?", haystack):
         # Total inverter AC power can include battery discharge on a hybrid system.
         return 0
+    if role == ROLE_PV_POWER and re.search(
+        r"(battery|batterie|akku)", haystack
+    ):
+        # SolarNet Power battery contains "solar" in the entity name but is
+        # storage flow, never PV generator output.
+        return 0
     if role == ROLE_BATTERY_POWER:
         # Prefer Fronius' signed Power battery flow channel over calculated
         # charge/discharge helpers: helper/template entities can stop reporting
