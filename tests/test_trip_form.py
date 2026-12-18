@@ -87,7 +87,9 @@ def test_trip_plan_status_explains_active_mode_gate() -> None:
         entity_map={ROLE_EV_SOC: "sensor.id4_soc"},
     )
 
-    assert _ev_trip_plan_status(coordinator) == "Plan gespeichert – Active für Ladesteuerung erforderlich"
+    assert _ev_trip_plan_status(coordinator) == (
+        "Plan gespeichert – Active für Ladesteuerung erforderlich"
+    )
 
 
 def test_trip_plan_status_waits_for_fresh_vehicle_soc() -> None:
