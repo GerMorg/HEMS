@@ -99,6 +99,7 @@ from .const import (
     GRID_SIGN_POSITIVE_IMPORT,
     HOUSE_LOAD_SIGN_NEGATIVE,
     HOUSE_LOAD_SIGN_POSITIVE,
+    MODE_ACTIVE,
     MODE_MONITOR,
     MODE_SHADOW,
     ROLE_BATTERY_POWER,
@@ -114,6 +115,15 @@ from .installation import get_installation_status, installation_summary
 _LOGGER = logging.getLogger(__name__)
 
 
+def _entity_option_label(hass, entity_id: str) -> str:
+    """Return a readable entity name together with its exact entity_id."""
+    state = hass.states.get(entity_id)
+    friendly_name = state.attributes.get("friendly_name") if state is not None else None
+    if isinstance(friendly_name, str) and friendly_name.strip() and friendly_name != entity_id:
+        return f"{friendly_name.strip()} ({entity_id})"
+    return entity_id
+
+
 def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     """Return a serialisable, range-checked options dictionary for the entry."""
     entity_keys = {f"{role}_entity" for role in ENTITY_ROLES} | {
@@ -122,8 +132,15 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     # PV coordinates are optional persisted values: before the forecast step,
     # keep them absent so the form can fall back to Home Assistant's location.
     allowed_keys = set(DEFAULTS) | entity_keys | {CONF_LATITUDE, CONF_LONGITUDE}
+    legacy_control_enabled = options.get(CONF_AUTOMATIC_CONTROL_ENABLED, False)
+    if isinstance(legacy_control_enabled, str):
+        legacy_control_enabled = legacy_control_enabled.strip().lower() in {"1", "true", "yes", "on"}
+
     cleaned = {key: value for key, value in options.items() if key in allowed_keys}
     cleaned = {**DEFAULTS, **cleaned}
+    if legacy_control_enabled:
+        cleaned[CONF_MODE] = MODE_ACTIVE
+    cleaned.pop(CONF_AUTOMATIC_CONTROL_ENABLED, None)
 
     numeric_specs = {
         CONF_GRID_LIMIT_KW: (1, 100, False),
@@ -199,7 +216,6 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_HOUSE_LOAD_INCLUDES_EV,
         CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
         CONF_SHADOW_ECONOMICS_ENABLED,
-        CONF_AUTOMATIC_CONTROL_ENABLED,
         CONF_EV_SOLAR_OVERFLOW_ENABLED,
     ):
         value = cleaned.get(key, DEFAULTS[key])
@@ -209,7 +225,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
             cleaned[key] = bool(value)
 
     allowed_values = {
-        CONF_MODE: {MODE_MONITOR, MODE_SHADOW},
+        CONF_MODE: {MODE_MONITOR, MODE_SHADOW, MODE_ACTIVE},
         CONF_AUSTRIAN_STATE: {"unknown", *AUSTRIAN_STATES},
         CONF_FORECAST_SOURCE: {
             FORECAST_SOURCE_AUTO,
@@ -307,7 +323,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         self, user_input: dict[str, Any] | None = None
     ) -> config_entries.ConfigFlowResult:
         """Start the guided setup."""
-        self._options = dict(self.config_entry.options)
+        self._options = normalise_options(dict(self.config_entry.options))
         return await self.async_step_install()
 
     async def async_step_install(
@@ -404,15 +420,22 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 },
             }
         )
-        discovered_summary = "; ".join(
-            f"{role}: {entity_id}" for role, entity_id in sorted(discovered.items())
+        entity_summary = "; ".join(
+            f"{role}: {_entity_option_label(self.hass, entity_id)}"
+            for role, entity_id in sorted(
+                {
+                    role: self._options.get(f"{role}_entity") or discovered.get(role)
+                    for role in ENTITY_ROLES
+                }.items()
+            )
+            if entity_id
         ) or "none"
         return self.async_show_form(
             step_id="entities",
             data_schema=self.add_suggested_values_to_schema(schema, suggested),
             description_placeholders={
                 "discovered_count": str(len(discovered)),
-                "discovered_summary": discovered_summary,
+                "discovered_summary": entity_summary,
             },
         )
 
@@ -633,7 +656,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     default=self._options.get(CONF_MODE, MODE_MONITOR),
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
-                        options=[MODE_MONITOR, MODE_SHADOW],
+                        options=[MODE_MONITOR, MODE_SHADOW, MODE_ACTIVE],
                         translation_key="operating_mode",
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
@@ -928,13 +951,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         defaults = DEFAULTS
         schema = probatio.Schema(
             {
-                probatio.Required(
-                    CONF_AUTOMATIC_CONTROL_ENABLED,
-                    default=self._options.get(
-                        CONF_AUTOMATIC_CONTROL_ENABLED,
-                        defaults[CONF_AUTOMATIC_CONTROL_ENABLED],
-                    ),
-                ): selector.BooleanSelector(),
                 probatio.Optional(CONF_EV_CONNECTED_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="binary_sensor")
                 ),
@@ -1072,6 +1088,11 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
             }
         )
+        control_entity_summary = "; ".join(
+            f"{key.removesuffix('_entity')}: {_entity_option_label(self.hass, self._options[key])}"
+            for key in CONTROL_ENTITY_KEYS
+            if self._options.get(key)
+        ) or "none"
         return self.async_show_form(
             step_id="control",
             data_schema=self.add_suggested_values_to_schema(
@@ -1082,4 +1103,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     if self._options.get(key)
                 },
             ),
+            description_placeholders={
+                "control_entity_summary": control_entity_summary,
+            },
         )
