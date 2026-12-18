@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from math import isfinite
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -205,7 +206,10 @@ class HEMSControlAdapter:
                 return False
             is_current = entity_id == self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
             normalized = normalize_number_setpoint(
-                requested, minimum, maximum, step, round_down=is_current
+                requested, minimum, maximum, step, round_down=(
+                    is_current
+                    or entity_id == self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
+                )
             )
             if normalized is None:
                 return False
