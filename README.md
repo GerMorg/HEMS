@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.5.0 alpha / read-only**
+> **Current status — v0.6.0 alpha / opt-in guarded control (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus inverter AC production power; household demand is derived from the energy balance. A legacy signed grid sensor remains a fallback.
@@ -20,7 +20,7 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 > - Austrian statutory public holidays, regional patron/school-free days, standard state-specific school breaks (autumn, Christmas, semester, Easter, Pentecost and summer), bridge days and an optional read-only Home Assistant calendar for local exceptions or household absences.
 > - Time-weighted 15-minute grid-import metering: trapezoidal integration between samples, conservative rejection after material gaps, a live mean-to-date and a projected quarter-hour mean for Shadow peak-shaving recommendations.
 > - Lean sensor inventory: core measurements, key forecasts and outcome metrics remain separate entities; intermediate values are grouped as attributes and retired HEMS entity IDs are removed safely.
-> - **No device control is enabled.** Fronius, go-e and Volkswagen entities are read-only inputs.
+> - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and departure charging plus a Fronius battery-discharge cap using the official integration's native 15-minute auto-revert heartbeat.
 
 ## Design principles
 
@@ -84,7 +84,7 @@ Helios Forecast is optional. When available and source mode is set to Auto, HEMS
 
 The optional planner aligns a 24-hour learned household-load profile and PV production profile into 96 quarter-hour slots. A deterministic dynamic-programming model evaluates battery charge/discharge decisions under the configured usable capacity, maximum AC charge/discharge power, soft HEMS reserve, round-trip efficiency and battery-throughput wear cost. It compares a no-battery baseline with the planned schedule and exposes estimated energy costs, expected battery throughput, terminal state of charge, peak import and a 24-row hourly schedule.
 
-The planner is disabled by default. To enable it, open **Settings → Devices & services → Home Energy Manager → Configure → Shadow economics and battery model**. Use actual contract values: import energy price, net feed-in compensation and any additional variable grid charges. Enter usable battery capacity and the lower permitted AC power limits for the battery/inverter. The 0.05 €/kWh battery-wear default is only a placeholder and should be replaced with a supported estimate.
+The planner is disabled by default. To enable it, open **Settings → Devices & services → Home Energy Manager → Configure → Shadow economics and battery model**. Use actual contract values: import energy price, net feed-in compensation and any additional variable grid charges. Enter usable battery capacity and the lower permitted AC power limits for the battery/inverter. The battery capacity and maximum discharge settings are also conservative limits for optional battery-to-EV solar-overflow shifting. The 0.05 €/kWh battery-wear default is only a placeholder and should be replaced with a supported estimate.
 
 A plan is published only when the latest valid total-household-load sample is no older than one hour, battery SoC is no older than 15 minutes, the PV forecast retrieval is no older than six hours, all 96 quarter-hour points are complete and aligned, and load-model confidence is at least 40%. Missing or stale inputs produce an explicit unavailable status rather than a schedule based on assumed zero values. The optimizer runs in Home Assistant's executor, not on the main event loop.
 
@@ -94,7 +94,10 @@ The model currently assumes constant import/export prices across the 24-hour hor
 
 - **Monitor:** collect data and expose measurements.
 - **Shadow:** additionally calculate non-binding peak-shaving recommendations.
-- **Automatic control:** not implemented; all current releases are read-only.
+- **Automatic control:** optional and disabled by default. When explicitly enabled, HEMS uses existing go-e and official Fronius entities only. The go-e APIv2 PV-data service is fed every four seconds while a connected vehicle is in ECO mode. Departure charging uses go-e Automatic Stop only with a fresh signed 15-minute net-grid projection and current EV power. The mobility learner waits for repeated weekday/weekend connection transitions before predicting routine departures; a one-off trip can be registered with the HEMS plan_trip service.
+- **Fronius battery support:** HEMS may lower the battery discharge power limit when the conservative 24-hour PV outlook is below household demand and the battery SoC is below its protection target. It releases the limit for an imminent 15-minute grid peak. It never writes the inverter AC power limit, battery grid-charging mode, native minimum reserve or backup reserve. Active Fronius setpoints require the official integration's automatic-revert option; that integration already resends active limits on its 15-minute heartbeat.
+- **Battery-to-EV solar-overflow shifting:** with a connected car, a complete conservative PV P10/household-load P90 forecast, fresh battery/EV telemetry and configured usable battery capacity plus maximum battery discharge power, HEMS can schedule part of the stored energy into the ID.4 before the Reserva is forecast to fill and export. The transfer is limited to energy above the higher of the configured HEMS reserve and battery protection target, and to estimated battery discharge headroom. It never enables grid charging. Manual trips take priority.
+- Active controls remain opt-in. The original mapped device values are persisted before the first write and restored when HEMS control is disabled or the integration unloads. No control release has been verified against the physical GEN24/Reserva/go-e installation yet.
 
 HEMS now time-integrates grid-import power between samples using trapezoidal interpolation. It publishes the measured mean-to-date and, separately, a projected quarter-hour mean that assumes the latest fresh reading continues until the interval ends. Both are withheld when data are stale or a material gap is detected. Completed quarter-hours are stored only when the interval is sufficiently covered by fresh samples (no sample or edge gap exceeds 120 seconds); legacy sample-count averages remain in storage but are excluded from the new monthly peak. These are HEMS estimates, not official DSO billing values: the monthly maximum may have occurred before HEMS was installed, and legally relevant settlement values must come from the network operator's smart-meter data.
 
@@ -115,4 +118,4 @@ HEMS stores compact measurement and forecast-verification history locally in Hom
 
 ## Current limitations
 
-This is a safe read-only foundation, not yet the full autonomous energy optimizer. Historical Home Assistant Recorder backfill, a validated installation-specific entity map, ID.4 trip planning, time-varying Austrian tariffs, monthly capacity-charge optimization, weather-ensemble-derived PV confidence bands, automatic PV forecast calibration and device actuation remain future work. The initial real installation must be checked for correct entity IDs, units, sign conventions, sensor freshness, PV geometry and DSO limits before using Shadow recommendations as operational guidance.
+This is an alpha energy-management system, not a fully validated autonomous optimizer. Active control is disabled by default and has not yet been validated against the physical installation. Before enabling it, map the exact go-e and Fronius entities, enable Fronius auto-revert in the official integration, confirm battery/vehicle capacities and discharge limits, and check units, signs and source freshness. First verify quarter-hour HEMS estimates against DSO smart-meter readings and observe a period in Shadow mode. Remaining work includes Recorder backfill, hourly Austrian tariffs and capacity charges, broader weather-conditioned load learning, automatic PV residual calibration, measured battery-to-EV transfer efficiency and hardware-in-the-loop tests. The configured 10 kW grid reference is a planning input, not a confirmed legal billing threshold.
