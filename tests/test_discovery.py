@@ -2,7 +2,10 @@
 
 from types import SimpleNamespace
 
-from custom_components.home_energy_manager.const import ROLE_PV_POWER
+from custom_components.home_energy_manager.const import (
+    ROLE_BATTERY_POWER,
+    ROLE_PV_POWER,
+)
 from custom_components.home_energy_manager.discovery import (
     discover_battery_standby_entity,
     discover_entities,
@@ -103,7 +106,8 @@ def test_battery_discovery_prefers_native_fronius_signed_power_over_net_power_he
 
     discovered = discover_entities(hass)
 
-    assert discovered["battery_power"] == native.entity_id
+    assert discovered[ROLE_BATTERY_POWER] == native.entity_id
+    assert discovered.get(ROLE_PV_POWER) != native.entity_id
 
 
 def test_fronius_battery_standby_binary_sensor_is_discovered() -> None:
