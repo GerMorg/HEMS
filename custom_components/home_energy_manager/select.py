@@ -56,8 +56,9 @@ class HEMSModeSelect(CoordinatorEntity[HEMSCoordinator], SelectEntity):
 
     @property
     def current_option(self) -> str:
-        """Return the selected mode."""
-        return self.coordinator.options.get(CONF_MODE, MODE_MONITOR)
+        """Return a mode that is guaranteed to be present in the selector."""
+        option = self.coordinator.options.get(CONF_MODE, MODE_MONITOR)
+        return option if option in self._attr_options else MODE_MONITOR
 
     async def async_select_option(self, option: str) -> None:
         """Persist the mode and reload through Home Assistant's config-entry listener."""
