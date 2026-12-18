@@ -44,6 +44,15 @@ def _valid_power(value: Any) -> float | None:
     return numeric if isfinite(numeric) and 0 <= numeric <= 100_000 else None
 
 
+def _valid_signed_power(value: Any) -> float | None:
+    """Return a finite signed net-grid power sample within the physical range."""
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return numeric if isfinite(numeric) and abs(numeric) <= 100_000 else None
+
+
 class EnergyHistory:
     """Keep short raw history and compact, two-year quarter-hour load profiles."""
 
@@ -62,6 +71,8 @@ class EnergyHistory:
         self.load_profiles: list[dict[str, Any]] = []
         self.current_interval: dict[str, Any] | None = None
         self.current_load_interval: dict[str, Any] | None = None
+        self.control_baselines: dict[str, dict[str, Any]] = {}
+        self.trip_plan: dict[str, Any] | None = None
         self._profile_month_stores: dict[str, Store] = {}
         self._profile_months: set[str] = set()
         self._dirty_profile_months: set[str] = set()
@@ -90,6 +101,14 @@ class EnergyHistory:
         self.samples = (
             stored.get("samples", []) if isinstance(stored.get("samples"), list) else []
         )
+        baselines = stored.get("control_baselines", {})
+        self.control_baselines = (
+            {str(key): value for key, value in baselines.items() if isinstance(value, dict)}
+            if isinstance(baselines, dict)
+            else {}
+        )
+        trip_plan = stored.get("trip_plan")
+        self.trip_plan = trip_plan if isinstance(trip_plan, dict) else None
         self.intervals = (
             stored.get("intervals", []) if isinstance(stored.get("intervals"), list) else []
         )
@@ -102,7 +121,7 @@ class EnergyHistory:
         self.current_interval = (
             current
             if isinstance(current, dict)
-            and current.get("aggregation_method") == "time_weighted_v1"
+            and current.get("aggregation_method") == "time_weighted_net_v2"
             else None
         )
 
@@ -186,9 +205,43 @@ class EnergyHistory:
                 self._record_load_profile(sample)
         self._trim()
 
-    def record_grid_sample(self, timestamp: datetime, import_power_w: float) -> None:
-        """Integrate valid grid-import samples over their actual elapsed time."""
-        power_w = _valid_power(import_power_w)
+    def capture_control_baseline(
+        self, role: str, *, entity_id: str, domain: str, value: Any
+    ) -> None:
+        """Persist the original device value before HEMS takes write ownership."""
+        current = self.control_baselines.get(role)
+        if current is None or current.get("entity_id") != entity_id:
+            self.control_baselines[role] = {
+                "entity_id": entity_id,
+                "domain": domain,
+                "value": value,
+            }
+
+    def control_baseline(self, role: str, entity_id: str) -> dict[str, Any] | None:
+        """Return a baseline only when it belongs to the currently mapped entity."""
+        baseline = self.control_baselines.get(role)
+        return baseline if baseline and baseline.get("entity_id") == entity_id else None
+
+    def clear_control_baselines(self) -> None:
+        """Forget restored setpoints after the controller is disabled."""
+        self.control_baselines.clear()
+
+    def remove_control_baselines(self, roles: set[str]) -> None:
+        """Forget only the baselines that were successfully restored."""
+        for role in roles:
+            self.control_baselines.pop(role, None)
+
+    def set_trip_plan(self, plan: dict[str, Any]) -> None:
+        """Persist the next exceptional journey plan."""
+        self.trip_plan = dict(plan)
+
+    def clear_trip_plan(self) -> None:
+        """Remove an expired or completed one-off journey plan."""
+        self.trip_plan = None
+
+    def record_grid_sample(self, timestamp: datetime, net_import_power_w: float) -> None:
+        """Integrate signed net import (import minus export) over elapsed time."""
+        power_w = _valid_signed_power(net_import_power_w)
         if power_w is None:
             return
         if timestamp.tzinfo is None:
@@ -199,13 +252,13 @@ class EnergyHistory:
 
         if (
             current is None
-            or current.get("aggregation_method") != "time_weighted_v1"
+            or current.get("aggregation_method") != "time_weighted_net_v2"
             or int(current.get("start", -1)) != bucket
         ):
-            if current is not None and current.get("aggregation_method") == "time_weighted_v1":
+            if current is not None and current.get("aggregation_method") == "time_weighted_net_v2":
                 self._finalize_current_interval()
             self.current_interval = {
-                "aggregation_method": "time_weighted_v1",
+                "aggregation_method": "time_weighted_net_v2",
                 "start": bucket,
                 "energy_ws": 0.0,
                 "sample_count": 1,
@@ -257,7 +310,7 @@ class EnergyHistory:
         )
 
         if (
-            current.get("aggregation_method") == "time_weighted_v1"
+            current.get("aggregation_method") == "time_weighted_net_v2"
             and not current.get("has_gap", False)
             and valid_edges
             and sample_count >= MIN_QUARTER_HOUR_SAMPLES
@@ -268,14 +321,15 @@ class EnergyHistory:
                 + float(current.get("last_power_w", 0.0)) * last_gap
             )
             average_kw = energy_ws / 900 / 1000
-            if isfinite(average_kw) and average_kw >= 0:
+            if isfinite(average_kw):
                 self.intervals.append(
                     {
                         "timestamp": datetime.fromtimestamp(start, UTC).isoformat(),
-                        "average_import_kw": round(average_kw, 4),
+                        "average_import_kw": round(max(0.0, average_kw), 4),
+                        "average_net_import_kw": round(average_kw, 4),
                         "sample_count": sample_count,
                         "coverage_seconds": 900,
-                        "aggregation_method": "time_weighted_v1",
+                        "aggregation_method": "time_weighted_net_v2",
                     }
                 )
         self.current_interval = None
@@ -287,6 +341,8 @@ class EnergyHistory:
             "status": "warming_up",
             "average_import_kw": None,
             "projected_import_kw": None,
+            "average_net_import_kw": None,
+            "projected_net_import_kw": None,
             "elapsed_seconds": 0,
             "interval_elapsed_pct": 0.0,
             "sample_count": 0,
@@ -294,7 +350,7 @@ class EnergyHistory:
             "max_sample_gap_seconds": None,
         }
         current = self.current_interval
-        if current is None or current.get("aggregation_method") != "time_weighted_v1":
+        if current is None or current.get("aggregation_method") != "time_weighted_net_v2":
             return empty
 
         if now.tzinfo is None:
@@ -353,6 +409,8 @@ class EnergyHistory:
                 "status": "ready",
                 "average_import_kw": round(max(0.0, average_kw), 4),
                 "projected_import_kw": round(max(0.0, projected_kw), 4),
+                "average_net_import_kw": round(average_kw, 4),
+                "projected_net_import_kw": round(projected_kw, 4),
             }
         )
         return result
@@ -565,6 +623,8 @@ class EnergyHistory:
                     "pv_forecasts": self.pv_forecasts,
                     "current_interval": self.current_interval,
                     "profile_months": sorted(self._profile_months),
+                    "control_baselines": self.control_baselines,
+                    "trip_plan": self.trip_plan,
                 }
             )
             self._last_save = now

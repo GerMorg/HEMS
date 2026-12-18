@@ -1,0 +1,25 @@
+plan_trip:
+  name: Plan exceptional EV trip
+  description: Store a one-off distance and departure time. HEMS calculates the required ID.4 charge target from the configured usable battery capacity and consumption estimate.
+  fields:
+    departure:
+      name: Departure
+      description: Local date and time when the vehicle must be ready.
+      required: true
+      selector:
+        datetime: {}
+    distance_km:
+      name: Trip distance
+      description: Planned total distance in kilometres.
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 2000
+          step: 1
+          unit_of_measurement: km
+          mode: box
+
+clear_trip_plan:
+  name: Clear exceptional EV trip
+  description: Remove the pending one-off EV trip plan and return to learned habits.

@@ -130,7 +130,7 @@ def monthly_peak_kw(
         float(item["average_import_kw"])
         for item in intervals
         if str(item.get("month_key", "")) == month_key
-        and item.get("aggregation_method") == "time_weighted_v1"
+        and item.get("aggregation_method") in {"time_weighted_v1", "time_weighted_net_v2"}
         and int(item.get("sample_count", 0)) > 0
         and isfinite(float(item["average_import_kw"]))
     ]

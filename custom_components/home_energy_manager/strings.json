@@ -162,12 +162,62 @@
           "import_energy_price_eur_kwh": "Enter the variable supplier energy price in €/kWh. Include supplier variable components; do not include fixed monthly charges. The value is held constant across the 24-hour horizon in this release.",
           "export_compensation_eur_kwh": "Enter the net remuneration for each exported kWh. This value is held constant across the 24-hour horizon.",
           "variable_grid_fee_eur_kwh": "Optional variable network charges and taxes per imported kWh not already included in the supplier energy price. Leave at 0 if included in the all-in import price.",
-          "battery_capacity_kwh": "Usable energy capacity, not nominal nameplate capacity. Keep at 0 until confirmed from the installed battery data.",
+          "battery_capacity_kwh": "Nutzbare Speicherkapazität. Wird auch für die vorausschauende Speicher-zu-Auto-Verschiebung verwendet; nicht die nominelle Typenschildkapazität.",
           "battery_max_charge_kw": "Maximum AC-side charging power HEMS may assume for planning. Use the lower of the inverter and battery limits. This is not a control limit.",
-          "battery_max_discharge_kw": "Maximum AC-side discharging power HEMS may assume for planning. Use the lower of the inverter and battery limits. This is not a control limit.",
-          "battery_reserve_soc_pct": "HEMS soft planning reserve only. It does not read or change the native Fronius backup reserve. Set at or below the actual reserve you want to protect.",
+          "battery_max_discharge_kw": "Maximale zulässige AC-seitige Entladeleistung. Wird als konservative Obergrenze für die Speicher-zu-Auto-Verschiebung verwendet. Nur den tatsächlich zulässigen Wert der Fronius-/Reserva-Kombination eintragen. Keine direkte Fronius-Steuergrenze.",
+          "battery_reserve_soc_pct": "HEMS-Planungsreserve. Für die Speicher-zu-Auto-Verschiebung wird der höhere Wert aus dieser Reserve und dem Batterie-Schutz-Ziel verwendet. Die native Fronius-Mindest- und Backupreserve werden nicht verändert.",
           "battery_round_trip_efficiency_pct": "Round-trip energy efficiency. HEMS splits this evenly between charging and discharging for the model. Check the actual system specification if available.",
           "battery_wear_cost_eur_kwh": "Estimated battery degradation cost per kWh of battery-side throughput. The default 0.05 €/kWh is only a placeholder; replace it with an estimate based on battery purchase/replacement cost and warranted throughput."
+        }
+      },
+      "control": {
+        "title": "Automatische Steuerung – ID.4, go-e und Fronius",
+        "description": "Optionaler aktiver Betrieb, standardmäßig deaktiviert. HEMS nutzt die vorhandenen go-e- und offiziellen Fronius-Entitäten; es baut keine eigene Gerätekommunikation auf. go-e: Die Integration „go-eCharger APIv2“ muss set_pv_data bereitstellen; HEMS sendet die PV-/Netzdaten separat alle vier Sekunden, solange das Auto im ECO-Modus angeschlossen ist. Fronius: Nur die Batterie-Entladeleistungsgrenze wird verwendet. Die offizielle Fronius-Integration muss „Leistungsgrenzen zurücksetzen, wenn Home Assistant stoppt“ aktiviert haben; sie hält aktive Batteriegrenzen selbständig durch einen 15-Minuten-Heartbeat aktiv. HEMS verändert weder AC-Leistungsgrenze, Netzladung, native Mindestreserve noch Backupreserve. Für die Speicher-zu-Auto-Verschiebung müssen zusätzlich im Wirtschaftlichkeits-/Speichermodell nutzbare Reserva-Kapazität und tatsächlich zulässige maximale Entladeleistung eingetragen sein. Das reine Ausschalten der Wirtschaftsplanung ist davon unabhängig.",
+        "data": {
+          "automatic_control_enabled": "Automatische Steuerung aktivieren",
+          "ev_connected_entity": "Fahrzeug an Wallbox angeschlossen",
+          "goe_pv_surplus_switch_entity": "go-e: PV-Überschussladen (fup)",
+          "goe_charge_pause_switch_entity": "go-e: Ladepausen erlauben (acp)",
+          "goe_logic_mode_entity": "go-e: Logikmodus (lmo)",
+          "goe_energy_target_entity": "go-e: Automatische-Stopp-Energie (ate, Wh)",
+          "goe_stop_time_entity": "go-e: Automatische-Stopp-Zeit (att, Sekunden seit Mitternacht)",
+          "goe_current_limit_entity": "go-e: Ladestrom (amp, A)",
+          "fronius_discharge_limit_entity": "Fronius: Batterie-Entladeleistungsgrenze (%)",
+          "fronius_discharge_limit_switch_entity": "Fronius: Batterie-Entladeleistungsbegrenzung aktivieren",
+          "ev_battery_capacity_kwh": "Nutzbare ID.4-Batteriekapazität (kWh)",
+          "ev_consumption_kwh_per_100km": "Angenommener Verbrauch (kWh/100 km)",
+          "ev_target_soc_buffer_pct": "Zusätzlicher Ladepuffer vor Abfahrt (%)",
+          "ev_max_charging_current_a": "Maximaler Ladestrom (A)",
+          "ev_charging_phases": "Phasen für die sichere Leistungsberechnung",
+          "ev_schedule_lead_hours": "Spätester Planungsvorlauf für Abfahrtsladung (Stunden)",
+          "ev_charging_efficiency_pct": "Ladewirkungsgrad Wallbox → Fahrzeug (%)",
+          "ev_solar_overflow_enabled": "Speicher vor erwartetem PV-Überschuss ins Auto entladen",
+          "ev_solar_overflow_max_soc_pct": "Maximaler Fahrzeug-Ladezustand für PV-Überschussaufnahme (%)",
+          "battery_protect_soc_pct": "Batterie-Schutz-Ziel bei geringer PV-Prognose (SoC %)",
+          "battery_saver_discharge_pct": "Normale Entladeleistungsgrenze bei Energiemangel (%)"
+        },
+        "data_description": {
+          "automatic_control_enabled": "Aktiviert die Stellgrößensteuerung. Standardmäßig aus. Ohne vollständige Zuordnung, frische Messwerte oder aktivierte Fronius-Rückfallfunktion bleibt der jeweilige Regelkreis gesperrt.",
+          "ev_connected_entity": "Binary-Sensor aus go-e oder Volkswagen, der EIN ist, sobald das Fahrzeug physisch angeschlossen ist. Ohne diesen Sensor ist keine automatische Mobilitätsplanung möglich.",
+          "goe_pv_surplus_switch_entity": "Ordnet den go-e-Schalter „Use PV surplus“ zu. HEMS aktiviert ihn im ECO-Betrieb und sendet aktuelle signierte Netzleistung, PV-Leistung und Batteriefluss über goecharger_api2.set_pv_data alle vier Sekunden. Die Wallbox verwirft diese Daten nach fünf Sekunden.",
+          "goe_charge_pause_switch_entity": "Ordnet den go-e-Schalter „Allow Charge Pause“ zu. Er wird aktiviert, damit die Wallbox bei fehlendem Überschuss pausieren darf.",
+          "goe_logic_mode_entity": "Ordnet den go-e-Logikmodus zu. ECO (4) ist der Standard für PV-Überschuss. Automatic Stop (5) wird nur für eine ausreichend belegte Abfahrts- oder PV-Überschussplanung verwendet.",
+          "goe_energy_target_entity": "Ordnet den go-e-Parameter ate zu. Er erhält die noch erforderliche AC-Ladeenergie in Wh einschließlich des konfigurierten Ladeverlusts.",
+          "goe_stop_time_entity": "Ordnet den go-e-Parameter att zu. Er erhält die lokale Deadline als Sekunden seit Mitternacht.",
+          "goe_current_limit_entity": "Ordnet den go-e-Ladestrom amp zu. HEMS begrenzt zeitgesteuertes Laden anhand des signierten, zeitgewichteten 15-Minuten-Netzmittels, der aktuellen EV-Leistung und der Sicherheitsmarge.",
+          "fronius_discharge_limit_entity": "Ordnet ausschließlich „Battery discharge power limit“ zu. HEMS reduziert normale Entladung, wenn die PV-Prognose schwach und der Speicher unter dem Schutz-Ziel ist. Bei einer drohenden Netzspitze oder geplanter Speicher-zu-Auto-Verschiebung wird die Entladung freigegeben. Die AC-Leistungsbegrenzung ist ausdrücklich ungeeignet.",
+          "fronius_discharge_limit_switch_entity": "Ordnet „Battery discharge power limiting“ zu. HEMS speichert ursprünglichen Wert und Zustand und stellt beides beim Deaktivieren oder Entladen der Integration wieder her. Die offizielle Fronius-Integration muss ihren 15-Minuten-Heartbeat mit automatischem Rückfall aktiviert haben.",
+          "ev_battery_capacity_kwh": "Nutzbare Kapazität der konkreten ID.4-Batterie eintragen. 0 deaktiviert kWh-basierte Ladeplanung. Die tatsächliche Variante muss bestätigt werden.",
+          "ev_consumption_kwh_per_100km": "Startwert für manuelle Streckenplanung. Der Lernalgorithmus verbessert die Schätzung später anhand der realen SoC-Abnahme zwischen Abstecken und erneutem Anstecken.",
+          "ev_target_soc_buffer_pct": "Zusätzlicher SoC-Puffer über den aus üblichen Fahrten oder einer manuell geplanten Strecke berechneten Bedarf.",
+          "ev_max_charging_current_a": "Absolute HEMS-Obergrenze. Sie darf weder die go-e-Hardwarekonfiguration noch die Fahrzeuggrenzen überschreiten.",
+          "ev_charging_phases": "Für die Umrechnung von Netzspielraum in Ladestrom. Bei automatischer Phasenumschaltung ist 3-phasig die konservativere Berechnungsannahme.",
+          "ev_schedule_lead_hours": "Innerhalb dieses Fensters wechselt HEMS bei Bedarf vom reinen PV-Überschussladen in go-e Automatic Stop, damit das Auto rechtzeitig fertig wird.",
+          "ev_charging_efficiency_pct": "Wandelt benötigte Batterieenergie in die AC-Energiemenge um, die der go-e-Zähler für Automatic Stop benötigt. 90 % ist ein Startwert, kein Messwert.",
+          "ev_solar_overflow_enabled": "Wenn der konservative PV-Forecast einen Speicher-Voll-Lauf und anschließende Einspeisung vorhersagt, nutzt HEMS bei angestecktem Auto einen Teil der vorhandenen Speicherenergie vorab zum Laden des Fahrzeugs. Es wird nur oberhalb der konfigurierten Batterie-Schutzreserve geplant; Netzladung wird nicht erzwungen. Die Umsetzung muss im laufenden Betrieb anhand Batteriefluss und Netzbezug validiert werden.",
+          "ev_solar_overflow_max_soc_pct": "Begrenzt die zusätzliche Ladung zur Aufnahme erwarteten PV-Überschusses. Manuell geplante Fahrten haben Vorrang. Ein niedrigerer Wert schont die Fahrzeugbatterie.",
+          "battery_protect_soc_pct": "Wenn die konservative PV-Prognose den erwarteten Haushaltsbedarf nicht deckt, reduziert HEMS unterhalb dieses SoC-Ziels die normale Batterieentladung. Die native Mindestreserve und Backupreserve bleiben unangetastet.",
+          "battery_saver_discharge_pct": "Maximal erlaubte normale Entladeleistung bei prognostizierter Energieknappheit. Bei drohender Netzspitze wird die Begrenzung aufgehoben, sofern die Messwerte gültig sind."
         }
       }
     }
@@ -217,6 +267,30 @@
       "tirol": "Tyrol",
       "vorarlberg": "Vorarlberg",
       "wien": "Vienna"
+    },
+    "ev_charging_phases": {
+      "1": "1-phasig",
+      "3": "3-phasig"
+    }
+  },
+  "services": {
+    "plan_trip": {
+      "name": "Außergewöhnliche ID.4-Fahrt planen",
+      "description": "Eine einmalige Strecke samt Abfahrtszeit vormerken. HEMS berechnet das Ladeziel anhand der eingestellten nutzbaren Batteriekapazität und des Verbrauchs.",
+      "fields": {
+        "departure": {
+          "name": "Abfahrt",
+          "description": "Lokales Datum und Uhrzeit, zu der das Fahrzeug bereit sein muss."
+        },
+        "distance_km": {
+          "name": "Strecke",
+          "description": "Geplante Gesamtstrecke in Kilometern."
+        }
+      }
+    },
+    "clear_trip_plan": {
+      "name": "Sonderfahrt löschen",
+      "description": "Die vorgemerkte einmalige Fahrt löschen und wieder die gelernten Gewohnheiten verwenden."
     }
   }
 }

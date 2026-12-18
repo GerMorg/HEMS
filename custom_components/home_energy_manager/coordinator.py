@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
+from .actuator import HEMSControlAdapter
 from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
     CONF_AUSTRIAN_STATE,
@@ -100,6 +101,27 @@ _POWER_ROLES = {
 }
 _SOC_ROLES = {ROLE_BATTERY_SOC, ROLE_EV_SOC}
 _FORECAST_ROLES = {ROLE_PV_FORECAST_TODAY, ROLE_PV_FORECAST_TOMORROW}
+
+
+def _read_binary_state(
+    hass: HomeAssistant,
+    entity_id: str | None,
+    now: datetime,
+    max_age_seconds: int = 120,
+) -> tuple[bool | None, float | None]:
+    """Read a fresh on/off state without interpreting unknown as off."""
+    if not entity_id:
+        return None, None
+    state = hass.states.get(entity_id)
+    if state is None or state.state not in {"on", "off"}:
+        return None, None
+    stamp = getattr(state, "last_reported", None) or state.last_updated or state.last_changed
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    age = max(0.0, (now - stamp).total_seconds())
+    if age > max_age_seconds:
+        return None, age
+    return state.state == "on", age
 
 
 def _max_age_for_role(role: str, options: dict) -> int:
@@ -278,6 +300,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if self.options.get(CONF_AUSTRIAN_STATE) == "unknown":
             self.options[CONF_AUSTRIAN_STATE] = DEFAULTS[CONF_AUSTRIAN_STATE]
         self.history = EnergyHistory(hass, entry.entry_id)
+        self.control_adapter = HEMSControlAdapter(hass, self)
         self.forecast_provider = PVForecastProvider(hass)
         self._pv_forecast_result = self.forecast_provider._empty_result()
         self._pv_forecast_task: asyncio.Task | None = None
@@ -306,7 +329,11 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
     async def async_initialize(self) -> None:
         """Load history and resolve entities before the first coordinator update."""
         await self.history.async_load()
+        # If Home Assistant restarted while controlling a device, restore the
+        # captured baseline before the first active control cycle takes ownership.
+        await self.control_adapter.async_restore_originals()
         self.refresh_entity_map()
+        await self.control_adapter.async_start()
 
     def refresh_entity_map(self) -> None:
         """Refresh suggestions and map only explicit or opt-in discovered entities."""
@@ -484,6 +511,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 except asyncio.CancelledError:
                     pass
         try:
+            await self.control_adapter.async_shutdown()
             await self.history.async_save(force=True)
         except Exception as err:  # noqa: BLE001 - unload must still finish cleanly
             _LOGGER.error("Unable to persist final HEMS history snapshot: %s", err)
@@ -603,6 +631,11 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         battery_soc = normalized.get(ROLE_BATTERY_SOC)
         ev_soc = normalized.get(ROLE_EV_SOC)
         ev_charging_w = positive_power_w(normalized.get(ROLE_EV_CHARGING_POWER), ev_sign)
+        ev_connected, ev_connected_age_seconds = _read_binary_state(
+            self.hass,
+            self.options.get("ev_connected_entity"),
+            now,
+        )
         pv_power_w = normalized.get(ROLE_PV_POWER)
 
         include_battery_flow = bool(
@@ -660,8 +693,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             else:
                 house_base_load_w = max(0.0, house_load_w - ev_charging_w)
 
-        if grid_import_w is not None:
-            self.history.record_grid_sample(now, grid_import_w)
+        if grid_power_signed_w is not None and grid_status == "ok":
+            self.history.record_grid_sample(now, grid_power_signed_w)
 
         if now.timestamp() - self._last_learning_sample >= LEARNING_SAMPLE_SECONDS:
             self.history.add_learning_sample(
@@ -671,6 +704,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "total_house_load_w": house_load_w,
                     "pv_power_w": pv_power_w,
                     "ev_charging_power_w": ev_charging_w,
+                    "ev_soc_pct": ev_soc,
+                    "ev_connected": ev_connected,
                     "battery_soc_pct": battery_soc,
                     "normalization_version": 3,
                 }
@@ -908,6 +943,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         )
         quarter_import_metrics = self.history.current_quarter_metrics(now)
         projected_quarter_import_kw = quarter_import_metrics.get("projected_import_kw")
+        projected_quarter_net_import_kw = quarter_import_metrics.get(
+            "projected_net_import_kw"
+        )
         quarter_import_headroom_kw = (
             round(grid_limit - float(projected_quarter_import_kw), 3)
             if projected_quarter_import_kw is not None
@@ -1088,7 +1126,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
 
         self._schedule_pv_forecast_refresh(now, timezone_name)
 
-        return {
+        result = {
             "updated_at": now.isoformat(),
             "update_count": self._update_count,
             "entity_map": dict(self.entity_map),
@@ -1153,6 +1191,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             ),
             "pv_forecast_retrieved_at": pv_forecast.get("pv_forecast_retrieved_at"),
             "pv_forecast_age_seconds": pv_forecast_age_seconds,
+            "load_forecast_sample_age_seconds": latest_total_load_age_seconds,
             "pv_forecast_profile_24h": pv_forecast.get("pv_forecast_profile_24h", []),
             "pv_forecast_evaluated_at": now.isoformat(),
             "pv_forecast_verified_count": verified_forecast_count,
@@ -1160,6 +1199,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "pv_forecast_verification_metrics": pv_forecast_metrics,
             "current_quarter_import_kw": quarter_import_metrics.get("average_import_kw"),
             "projected_quarter_import_kw": projected_quarter_import_kw,
+            "projected_quarter_net_import_kw": projected_quarter_net_import_kw,
             "quarter_import_status": quarter_import_metrics.get("status"),
             "quarter_import_elapsed_pct": quarter_import_metrics.get("interval_elapsed_pct"),
             "quarter_import_elapsed_seconds": quarter_import_metrics.get("elapsed_seconds"),
@@ -1286,3 +1326,5 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "setup_status": setup_status,
             "grid_status": grid_status,
         }
+        result["control_status"] = await self.control_adapter.async_apply(result, now)
+        return result

@@ -162,12 +162,62 @@
           "import_energy_price_eur_kwh": "Enter the supplier's variable energy price in €/kWh. Include variable supplier components; do not include fixed monthly charges. This release holds the price constant across the 24-hour horizon.",
           "export_compensation_eur_kwh": "Enter the net remuneration for each exported kWh. This release holds the rate constant across the 24-hour horizon.",
           "variable_grid_fee_eur_kwh": "Optional variable network charges and taxes per imported kWh not already included in the import price. Leave at 0 if the import price already includes all variable components.",
-          "battery_capacity_kwh": "Usable energy capacity, not nominal nameplate capacity. Keep at 0 until confirmed from the installed battery data.",
+          "battery_capacity_kwh": "Usable battery capacity. Also used for forecast-based battery-to-EV shifting; not nominal nameplate capacity.",
           "battery_max_charge_kw": "Maximum AC-side charging power HEMS may assume for planning. Use the lower of the inverter and battery limits. This is not a control limit.",
-          "battery_max_discharge_kw": "Maximum AC-side discharging power HEMS may assume for planning. Use the lower of the inverter and battery limits. This is not a control limit.",
-          "battery_reserve_soc_pct": "HEMS soft planning reserve only. It does not read or change the native Fronius backup reserve. Set at or below the actual reserve you want to protect.",
+          "battery_max_discharge_kw": "Maximum permitted AC-side discharge power. Used as a conservative cap for battery-to-EV shifting. Enter only the actual permitted limit for the Fronius/Reserva system. This is not a direct Fronius control setpoint.",
+          "battery_reserve_soc_pct": "HEMS planning reserve. Battery-to-EV shifting uses the higher of this reserve and the battery protection target. The native Fronius minimum and backup reserves are not changed.",
           "battery_round_trip_efficiency_pct": "Round-trip energy efficiency. HEMS splits this evenly between charging and discharging. Check the actual system specification if available.",
           "battery_wear_cost_eur_kwh": "Estimated battery degradation cost per kWh of battery-side throughput. The default 0.05 €/kWh is only a placeholder; replace it with an estimate based on battery purchase/replacement cost and warranted throughput."
+        }
+      },
+      "control": {
+        "title": "Automatic control – ID.4, go-e and Fronius",
+        "description": "Optional active operation, disabled by default. HEMS uses existing go-e and official Fronius entities; it does not implement a separate device protocol. go-e: the “go-eCharger APIv2” integration must provide set_pv_data; HEMS sends PV/grid data separately every four seconds while the connected vehicle is in ECO mode. Fronius: only the battery discharge power limit is used. Enable “Revert power and battery limits if Home Assistant stops” in the official Fronius integration; it maintains active battery limits itself with a 15-minute heartbeat. HEMS does not change the AC power limit, grid charging, native minimum SoC reserve or backup reserve. Battery-to-EV shifting also requires the usable Reserva capacity and actual maximum discharge power to be configured in the battery model. The economic planner itself may remain disabled.",
+        "data": {
+          "automatic_control_enabled": "Enable automatic control",
+          "ev_connected_entity": "Vehicle connected to wallbox",
+          "goe_pv_surplus_switch_entity": "go-e: PV surplus charging (fup)",
+          "goe_charge_pause_switch_entity": "go-e: Allow charge pause (acp)",
+          "goe_logic_mode_entity": "go-e: Logic mode (lmo)",
+          "goe_energy_target_entity": "go-e: Automatic-stop energy (ate, Wh)",
+          "goe_stop_time_entity": "go-e: Automatic-stop time (att, minutes since midnight)",
+          "goe_current_limit_entity": "go-e: Charging current (amp, A)",
+          "fronius_discharge_limit_entity": "Fronius: Battery discharge power limit (%)",
+          "fronius_discharge_limit_switch_entity": "Fronius: Enable battery discharge power limiting",
+          "ev_battery_capacity_kwh": "Usable ID.4 battery capacity (kWh)",
+          "ev_consumption_kwh_per_100km": "Assumed consumption (kWh/100 km)",
+          "ev_target_soc_buffer_pct": "Additional charge buffer before departure (%)",
+          "ev_max_charging_current_a": "Maximum charging current (A)",
+          "ev_charging_phases": "Phases used for the conservative power calculation",
+          "ev_schedule_lead_hours": "Latest scheduling lead time before departure (hours)",
+          "ev_charging_efficiency_pct": "Wallbox-to-vehicle charging efficiency (%)",
+          "ev_solar_overflow_enabled": "Use battery energy in the EV before forecast PV overflow",
+          "ev_solar_overflow_max_soc_pct": "Maximum EV SoC for absorbing forecast PV surplus (%)",
+          "battery_protect_soc_pct": "Battery protection target during low PV outlook (SoC %)",
+          "battery_saver_discharge_pct": "Normal discharge power cap during energy scarcity (%)"
+        },
+        "data_description": {
+          "automatic_control_enabled": "Enables device setpoint control. Disabled by default. Each control loop remains blocked when entity mappings are incomplete, telemetry is stale or the official Fronius fallback is not enabled.",
+          "ev_connected_entity": "Binary sensor from go-e or Volkswagen that is on when the vehicle is physically connected. Mobility scheduling is unavailable without this sensor.",
+          "goe_pv_surplus_switch_entity": "Maps go-e “Use PV surplus”. HEMS enables it in ECO mode and supplies signed net-grid power, PV power and battery flow through goecharger_api2.set_pv_data every four seconds. The wallbox discards this data after five seconds.",
+          "goe_charge_pause_switch_entity": "Maps go-e “Allow Charge Pause” so the wallbox may pause when surplus is insufficient.",
+          "goe_logic_mode_entity": "Maps the go-e logic mode. ECO (4) is the default for PV-surplus charging. Automatic Stop (5) is used only for a sufficiently supported departure or PV-overflow plan.",
+          "goe_energy_target_entity": "Maps go-e parameter ate. It receives the remaining AC energy in Wh, including the configured charging loss.",
+          "goe_stop_time_entity": "Maps go-e parameter att. The HA number entity exposes the API seconds as minutes after midnight; HEMS converts the local deadline accordingly.",
+          "goe_current_limit_entity": "Maps go-e current amp. HEMS caps scheduled charging using the signed, time-weighted 15-minute net-grid mean, current EV power and the safety margin.",
+          "fronius_discharge_limit_entity": "Maps only “Battery discharge power limit”. HEMS reduces normal discharge when the PV outlook is weak and the battery is below its protection target. It releases discharge for an imminent grid peak or planned battery-to-EV energy shift. The AC power limit is explicitly unsuitable.",
+          "fronius_discharge_limit_switch_entity": "Maps “Battery discharge power limiting”. HEMS stores the original value and state and restores both when control is disabled or the integration unloads. The official Fronius 15-minute heartbeat and automatic fallback must be enabled.",
+          "ev_battery_capacity_kwh": "Enter the usable capacity for the exact ID.4 battery variant. A value of 0 disables kWh-based charging plans. Confirm the installed vehicle variant.",
+          "ev_consumption_kwh_per_100km": "Starting value for manual trip planning. The learner can refine it from actual SoC drops between unplugging and reconnecting.",
+          "ev_target_soc_buffer_pct": "Additional SoC buffer above the energy requirement calculated from typical journeys or a manually planned distance.",
+          "ev_max_charging_current_a": "Absolute HEMS upper limit. It must not exceed the go-e hardware configuration or vehicle limits.",
+          "ev_charging_phases": "Used to convert grid headroom into charging current. Three phases is the conservative assumption when the wallbox switches automatically.",
+          "ev_schedule_lead_hours": "Within this window HEMS may switch from pure PV-surplus charging to go-e Automatic Stop so the vehicle is ready on time.",
+          "ev_charging_efficiency_pct": "Converts required battery energy into the AC energy measured by go-e Automatic Stop. 90% is a starting assumption, not a measured value.",
+          "ev_solar_overflow_enabled": "When the conservative PV forecast predicts that the battery will fill and export would follow, HEMS can use some existing battery energy to charge a connected EV beforehand. It plans only above the configured battery protection reserve and never forces grid charging. Validate the behavior against live battery flow and grid import.",
+          "ev_solar_overflow_max_soc_pct": "Caps additional charging used to absorb forecast PV surplus. Manually planned journeys take priority. A lower value is gentler on the EV battery.",
+          "battery_protect_soc_pct": "When the conservative PV outlook is below expected household demand, HEMS reduces normal battery discharge below this SoC target. Native minimum reserve and backup reserve remain untouched.",
+          "battery_saver_discharge_pct": "Maximum normal discharge power during expected energy scarcity. The cap is released when a grid peak is imminent and measurements are valid."
         }
       }
     }
@@ -217,6 +267,30 @@
       "tirol": "Tyrol",
       "vorarlberg": "Vorarlberg",
       "wien": "Vienna"
+    },
+    "ev_charging_phases": {
+      "1": "Single phase",
+      "3": "Three phase"
+    }
+  },
+  "services": {
+    "plan_trip": {
+      "name": "Plan exceptional ID.4 trip",
+      "description": "Store a one-off distance and departure time. HEMS calculates the charge target from the configured usable battery capacity and consumption estimate.",
+      "fields": {
+        "departure": {
+          "name": "Departure",
+          "description": "Local date and time when the vehicle must be ready."
+        },
+        "distance_km": {
+          "name": "Trip distance",
+          "description": "Planned total distance in kilometres."
+        }
+      }
+    },
+    "clear_trip_plan": {
+      "name": "Clear exceptional trip",
+      "description": "Remove the pending one-off trip and return to learned habits."
     }
   }
 }

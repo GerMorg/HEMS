@@ -20,19 +20,40 @@ from .const import (
     BATTERY_SIGN_POSITIVE_CHARGING,
     CONF_AUSTRIAN_STATE,
     CONF_AUTO_DISCOVERY,
+    CONF_AUTOMATIC_CONTROL_ENABLED,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_CHARGE,
     CONF_BATTERY_MAX_DISCHARGE,
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
     CONF_BATTERY_POWER_SIGN,
+    CONF_BATTERY_PROTECT_SOC_PCT,
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
+    CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_BATTERY_WEAR_COST,
+    CONF_EV_BATTERY_CAPACITY_KWH,
+    CONF_EV_CHARGING_EFFICIENCY_PCT,
+    CONF_EV_CHARGING_PHASES,
     CONF_EV_CHARGING_POWER_SIGN,
+    CONF_EV_CONNECTED_ENTITY,
+    CONF_EV_CONSUMPTION_KWH_PER_100KM,
+    CONF_EV_MAX_CHARGING_CURRENT_A,
+    CONF_EV_SCHEDULE_LEAD_HOURS,
+    CONF_EV_SOLAR_OVERFLOW_ENABLED,
+    CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
+    CONF_EV_TARGET_SOC_BUFFER_PCT,
     CONF_EXPORT_COMPENSATION,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
     CONF_FORECAST_SOURCE,
+    CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY,
+    CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
     CONF_GEOSPHERE_MODEL,
+    CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
+    CONF_GOE_CURRENT_LIMIT_ENTITY,
+    CONF_GOE_ENERGY_TARGET_ENTITY,
+    CONF_GOE_LOGIC_MODE_ENTITY,
+    CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
+    CONF_GOE_STOP_TIME_ENTITY,
     CONF_GRID_EXPORT_POWER_SIGN,
     CONF_GRID_IMPORT_POWER_SIGN,
     CONF_GRID_LIMIT_KW,
@@ -62,6 +83,7 @@ from .const import (
     CONF_SOC_SENSOR_MAX_AGE_SECONDS,
     CONF_SPECIAL_DAY_CALENDAR,
     CONF_VARIABLE_GRID_FEE,
+    CONTROL_ENTITY_KEYS,
     DEFAULTS,
     DOMAIN,
     ENTITY_ROLES,
@@ -95,7 +117,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     """Return a serialisable, range-checked options dictionary for the entry."""
     entity_keys = {f"{role}_entity" for role in ENTITY_ROLES} | {
         CONF_SPECIAL_DAY_CALENDAR
-    }
+    } | set(CONTROL_ENTITY_KEYS)
     # PV coordinates are optional persisted values: before the forecast step,
     # keep them absent so the form can fall back to Home Assistant's location.
     allowed_keys = set(DEFAULTS) | entity_keys | {CONF_LATITUDE, CONF_LONGITUDE}
@@ -114,6 +136,16 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_BATTERY_RESERVE_SOC: (0, 80, False),
         CONF_BATTERY_ROUND_TRIP_EFFICIENCY: (60, 100, False),
         CONF_BATTERY_WEAR_COST: (0.001, 1, False),
+        CONF_EV_BATTERY_CAPACITY_KWH: (0, 120, False),
+        CONF_EV_CONSUMPTION_KWH_PER_100KM: (10, 40, False),
+        CONF_EV_TARGET_SOC_BUFFER_PCT: (0, 20, False),
+        CONF_EV_MAX_CHARGING_CURRENT_A: (6, 32, True),
+        CONF_EV_CHARGING_PHASES: (1, 3, True),
+        CONF_EV_SCHEDULE_LEAD_HOURS: (1, 12, True),
+        CONF_EV_CHARGING_EFFICIENCY_PCT: (80, 100, False),
+        CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT: (60, 100, False),
+        CONF_BATTERY_PROTECT_SOC_PCT: (20, 90, False),
+        CONF_BATTERY_SAVER_DISCHARGE_PCT: (0, 100, True),
         CONF_POWER_SENSOR_MAX_AGE_SECONDS: (15, 3600, True),
         CONF_BATTERY_POWER_MAX_AGE_SECONDS: (15, 3600, True),
         CONF_SOC_SENSOR_MAX_AGE_SECONDS: (60, 86400, True),
@@ -166,6 +198,8 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_HOUSE_LOAD_INCLUDES_EV,
         CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
         CONF_SHADOW_ECONOMICS_ENABLED,
+        CONF_AUTOMATIC_CONTROL_ENABLED,
+        CONF_EV_SOLAR_OVERFLOW_ENABLED,
     ):
         value = cleaned.get(key, DEFAULTS[key])
         if isinstance(value, str):
@@ -216,6 +250,8 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         cleaned[key] = (
             entity_id.strip() if isinstance(entity_id, str) and entity_id.strip() else None
         )
+    if cleaned[CONF_EV_CHARGING_PHASES] not in {1, 3}:
+        cleaned[CONF_EV_CHARGING_PHASES] = DEFAULTS[CONF_EV_CHARGING_PHASES]
 
     # Dedicated import/export channels supersede the legacy signed meter.
     if cleaned.get(f"{ROLE_GRID_IMPORT_POWER}_entity") or cleaned.get(
@@ -780,8 +816,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         """Configure the optional read-only 24-hour cost and battery model."""
         if user_input is not None:
             self._options.update(user_input)
-            options = normalise_options(self._options)
-            return self.async_create_entry(data=options)
+            return await self.async_step_control()
 
         return self.async_show_form(
             step_id="economics",
@@ -876,5 +911,171 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                         selector.NumberSelectorConfig(min=0.001, max=1, step=0.005, mode="box")
                     ),
                 }
+            ),
+        )
+
+
+    async def async_step_control(
+        self, user_input: dict[str, Any] | None = None
+    ) -> config_entries.ConfigFlowResult:
+        """Configure optional, guarded go-e and Fronius actuation."""
+        if user_input is not None:
+            self._options.update(user_input)
+            options = normalise_options(self._options)
+            return self.async_create_entry(data=options)
+
+        defaults = DEFAULTS
+        schema = probatio.Schema(
+            {
+                probatio.Required(
+                    CONF_AUTOMATIC_CONTROL_ENABLED,
+                    default=self._options.get(
+                        CONF_AUTOMATIC_CONTROL_ENABLED,
+                        defaults[CONF_AUTOMATIC_CONTROL_ENABLED],
+                    ),
+                ): selector.BooleanSelector(),
+                probatio.Optional(CONF_EV_CONNECTED_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="binary_sensor")
+                ),
+                probatio.Optional(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="switch")
+                ),
+                probatio.Optional(CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="switch")
+                ),
+                probatio.Optional(CONF_GOE_LOGIC_MODE_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="select")
+                ),
+                probatio.Optional(CONF_GOE_ENERGY_TARGET_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="number")
+                ),
+                probatio.Optional(CONF_GOE_STOP_TIME_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="number")
+                ),
+                probatio.Optional(CONF_GOE_CURRENT_LIMIT_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="number")
+                ),
+                probatio.Optional(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="number")
+                ),
+                probatio.Optional(
+                    CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="switch")
+                ),
+                probatio.Required(
+                    CONF_EV_BATTERY_CAPACITY_KWH,
+                    default=self._options.get(
+                        CONF_EV_BATTERY_CAPACITY_KWH,
+                        defaults[CONF_EV_BATTERY_CAPACITY_KWH],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0, max=120, step=0.1, mode="box")
+                ),
+                probatio.Required(
+                    CONF_EV_CONSUMPTION_KWH_PER_100KM,
+                    default=self._options.get(
+                        CONF_EV_CONSUMPTION_KWH_PER_100KM,
+                        defaults[CONF_EV_CONSUMPTION_KWH_PER_100KM],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=10, max=40, step=0.5, mode="box")
+                ),
+                probatio.Required(
+                    CONF_EV_TARGET_SOC_BUFFER_PCT,
+                    default=self._options.get(
+                        CONF_EV_TARGET_SOC_BUFFER_PCT,
+                        defaults[CONF_EV_TARGET_SOC_BUFFER_PCT],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0, max=20, step=1, mode="slider")
+                ),
+                probatio.Required(
+                    CONF_EV_MAX_CHARGING_CURRENT_A,
+                    default=self._options.get(
+                        CONF_EV_MAX_CHARGING_CURRENT_A,
+                        defaults[CONF_EV_MAX_CHARGING_CURRENT_A],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=6, max=32, step=1, mode="box")
+                ),
+                probatio.Required(
+                    CONF_EV_CHARGING_PHASES,
+                    default=str(
+                        self._options.get(
+                            CONF_EV_CHARGING_PHASES,
+                            defaults[CONF_EV_CHARGING_PHASES],
+                        )
+                    ),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=["1", "3"],
+                        translation_key="ev_charging_phases",
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                probatio.Required(
+                    CONF_EV_SCHEDULE_LEAD_HOURS,
+                    default=self._options.get(
+                        CONF_EV_SCHEDULE_LEAD_HOURS,
+                        defaults[CONF_EV_SCHEDULE_LEAD_HOURS],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=1, max=12, step=1, mode="slider")
+                ),
+                probatio.Required(
+                    CONF_EV_CHARGING_EFFICIENCY_PCT,
+                    default=self._options.get(
+                        CONF_EV_CHARGING_EFFICIENCY_PCT,
+                        defaults[CONF_EV_CHARGING_EFFICIENCY_PCT],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=80, max=100, step=1, mode="slider")
+                ),
+                probatio.Required(
+                    CONF_EV_SOLAR_OVERFLOW_ENABLED,
+                    default=self._options.get(
+                        CONF_EV_SOLAR_OVERFLOW_ENABLED,
+                        defaults[CONF_EV_SOLAR_OVERFLOW_ENABLED],
+                    ),
+                ): selector.BooleanSelector(),
+                probatio.Required(
+                    CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
+                    default=self._options.get(
+                        CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
+                        defaults[CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=60, max=100, step=1, mode="slider")
+                ),
+                probatio.Required(
+                    CONF_BATTERY_PROTECT_SOC_PCT,
+                    default=self._options.get(
+                        CONF_BATTERY_PROTECT_SOC_PCT,
+                        defaults[CONF_BATTERY_PROTECT_SOC_PCT],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=20, max=90, step=1, mode="slider")
+                ),
+                probatio.Required(
+                    CONF_BATTERY_SAVER_DISCHARGE_PCT,
+                    default=self._options.get(
+                        CONF_BATTERY_SAVER_DISCHARGE_PCT,
+                        defaults[CONF_BATTERY_SAVER_DISCHARGE_PCT],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0, max=100, step=5, mode="slider")
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="control",
+            data_schema=self.add_suggested_values_to_schema(
+                schema,
+                {
+                    key: self._options.get(key)
+                    for key in CONTROL_ENTITY_KEYS
+                    if self._options.get(key)
+                },
             ),
         )

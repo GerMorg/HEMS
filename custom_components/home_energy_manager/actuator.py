@@ -1,0 +1,943 @@
+"""Guarded Home Assistant adapters for native go-e and Fronius controls."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_time_interval
+
+from .const import (
+    CONF_AUTOMATIC_CONTROL_ENABLED,
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_MAX_DISCHARGE,
+    CONF_BATTERY_PROTECT_SOC_PCT,
+    CONF_BATTERY_RESERVE_SOC,
+    CONF_BATTERY_SAVER_DISCHARGE_PCT,
+    CONF_EV_BATTERY_CAPACITY_KWH,
+    CONF_EV_CHARGING_EFFICIENCY_PCT,
+    CONF_EV_CHARGING_PHASES,
+    CONF_EV_CONNECTED_ENTITY,
+    CONF_EV_CONSUMPTION_KWH_PER_100KM,
+    CONF_EV_MAX_CHARGING_CURRENT_A,
+    CONF_EV_SCHEDULE_LEAD_HOURS,
+    CONF_EV_SOLAR_OVERFLOW_ENABLED,
+    CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
+    CONF_EV_TARGET_SOC_BUFFER_PCT,
+    CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY,
+    CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
+    CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
+    CONF_GOE_CURRENT_LIMIT_ENTITY,
+    CONF_GOE_ENERGY_TARGET_ENTITY,
+    CONF_GOE_LOGIC_MODE_ENTITY,
+    CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
+    CONF_GOE_STOP_TIME_ENTITY,
+    CONF_GRID_LIMIT_KW,
+    CONF_SAFETY_MARGIN_PCT,
+    DEFAULTS,
+)
+from .hem_core.control import (
+    plan_ev_charge,
+    plan_solar_overflow_absorption,
+    recommend_battery_discharge_limit,
+)
+from .hem_core.mobility import infer_next_trip_plan, manual_trip_target_soc
+
+_LOGGER = logging.getLogger(__name__)
+GOE_DOMAIN = "goecharger_api2"
+GOE_PV_DATA_SERVICE = "set_pv_data"
+GOE_PV_DATA_INTERVAL_SECONDS = 4.0
+EV_CONNECTION_MAX_AGE_SECONDS = 120
+EV_SOC_MAX_AGE_SECONDS = 1800
+GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
+
+
+def _boolean_state(
+    hass: HomeAssistant, entity_id: str | None, now: datetime
+) -> tuple[bool | None, float | None]:
+    """Read a fresh binary sensor state and its age."""
+    if not entity_id:
+        return None, None
+    state = hass.states.get(entity_id)
+    if state is None or state.state not in {"on", "off"}:
+        return None, None
+    stamp = getattr(state, "last_reported", None) or state.last_updated or state.last_changed
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    age = max(0.0, (now - stamp).total_seconds())
+    if age > EV_CONNECTION_MAX_AGE_SECONDS:
+        return None, age
+    return state.state == "on", age
+
+
+class HEMSControlAdapter:
+    """Own only the mapped go-e/Fronius setpoints while active control is enabled."""
+
+    def __init__(self, hass: HomeAssistant, coordinator) -> None:
+        self.hass = hass
+        self.coordinator = coordinator
+        self.history = coordinator.history
+        self.options = coordinator.options
+        self._baseline_lock = asyncio.Lock()
+        self._pv_task: asyncio.Task | None = None
+        self._pv_unsub = None
+        self._pv_last_sent = 0.0
+        self._pv_last_error: str | None = None
+        self._last_fronius_action: dict = {}
+        self._last_ev_action: dict = {}
+
+    def _option(self, key: str, default=None):
+        return self.coordinator.options.get(key, default)
+
+    async def _capture_baseline(self, role: str, entity_id: str | None) -> bool:
+        """Save the current value once before the first HEMS write."""
+        if not entity_id:
+            return False
+        async with self._baseline_lock:
+            if self.history.control_baseline(role, entity_id) is not None:
+                return True
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+                return False
+            domain = entity_id.split(".", 1)[0]
+            value: object = state.state
+            if domain == "number":
+                try:
+                    value = float(state.state)
+                except (TypeError, ValueError, OverflowError):
+                    return False
+            elif domain == "switch":
+                if state.state not in {"on", "off"}:
+                    return False
+                value = state.state == "on"
+            elif domain == "select":
+                value = str(state.state)
+            else:
+                return False
+            self.history.capture_control_baseline(
+                role, entity_id=entity_id, domain=domain, value=value
+            )
+            await self.history.async_save(force=True)
+            return True
+
+    async def _write_entity(self, entity_id: str | None, value: object) -> bool:
+        """Write one mapped HA entity only when the requested value differs."""
+        if not entity_id:
+            return False
+        domain = entity_id.split(".", 1)[0]
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            return False
+
+        if domain == "switch":
+            desired = bool(value)
+            if (state.state == "on") == desired:
+                return True
+            service = "turn_on" if desired else "turn_off"
+            await self.hass.services.async_call(
+                "switch", service, {"entity_id": entity_id}, blocking=True
+            )
+            return True
+        if domain == "number":
+            try:
+                current = float(state.state)
+                desired_number = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return False
+            if abs(current - desired_number) < 0.5:
+                return True
+            await self.hass.services.async_call(
+                "number",
+                "set_value",
+                {"entity_id": entity_id, "value": desired_number},
+                blocking=True,
+            )
+            return True
+        if domain == "select":
+            desired_option = str(value)
+            if state.state == desired_option:
+                return True
+            await self.hass.services.async_call(
+                "select",
+                "select_option",
+                {"entity_id": entity_id, "option": desired_option},
+                blocking=True,
+            )
+            return True
+        return False
+
+    def _fronius_watchdog_ready(self) -> bool:
+        """Only control a mapped official Fronius setpoint with native auto-revert."""
+        number_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
+        switch_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY)
+        if not number_id or not switch_id:
+            return False
+        registry = er.async_get(self.hass)
+        number_entry = registry.async_get(number_id)
+        switch_entry = registry.async_get(switch_id)
+        if (
+            number_entry is None
+            or switch_entry is None
+            or number_entry.config_entry_id != switch_entry.config_entry_id
+        ):
+            return False
+        config_entry = self.hass.config_entries.async_get_entry(
+            number_entry.config_entry_id
+        )
+        return bool(
+            config_entry
+            and config_entry.domain == "fronius"
+            and config_entry.data.get("auto_revert_power_limit") is True
+        )
+
+    def _forecast_energy(self, points: list[dict], *, key: str) -> float | None:
+        """Integrate a conservative 24-hour forecast profile into kWh."""
+        if len(points) < 90:
+            return None
+        values = []
+        for point in points[:96]:
+            raw = point.get(key)
+            try:
+                if raw is None and key == "p10":
+                    raw = float(point["watts"]) * 0.85
+                elif raw is None and key == "p90_w":
+                    raw = float(point["watts"]) * 1.10
+                value = float(raw)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not 0 <= value <= 100_000:
+                return None
+            values.append(value)
+        if len(values) < 90:
+            return None
+        return round(sum(values) * 0.25 / 1000, 3)
+
+    async def _release_fronius_control(self) -> None:
+        """Return Fronius setpoints to their captured native baseline."""
+        await self.async_restore_originals(
+            roles={"fronius_discharge_limit", "fronius_discharge_limit_switch"}
+        )
+
+    async def _apply_fronius(self, data: dict, now: datetime) -> dict:
+        """Apply the bounded battery discharge cap through official Fronius entities."""
+        if not self._fronius_watchdog_ready():
+            await self._release_fronius_control()
+            return {
+                "status": "not_ready",
+                "reason": (
+                    "Fronius control requires the mapped battery discharge limit and switch, "
+                    "plus the official Fronius auto-revert option."
+                ),
+            }
+
+        sensor_ages = data.get("sensor_age_seconds", {})
+        battery_soc_age = sensor_ages.get("battery_soc")
+        if battery_soc_age is None or battery_soc_age > 900:
+            await self._release_fronius_control()
+            return {
+                "status": "stale_battery_soc",
+                "reason": "Battery SoC must be fresh within 15 minutes.",
+            }
+        if data.get("quarter_import_status") != "ready":
+            await self._release_fronius_control()
+            return {
+                "status": "grid_data_unavailable",
+                "reason": "A complete, fresh quarter-hour net-grid projection is required.",
+            }
+        if data.get("pv_forecast_age_seconds") is None or data["pv_forecast_age_seconds"] > 21_600:
+            await self._release_fronius_control()
+            return {
+                "status": "stale_pv_forecast",
+                "reason": "The PV forecast must be no older than six hours.",
+            }
+        load_age = data.get("load_forecast_sample_age_seconds")
+        if load_age is None or load_age > 3600:
+            await self._release_fronius_control()
+            return {
+                "status": "stale_load_forecast",
+                "reason": "A valid household-load sample no older than one hour is required.",
+            }
+
+        pv_points = data.get("pv_forecast_profile_24h", [])
+        load_points = data.get("learning_total_load_profile_24h", [])
+        pv_energy = self._forecast_energy(pv_points, key="p10")
+        load_energy = self._forecast_energy(load_points, key="p90_w")
+        plan = recommend_battery_discharge_limit(
+            projected_quarter_import_kw=data.get("projected_quarter_import_kw"),
+            grid_limit_kw=float(
+                self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
+            ),
+            safety_margin_pct=float(
+                self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
+            ),
+            battery_soc_pct=data.get("battery_soc_pct"),
+            pv_next_24h_kwh=pv_energy,
+            load_next_24h_kwh=load_energy,
+            protect_soc_pct=float(
+                self._option(
+                    CONF_BATTERY_PROTECT_SOC_PCT,
+                    DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
+                )
+            ),
+            saver_discharge_pct=float(
+                self._option(
+                    CONF_BATTERY_SAVER_DISCHARGE_PCT,
+                    DEFAULTS[CONF_BATTERY_SAVER_DISCHARGE_PCT],
+                )
+            ),
+        )
+        if plan.get("limit_pct") is None:
+            await self._release_fronius_control()
+            return plan
+
+        number_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
+        switch_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY)
+        if not await self._capture_baseline("fronius_discharge_limit", number_id):
+            return {
+                "status": "baseline_unavailable",
+                "reason": "Could not read the original Fronius discharge limit.",
+            }
+        if not await self._capture_baseline("fronius_discharge_limit_switch", switch_id):
+            return {
+                "status": "baseline_unavailable",
+                "reason": "Could not read the original Fronius discharge-limit switch.",
+            }
+
+        number_ok = await self._write_entity(number_id, plan["limit_pct"])
+        switch_ok = await self._write_entity(switch_id, True)
+        if not number_ok or not switch_ok:
+            await self.async_restore_originals(
+                roles={"fronius_discharge_limit", "fronius_discharge_limit_switch"}
+            )
+            return {
+                "status": "write_failed",
+                "reason": "The Fronius control entities did not accept the requested value.",
+            }
+        return plan
+
+    def _departure_target(self, now: datetime, ev_soc: float | None) -> dict:
+        """Prefer a one-off user trip; otherwise use the learned mobility pattern."""
+        manual = self.history.trip_plan
+        if isinstance(manual, dict):
+            try:
+                departure = datetime.fromisoformat(
+                    str(manual["departure_at"]).replace("Z", "+00:00")
+                )
+                target = float(manual["target_soc_pct"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                self.history.clear_trip_plan()
+            else:
+                if departure.tzinfo is not None and departure > now and 0 <= target <= 100:
+                    return {
+                        "status": "manual",
+                        "departure_at": departure,
+                        "target_soc_pct": target,
+                        "source": "manual_trip",
+                    }
+                if departure.tzinfo is not None and departure <= now:
+                    self.history.clear_trip_plan()
+
+        learned = infer_next_trip_plan(
+            self.history.samples,
+            now=now,
+            timezone_name=self.hass.config.time_zone or "UTC",
+            buffer_pct=float(
+                self._option(
+                    CONF_EV_TARGET_SOC_BUFFER_PCT,
+                    DEFAULTS[CONF_EV_TARGET_SOC_BUFFER_PCT],
+                )
+            ),
+        )
+        if learned.get("status") != "learned" or ev_soc is None:
+            return learned
+        try:
+            departure = datetime.fromisoformat(
+                str(learned["departure_at"]).replace("Z", "+00:00")
+            )
+            delta = float(learned["target_soc_delta_pct"])
+            buffer = float(learned["target_soc_buffer_pct"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return {"status": "warming_up"}
+        if departure.tzinfo is None:
+            return {"status": "warming_up"}
+        return {
+            **learned,
+            "departure_at": departure,
+            "target_soc_pct": round(min(100.0, ev_soc + delta + buffer), 1),
+            "source": "mobility_history",
+        }
+
+    async def _apply_goe(self, data: dict, now: datetime) -> dict:
+        """Use the existing go-e integration's ECO and Automatic Stop modes."""
+        required_entities = (
+            self._option(CONF_EV_CONNECTED_ENTITY),
+            self._option(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY),
+            self._option(CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY),
+            self._option(CONF_GOE_LOGIC_MODE_ENTITY),
+        )
+        if not all(required_entities):
+            return {
+                "status": "not_configured",
+                "reason": "Map the go-e connection, PV-surplus, pause and logic-mode entities.",
+            }
+
+        if not self.hass.services.has_service(GOE_DOMAIN, GOE_PV_DATA_SERVICE):
+            return {
+                "status": "goe_service_missing",
+                "reason": "The go-e APIv2 set_pv_data service is unavailable.",
+            }
+
+        connected, connection_age = _boolean_state(
+            self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
+        )
+        if connected is None:
+            return {
+                "status": "connection_unavailable",
+                "reason": "The vehicle connection signal is unavailable or stale.",
+                "connection_age_seconds": connection_age,
+            }
+
+        sensor_ages = data.get("sensor_age_seconds", {})
+        ev_soc = data.get("ev_soc_pct")
+        ev_soc_age = sensor_ages.get("ev_soc")
+        if ev_soc_age is None or ev_soc_age > EV_SOC_MAX_AGE_SECONDS:
+            ev_soc = None
+        ev_power = data.get("ev_charging_power_w")
+        ev_power_age = sensor_ages.get("ev_charging_power")
+        if ev_power_age is None or ev_power_age > 60:
+            ev_power = None
+        trip = self._departure_target(now, ev_soc)
+        departure = (
+            trip.get("departure_at")
+            if isinstance(trip.get("departure_at"), datetime)
+            else None
+        )
+        target_soc = trip.get("target_soc_pct")
+        if not isinstance(target_soc, (int, float)):
+            target_soc = None
+
+        # A manually planned journey has priority. Otherwise, when the
+        # forecast predicts PV export after the battery fills, consume some
+        # of the stored energy in the connected EV before that surplus arrives.
+        solar_current_limit_a = None
+        battery_power = data.get("battery_power_w")
+        battery_power_age = sensor_ages.get("battery_power")
+        max_battery_discharge_kw = float(
+            self._option(
+                CONF_BATTERY_MAX_DISCHARGE,
+                DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+            )
+        )
+        phases = int(
+            self._option(CONF_EV_CHARGING_PHASES, DEFAULTS[CONF_EV_CHARGING_PHASES])
+        )
+        if (
+            trip.get("source") != "manual_trip"
+            and self._option(CONF_EV_SOLAR_OVERFLOW_ENABLED, True)
+            and ev_soc is not None
+            and data.get("battery_soc_pct") is not None
+            and battery_power is not None
+            and battery_power_age is not None
+            and battery_power_age <= 60
+            and ev_power is not None
+            and max_battery_discharge_kw > 0
+            and phases in {1, 3}
+        ):
+            current_battery_discharge_w = max(0.0, -float(battery_power))
+            other_battery_discharge_w = max(
+                0.0, current_battery_discharge_w - max(0.0, float(ev_power))
+            )
+            battery_headroom_w = max(
+                0.0,
+                max_battery_discharge_kw * 1000 - other_battery_discharge_w,
+            )
+            solar_current_limit_a = int(battery_headroom_w // (230.0 * phases))
+            overflow = plan_solar_overflow_absorption(
+                pv_profile=data.get("pv_forecast_profile_24h", []),
+                load_profile=data.get("learning_total_load_profile_24h", []),
+                battery_soc_pct=data.get("battery_soc_pct"),
+                battery_capacity_kwh=float(
+                    self._option(CONF_BATTERY_CAPACITY, DEFAULTS[CONF_BATTERY_CAPACITY])
+                ),
+                battery_reserve_soc_pct=max(
+                    float(self._option(
+                        CONF_BATTERY_RESERVE_SOC,
+                        DEFAULTS[CONF_BATTERY_RESERVE_SOC],
+                    )),
+                    float(self._option(
+                        CONF_BATTERY_PROTECT_SOC_PCT,
+                        DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
+                    )),
+                ),
+                ev_soc_pct=ev_soc,
+                ev_battery_capacity_kwh=float(
+                    self._option(
+                        CONF_EV_BATTERY_CAPACITY_KWH,
+                        DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
+                    )
+                ),
+                ev_charging_efficiency_pct=float(
+                    self._option(
+                        CONF_EV_CHARGING_EFFICIENCY_PCT,
+                        DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
+                    )
+                ),
+                ev_max_target_soc_pct=float(
+                    self._option(
+                        CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
+                        DEFAULTS[CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT],
+                    )
+                ),
+            )
+            if (
+                overflow.get("status") == "shift_available"
+                and solar_current_limit_a >= 6
+            ):
+                deadline = datetime.fromisoformat(overflow["deadline_at"])
+                if target_soc is None or overflow["target_soc_pct"] > target_soc:
+                    target_soc = overflow["target_soc_pct"]
+                if departure is None or deadline < departure:
+                    departure = deadline
+                trip = {
+                    **trip,
+                    "source": (
+                        "solar_overflow"
+                        if trip.get("source") != "mobility_history"
+                        else "mobility_history"
+                    ),
+                    "departure_at": departure,
+                    "target_soc_pct": target_soc,
+                    "solar_overflow": overflow,
+                }
+
+        schedule = plan_ev_charge(
+            connected=connected,
+            ev_soc_pct=ev_soc,
+            target_soc_pct=target_soc,
+            departure_at=departure,
+            now=now,
+            timezone_name=self.hass.config.time_zone or "UTC",
+            battery_capacity_kwh=float(
+                self._option(
+                    CONF_EV_BATTERY_CAPACITY_KWH,
+                    DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
+                )
+            ),
+            projected_quarter_net_import_kw=data.get(
+                "projected_quarter_net_import_kw"
+            ),
+            current_ev_power_w=ev_power,
+            grid_limit_kw=float(
+                self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
+            ),
+            safety_margin_pct=float(
+                self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
+            ),
+            max_current_a=min(
+                int(
+                    self._option(
+                        CONF_EV_MAX_CHARGING_CURRENT_A,
+                        DEFAULTS[CONF_EV_MAX_CHARGING_CURRENT_A],
+                    )
+                ),
+                solar_current_limit_a
+                if trip.get("solar_overflow") and solar_current_limit_a is not None
+                else 32,
+            ),
+            phases=phases,
+            schedule_lead_hours=(
+                min(
+                    24,
+                    max(
+                        int(
+                            self._option(
+                                CONF_EV_SCHEDULE_LEAD_HOURS,
+                                DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
+                            )
+                        ),
+                        int(max(1, (departure - now).total_seconds() // 3600 + 1)),
+                    ),
+                )
+                if trip.get("solar_overflow") and departure is not None
+                else int(
+                    self._option(
+                        CONF_EV_SCHEDULE_LEAD_HOURS,
+                        DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
+                    )
+                )
+            ),
+            charging_efficiency_pct=float(
+                self._option(
+                    CONF_EV_CHARGING_EFFICIENCY_PCT,
+                    DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
+                )
+            ),
+        )
+
+        lmo_id = self._option(CONF_GOE_LOGIC_MODE_ENTITY)
+        fup_id = self._option(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY)
+        acp_id = self._option(CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY)
+        writes = (
+            ("goe_logic_mode", lmo_id, "select"),
+            ("goe_pv_surplus", fup_id, "switch"),
+            ("goe_allow_pause", acp_id, "switch"),
+        )
+        for role, entity_id, _ in writes:
+            if not await self._capture_baseline(role, entity_id):
+                return {
+                    "status": "baseline_unavailable",
+                    "reason": f"Could not capture the original value of {entity_id}.",
+                }
+
+        if schedule.get("mode") == "automatic_stop":
+            target_entities = (
+                ("goe_energy_target", self._option(CONF_GOE_ENERGY_TARGET_ENTITY)),
+                ("goe_stop_time", self._option(CONF_GOE_STOP_TIME_ENTITY)),
+                ("goe_current_limit", self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)),
+            )
+            if not all(entity_id for _, entity_id in target_entities):
+                schedule = {
+                    **schedule,
+                    "mode": "eco",
+                    "reason": (
+                        "Automatic Stop is not fully mapped; keep native PV-surplus charging."
+                    ),
+                }
+            for role, entity_id in target_entities:
+                if entity_id and not await self._capture_baseline(role, entity_id):
+                    return {
+                        "status": "baseline_unavailable",
+                        "reason": f"Could not capture the original value of {entity_id}.",
+                    }
+
+        if schedule.get("mode") == "automatic_stop":
+            # Write the stop plan and current cap before switching the native
+            # go-e controller into Automatic Stop mode.
+            commands = (
+                (
+                    self._option(CONF_GOE_ENERGY_TARGET_ENTITY),
+                    schedule["energy_wh"],
+                ),
+                (
+                    self._option(CONF_GOE_STOP_TIME_ENTITY),
+                    schedule["stop_time_seconds"] // 60,
+                ),
+                (
+                    self._option(CONF_GOE_CURRENT_LIMIT_ENTITY),
+                    schedule["current_a"],
+                ),
+                (fup_id, False),
+                (acp_id, True),
+                (lmo_id, "5"),
+            )
+            for entity_id, value in commands:
+                if not await self._write_entity(entity_id, value):
+                    await self.async_restore_originals(
+                        roles={
+                            "goe_logic_mode",
+                            "goe_pv_surplus",
+                            "goe_allow_pause",
+                            "goe_energy_target",
+                            "goe_stop_time",
+                            "goe_current_limit",
+                        }
+                    )
+                    return {
+                        "status": "write_failed",
+                        "reason": "A go-e Automatic Stop setpoint could not be applied.",
+                    }
+        else:
+            # Remove the old Automatic Stop current cap and energy/time target
+            # before returning to ECO, otherwise stale values can limit PV charging.
+            await self.async_restore_originals(
+                roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
+            )
+            commands = ((lmo_id, "4"), (fup_id, True), (acp_id, True))
+            for entity_id, value in commands:
+                if not await self._write_entity(entity_id, value):
+                    await self.async_restore_originals(
+                        roles={"goe_logic_mode", "goe_pv_surplus", "goe_allow_pause"}
+                    )
+                    return {
+                        "status": "write_failed",
+                        "reason": "A go-e ECO setpoint could not be applied.",
+                    }
+            if connected:
+                self._schedule_pv_data(data, now)
+
+        return {
+            "status": "automatic_stop" if schedule.get("mode") == "automatic_stop" else "eco",
+            "source": trip.get("source", trip.get("status")),
+            "departure_at": (
+                departure.isoformat() if departure is not None else trip.get("departure_at")
+            ),
+            "target_soc_pct": target_soc,
+            "reason": schedule.get("reason"),
+            "required_energy_wh": schedule.get("energy_wh"),
+            "scheduled_current_a": schedule.get("current_a"),
+            "connection_age_seconds": connection_age,
+            "pv_data_error": self._pv_last_error,
+            "solar_overflow": trip.get("solar_overflow"),
+        }
+
+
+    async def async_start(self) -> None:
+        """Start the 4-second go-e PV-data keepalive when active control is enabled."""
+        if not self._option(CONF_AUTOMATIC_CONTROL_ENABLED, False):
+            return
+        if self._pv_unsub is None:
+            self._pv_unsub = async_track_time_interval(
+                self.hass,
+                self._handle_pv_tick,
+                timedelta(seconds=GOE_PV_DATA_INTERVAL_SECONDS),
+            )
+
+    @callback
+    def _handle_pv_tick(self, now: datetime) -> None:
+        """Queue a non-blocking go-e update at the EVSE's required cadence."""
+        self.hass.async_create_task(self._async_pv_tick(now))
+
+    async def _async_pv_tick(self, now: datetime) -> None:
+        """Feed current grid/PV/battery values to the go-e ECO controller."""
+        if not self._option(CONF_AUTOMATIC_CONTROL_ENABLED, False):
+            return
+        if self._last_ev_action.get("status") != "eco":
+            return
+        data = self.coordinator.data
+        if not isinstance(data, dict) or data.get("grid_status") != "ok":
+            return
+        ages = data.get("sensor_age_seconds", {})
+        source = data.get("grid_power_source")
+        grid_roles = (
+            ("grid_import_power", "grid_export_power")
+            if source == "separate_import_export_sensors"
+            else ("grid_power",)
+        )
+        if any(
+            ages.get(role) is None
+            or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS
+            for role in grid_roles
+        ):
+            return
+        if data.get("pv_power_w") is not None and (
+            ages.get("pv_power") is None or ages["pv_power"] > 30
+        ):
+            return
+        connected, _ = _boolean_state(
+            self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
+        )
+        if connected is True:
+            self._schedule_pv_data(data, now)
+
+    async def async_stop(self) -> None:
+        """Stop the go-e keepalive timer before unloading the integration."""
+        if self._pv_unsub is not None:
+            self._pv_unsub()
+            self._pv_unsub = None
+
+    def _schedule_pv_data(self, data: dict, now: datetime) -> None:
+        """Keep the go-e PV-surplus data alive without blocking metering."""
+        if self._pv_task is not None and not self._pv_task.done():
+            return
+        if now.timestamp() - self._pv_last_sent < GOE_PV_DATA_INTERVAL_SECONDS - 0.25:
+            return
+        grid_power = data.get("grid_power_w")
+        ages = data.get("sensor_age_seconds", {})
+        source = data.get("grid_power_source")
+        grid_roles = (
+            ("grid_import_power", "grid_export_power")
+            if source == "separate_import_export_sensors"
+            else ("grid_power",)
+        )
+        if (
+            grid_power is None
+            or any(
+                ages.get(role) is None
+                or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS
+                for role in grid_roles
+            )
+        ):
+            self._pv_last_error = "Grid telemetry is missing or stale; no PV data sent."
+            return
+        payload = {"pgrid": round(float(grid_power), 1), "require_ack": True}
+        if data.get("pv_power_w") is not None and (
+            ages.get("pv_power") is not None and ages["pv_power"] <= 30
+        ):
+            payload["ppv"] = round(float(data["pv_power_w"]), 1)
+        if data.get("battery_power_w") is not None and (
+            ages.get("battery_power") is not None and ages["battery_power"] <= 60
+        ):
+            # go-e uses positive battery discharge and negative battery charge;
+            # HEMS normalizes the sign the other way around.
+            payload["pakku"] = round(-float(data["battery_power_w"]), 1)
+        self._pv_last_sent = now.timestamp()
+        self._pv_task = self.hass.async_create_task(self._async_send_pv_data(payload))
+
+    async def _async_send_pv_data(self, payload: dict) -> None:
+        """Send and acknowledge the go-e native PV surplus input."""
+        try:
+            response = await self.hass.services.async_call(
+                GOE_DOMAIN,
+                GOE_PV_DATA_SERVICE,
+                payload,
+                blocking=True,
+                return_response=True,
+            )
+            if isinstance(response, dict) and response.get("error"):
+                self._pv_last_error = str(response["error"])[:250]
+            else:
+                self._pv_last_error = None
+        except asyncio.CancelledError:
+            raise
+        except Exception as err:  # noqa: BLE001 - device failures must not stop metering
+            self._pv_last_error = f"{type(err).__name__}: {err}"[:250]
+            _LOGGER.warning("HEMS go-e PV data update failed: %s", err)
+
+    async def async_apply(self, data: dict, now: datetime) -> dict:
+        """Apply the two coordinated control loops when explicitly enabled."""
+        if not self._option(
+            CONF_AUTOMATIC_CONTROL_ENABLED,
+            DEFAULTS[CONF_AUTOMATIC_CONTROL_ENABLED],
+        ):
+            if self.history.control_baselines:
+                await self.async_restore_originals()
+            return {"status": "disabled", "reason": "Automatic control is disabled."}
+
+        ev_task = self._apply_goe(data, now)
+        fronius_task = self._apply_fronius(data, now)
+        ev_result, fronius_result = await asyncio.gather(
+            ev_task, fronius_task, return_exceptions=True
+        )
+        if isinstance(ev_result, Exception):
+            _LOGGER.error(
+                "HEMS go-e controller failed",
+                exc_info=(type(ev_result), ev_result, ev_result.__traceback__),
+            )
+            ev_result = {"status": "error", "reason": str(ev_result)[:250]}
+        if isinstance(fronius_result, Exception):
+            _LOGGER.error(
+                "HEMS Fronius controller failed",
+                exc_info=(type(fronius_result), fronius_result, fronius_result.__traceback__),
+            )
+            fronius_result = {"status": "error", "reason": str(fronius_result)[:250]}
+        self._last_ev_action = ev_result
+        self._last_fronius_action = fronius_result
+        return {
+            "status": "active",
+            "ev": ev_result,
+            "fronius": fronius_result,
+        }
+
+    async def async_plan_trip(
+        self, *, departure: datetime, distance_km: float, current_soc_pct: float
+    ) -> dict:
+        """Persist a one-off trip plan expressed as distance and departure."""
+        if departure.tzinfo is None:
+            raise ValueError("Departure must include a timezone.")
+        if departure <= datetime.now(departure.tzinfo):
+            raise ValueError("Departure must be in the future.")
+        target = manual_trip_target_soc(
+            current_soc_pct=float(current_soc_pct),
+            distance_km=float(distance_km),
+            battery_capacity_kwh=float(
+                self._option(
+                    CONF_EV_BATTERY_CAPACITY_KWH,
+                    DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
+                )
+            ),
+            consumption_kwh_per_100km=float(
+                self._option(
+                    CONF_EV_CONSUMPTION_KWH_PER_100KM,
+                    DEFAULTS[CONF_EV_CONSUMPTION_KWH_PER_100KM],
+                )
+            ),
+            buffer_pct=float(
+                self._option(
+                    CONF_EV_TARGET_SOC_BUFFER_PCT,
+                    DEFAULTS[CONF_EV_TARGET_SOC_BUFFER_PCT],
+                )
+            ),
+        )
+        plan = {
+            "source": "manual_trip",
+            "departure_at": departure.isoformat(),
+            "distance_km": round(float(distance_km), 1),
+            "target_soc_pct": target,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
+        self.history.set_trip_plan(plan)
+        await self.history.async_save(force=True)
+        await self.coordinator.async_request_refresh()
+        return plan
+
+    async def async_clear_trip(self) -> None:
+        """Remove a pending manual trip plan."""
+        self.history.clear_trip_plan()
+        await self.history.async_save(force=True)
+        await self.coordinator.async_request_refresh()
+
+    async def async_restore_originals(
+        self, *, roles: set[str] | None = None
+    ) -> dict[str, Any]:
+        """Restore captured values before relinquishing write ownership."""
+        restored = []
+        failures = []
+        for role, baseline in list(self.history.control_baselines.items()):
+            if roles is not None and role not in roles:
+                continue
+            entity_id = baseline.get("entity_id")
+            domain = baseline.get("domain")
+            value = baseline.get("value")
+            try:
+                if not entity_id or not domain or value is None:
+                    continue
+                if domain == "switch":
+                    service = "turn_on" if bool(value) else "turn_off"
+                    await self.hass.services.async_call(
+                        "switch", service, {"entity_id": entity_id}, blocking=True
+                    )
+                elif domain == "number":
+                    await self.hass.services.async_call(
+                        "number",
+                        "set_value",
+                        {"entity_id": entity_id, "value": float(value)},
+                        blocking=True,
+                    )
+                elif domain == "select":
+                    await self.hass.services.async_call(
+                        "select",
+                        "select_option",
+                        {"entity_id": entity_id, "option": str(value)},
+                        blocking=True,
+                    )
+                else:
+                    continue
+                restored.append(role)
+            except Exception as err:  # noqa: BLE001 - keep other controls restorable
+                failures.append({"role": role, "entity_id": entity_id, "error": str(err)[:200]})
+                _LOGGER.warning(
+                    "Unable to restore HEMS control baseline for %s: %s", entity_id, err
+                )
+
+        if not failures:
+            if roles is None:
+                self.history.clear_control_baselines()
+            else:
+                self.history.remove_control_baselines(set(restored))
+        await self.history.async_save(force=True)
+        return {"restored": restored, "failures": failures}
+
+    async def async_shutdown(self) -> None:
+        """Cancel timers and restore mapped device setpoints to their baselines."""
+        await self.async_stop()
+        if self._pv_task is not None and not self._pv_task.done():
+            self._pv_task.cancel()
+            try:
+                await self._pv_task
+            except asyncio.CancelledError:
+                pass
+        await self.async_restore_originals()
