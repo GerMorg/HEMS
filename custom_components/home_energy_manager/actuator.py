@@ -139,29 +139,35 @@ class HEMSControlAdapter:
 
         registry = er.async_get(self.hass)
         amp_entry = registry.async_get(entity_id)
-        if amp_entry is not None and amp_entry.device_id:
-            adapter_entry = next(
-                (
-                    entry
-                    for entry in er.async_entries_for_device(
-                        registry, amp_entry.device_id
-                    )
-                    if entry.platform == GOE_DOMAIN
-                    and entry.domain == "binary_sensor"
-                    and entry.unique_id.endswith("_adi")
-                ),
-                None,
+        if amp_entry is None or not amp_entry.device_id:
+            return None
+        adapter_entry = next(
+            (
+                entry
+                for entry in er.async_entries_for_device(
+                    registry, amp_entry.device_id
+                )
+                if entry.platform == GOE_DOMAIN
+                and entry.domain == "binary_sensor"
+                and entry.unique_id.endswith("_adi")
+            ),
+            None,
+        )
+        if adapter_entry is None:
+            _LOGGER.warning(
+                "HEMS cannot locate the go-e 16 A adapter sensor; "
+                "scheduled charging is blocked."
             )
-            if adapter_entry is not None:
-                adapter_state = self.hass.states.get(adapter_entry.entity_id)
-                if adapter_state is None or adapter_state.state not in {"on", "off"}:
-                    _LOGGER.warning(
-                        "HEMS cannot verify the go-e 16 A adapter state; "
-                        "scheduled charging is blocked."
-                    )
-                    return None
-                if adapter_state.state == "on":
-                    maximum_i = min(maximum_i, 16)
+            return None
+        adapter_state = self.hass.states.get(adapter_entry.entity_id)
+        if adapter_state is None or adapter_state.state not in {"on", "off"}:
+            _LOGGER.warning(
+                "HEMS cannot verify the go-e 16 A adapter state; "
+                "scheduled charging is blocked."
+            )
+            return None
+        if adapter_state.state == "on":
+            maximum_i = min(maximum_i, 16)
 
         if minimum_i > maximum_i:
             return None
