@@ -289,7 +289,13 @@ class HEMSControlAdapter:
         number_ok = await self._write_entity(number_id, plan["limit_pct"])
         switch_ok = await self._write_entity(switch_id, True)
         if not number_ok or not switch_ok:
-            return {"status": "write_failed", "reason": "The Fronius control entities did not accept the requested value."}
+            await self.async_restore_originals(
+                roles={"fronius_discharge_limit", "fronius_discharge_limit_switch"}
+            )
+            return {
+                "status": "write_failed",
+                "reason": "The Fronius control entities did not accept the requested value.",
+            }
         return plan
 
     def _departure_target(self, now: datetime, ev_soc: float | None) -> dict:
@@ -534,7 +540,16 @@ class HEMSControlAdapter:
             )
             for entity_id, value in commands:
                 if not await self._write_entity(entity_id, value):
-                    await self.async_restore_originals()
+                    await self.async_restore_originals(
+                        roles={
+                            "goe_logic_mode",
+                            "goe_pv_surplus",
+                            "goe_allow_pause",
+                            "goe_energy_target",
+                            "goe_stop_time",
+                            "goe_current_limit",
+                        }
+                    )
                     return {
                         "status": "write_failed",
                         "reason": "A go-e Automatic Stop setpoint could not be applied.",
@@ -543,7 +558,9 @@ class HEMSControlAdapter:
             commands = ((lmo_id, "4"), (fup_id, True), (acp_id, True))
             for entity_id, value in commands:
                 if not await self._write_entity(entity_id, value):
-                    await self.async_restore_originals()
+                    await self.async_restore_originals(
+                        roles={"goe_logic_mode", "goe_pv_surplus", "goe_allow_pause"}
+                    )
                     return {
                         "status": "write_failed",
                         "reason": "A go-e ECO setpoint could not be applied.",
@@ -727,11 +744,15 @@ class HEMSControlAdapter:
         await self.history.async_save(force=True)
         await self.coordinator.async_request_refresh()
 
-    async def async_restore_originals(self) -> dict[str, Any]:
-        """Restore every captured entity value before relinquishing write ownership."""
+    async def async_restore_originals(
+        self, *, roles: set[str] | None = None
+    ) -> dict[str, Any]:
+        """Restore captured values before relinquishing write ownership."""
         restored = []
         failures = []
         for role, baseline in list(self.history.control_baselines.items()):
+            if roles is not None and role not in roles:
+                continue
             entity_id = baseline.get("entity_id")
             domain = baseline.get("domain")
             value = baseline.get("value")
@@ -765,7 +786,10 @@ class HEMSControlAdapter:
                 _LOGGER.warning("Unable to restore HEMS control baseline for %s: %s", entity_id, err)
 
         if not failures:
-            self.history.clear_control_baselines()
+            if roles is None:
+                self.history.clear_control_baselines()
+            else:
+                self.history.remove_control_baselines(set(restored))
         await self.history.async_save(force=True)
         return {"restored": restored, "failures": failures}
 
