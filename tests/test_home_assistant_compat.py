@@ -30,6 +30,7 @@ from custom_components.home_energy_manager.const import (
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_MODE,
+    PLATFORMS,
     MODE_ACTIVE,
     MODE_SHADOW,
     MODES,
