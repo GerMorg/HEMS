@@ -705,7 +705,11 @@ class HEMSControlAdapter:
             if source == "separate_import_export_sensors"
             else ("grid_power",)
         )
-        if any(ages.get(role) is None or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS for role in grid_roles):
+        if any(
+            ages.get(role) is None
+            or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS
+            for role in grid_roles
+        ):
             return
         if data.get("pv_power_w") is not None and (
             ages.get("pv_power") is None or ages["pv_power"] > 30
@@ -739,7 +743,11 @@ class HEMSControlAdapter:
         )
         if (
             grid_power is None
-            or any(ages.get(role) is None or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS for role in grid_roles)
+            or any(
+                ages.get(role) is None
+                or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS
+                for role in grid_roles
+            )
         ):
             self._pv_last_error = "Grid telemetry is missing or stale; no PV data sent."
             return
