@@ -268,5 +268,25 @@
       "1": "Single phase",
       "3": "Three phase"
     }
+  },
+  "services": {
+    "plan_trip": {
+      "name": "Plan exceptional ID.4 trip",
+      "description": "Store a one-off distance and departure time. HEMS calculates the charge target from the configured usable battery capacity and consumption estimate.",
+      "fields": {
+        "departure": {
+          "name": "Departure",
+          "description": "Local date and time when the vehicle must be ready."
+        },
+        "distance_km": {
+          "name": "Trip distance",
+          "description": "Planned total distance in kilometres."
+        }
+      }
+    },
+    "clear_trip_plan": {
+      "name": "Clear exceptional trip",
+      "description": "Remove the pending one-off trip and return to learned habits."
+    }
   }
 }
