@@ -24,7 +24,7 @@
       },
       "entities": {
         "title": "Devices and sensors",
-        "description": "Assign the sensors that HEMS should read. The calculated household load requires inverter AC production, grid import and grid export power. Use the legacy bidirectional grid sensor only when separate import and export sensors are not assigned. Detected candidates (role: entity ID): {discovered_summary}. They are suggestions only and are used automatically at runtime only when automatic discovery is enabled.",
+        "description": "Map the sensors HEMS should read. Calculated household load requires inverter AC power, grid import and grid export. Use the legacy bidirectional grid sensor only when separate import/export sensors are not mapped. Detected and already mapped entities (role: display name and entity_id): {discovered_summary}. This list is for review; discovery alone does not activate a mapping.",
         "data": {
           "auto_discover_entities": "Enable automatic sensor discovery (use matching suggestions)",
           "grid_import_power_entity": "Grid import power (dedicated import sensor)",
@@ -68,7 +68,7 @@
       },
       "behavior": {
         "title": "Energy flow, data quality and operating mode",
-        "description": "Household load is calculated as inverter AC production + grid import − grid export. Only settings relevant to the sensors assigned above are shown. The Monitor mode only measures; Shadow also calculates non-binding suggestions and never controls devices.",
+        "description": "The household load is calculated as inverter AC production + grid import − grid export. Only settings relevant to mapped sensors are shown. Monitor collects measurements; Shadow adds non-binding recommendations; Active also permits mapped device control.",
         "data": {
           "grid_import_power_sign": "Grid import sensor direction (positive/negative)",
           "grid_export_power_sign": "Grid export sensor direction (positive/negative)",
@@ -96,7 +96,7 @@
           "soc_sensor_max_age_seconds": "Maximum age of a battery or vehicle state-of-charge reading before HEMS marks it stale. These sensors often update less frequently than power sensors.",
           "forecast_sensor_max_age_seconds": "Maximum age of an external forecast reading before HEMS marks it stale. Forecasts are normally updated less frequently than live power data.",
           "max_power_sanity_kw": "Maximum plausible absolute power for each individual power sensor. Values above this limit are rejected. Set it above your largest possible inverter, grid, battery or EVSE reading.",
-          "mode": "Monitor collects measurements only. Shadow additionally calculates non-binding peak-shaving suggestions. Neither mode controls hardware.",
+          "mode": "Monitor collects measurements only. Shadow adds non-binding recommendations. Active also calculates recommendations and enables explicitly mapped device control.",
           "battery_power_max_age_seconds": "Independent freshness limit for battery power. Default: 900 seconds (15 minutes), because battery telemetry may update less frequently than grid and PV power. Choose a value appropriate for the actual update interval. Older values are still rejected as stale."
         }
       },
@@ -171,16 +171,15 @@
         }
       },
       "control": {
-        "title": "Automatic control – ID.4, go-e and Fronius",
-        "description": "Optional active operation, disabled by default. HEMS uses existing go-e and official Fronius entities only. The go-e APIv2 integration must provide set_pv_data; HEMS refreshes PV/grid data every four seconds while the connected vehicle is in ECO mode. Departure charging may use native Automatic Stop for a departure on the next local calendar day (within 24 hours). HEMS calculates the top-up start from the remaining AC energy, live grid headroom, supported phases and current range. It reads the live min/max/step of the go-e amp number entity, including APIv2 mca/ama limits. HEMS automatically requires the live adi adapter sensor from the same go-e device and caps current at 16 A when it reports an attached adapter. Numeric and select writes are rejected when outside the entity's advertised capabilities. Fronius control remains limited to the battery discharge power limit; native AC limit, grid charging, minimum reserve and backup reserve are not changed. Hardware validation of next-day Automatic Stop semantics is still required. HEMS also detects an attached 16 A adapter through the go-e device's native adi sensor, independently of the integration's optional 11 kW limit setting. In PV ECO mode HEMS selects automatic phases (psm=0), leaving the charger's native surplus phase logic in control. For scheduled grid charging HEMS prefers single phase when the departure target remains feasible and otherwise selects three phases when live grid headroom allows it.",
+        "title": "Device control configuration – ID.4, go-e and Fronius",
+        "description": "This page maps existing go-e and official Fronius entities and configures ID.4 charging-planner parameters. Currently mapped actuator entities (role: display name and entity_id): {control_entity_summary}. Actual device writes are enabled only by choosing Active on the previous operating-mode page; Monitor and Shadow never write to hardware. HEMS uses existing native Home Assistant entities and integrations. The go-e APIv2 integration must provide set_pv_data. HEMS keeps PV/grid/battery input current every four seconds in both ECO and Next Trip. Next Trip uses PV surplus while available, then adds grid energy as late as possible before departure. The planner enters Next Trip only when its scheduled top-up window is due and returns to ECO when the target is met, the departure plan is no longer valid, or safe grid headroom can no longer be verified. Live amp limits, step size, adapter and phase constraints are checked at runtime. Fronius control remains limited to the battery discharge power limit; native AC limit, grid charging, minimum reserve and backup reserve are not changed. Validate next-day Next Trip rollover, wallbox clock/timezone and DST on the installed firmware before active operation.",
         "data": {
-          "automatic_control_enabled": "Enable automatic control",
           "ev_connected_entity": "Vehicle connected to wallbox",
           "goe_pv_surplus_switch_entity": "go-e: PV surplus charging (fup)",
           "goe_charge_pause_switch_entity": "go-e: Allow charge pause (acp)",
           "goe_logic_mode_entity": "go-e: Logic mode (lmo)",
-          "goe_energy_target_entity": "go-e: Automatic-stop energy (ate, Wh)",
-          "goe_stop_time_entity": "go-e: Automatic-stop time (att, minutes since midnight)",
+          "goe_energy_target_entity": "go-e: Next-Trip energy target (ate, Wh)",
+          "goe_stop_time_entity": "go-e: Next Trip stop time (att, minutes after midnight)",
           "goe_current_limit_entity": "go-e: Charging current (amp, A)",
           "fronius_discharge_limit_entity": "Fronius: Battery discharge power limit (%)",
           "fronius_discharge_limit_switch_entity": "Fronius: Enable battery discharge power limiting",
@@ -198,13 +197,12 @@
           "goe_phase_mode_entity": "go-e: Phase selection (psm)"
         },
         "data_description": {
-          "automatic_control_enabled": "Enables device setpoint control. Disabled by default. Each control loop remains blocked when entity mappings are incomplete, telemetry is stale or the official Fronius fallback is not enabled.",
           "ev_connected_entity": "Binary sensor from go-e or Volkswagen that is on when the vehicle is physically connected. Mobility scheduling is unavailable without this sensor.",
-          "goe_pv_surplus_switch_entity": "Maps go-e “Use PV surplus”. HEMS enables it in ECO mode and supplies signed net-grid power, PV power and battery flow through goecharger_api2.set_pv_data every four seconds. The wallbox discards this data after five seconds.",
+          "goe_pv_surplus_switch_entity": "Maps go-e “Use PV surplus”. HEMS keeps this enabled in both ECO and Next Trip and sends signed grid power, PV power and battery flow through goecharger_api2.set_pv_data every four seconds. The wallbox discards these values after five seconds, so the keepalive must also continue in Next Trip.",
           "goe_charge_pause_switch_entity": "Maps go-e “Allow Charge Pause” so the wallbox may pause when surplus is insufficient.",
-          "goe_logic_mode_entity": "Maps the go-e logic mode. ECO (4) is used for PV-surplus operation. Automatic Stop (5) is selected only when a valid departure/energy target and fresh grid headroom are available.",
-          "goe_energy_target_entity": "Maps go-e parameter ate. It receives the remaining AC energy in Wh, including the configured charging loss.",
-          "goe_stop_time_entity": "Maps go-e parameter att. HA exposes API seconds as minutes after local midnight. A next-day departure within 24 hours is passed as its local time-of-day; the installed firmware's next-day rollover must be verified before enabling active control.",
+          "goe_logic_mode_entity": "Maps the go-e logic mode. ECO (4) is used for PV-surplus charging. Next Trip (5) is selected only when the calculated grid top-up window is due. PV surplus remains enabled and the four-second data feed continues. HEMS returns to ECO when the target is met or scheduled grid top-up is no longer needed or safe.",
+          "goe_energy_target_entity": "Maps parameter ate. It receives the remaining AC energy in Wh, including the configured charging-loss allowance.",
+          "goe_stop_time_entity": "Maps parameter att. Home Assistant exposes API seconds as minutes after local midnight. A next-day target within 24 hours depends on firmware behavior and must be validated on the installed charger.",
           "goe_current_limit_entity": "Maps go-e amp. HEMS reads the current number entity's live minimum, maximum and step. The APIv2 integration reflects mca (minimum) and ama (maximum); HEMS also requires the 16 A adapter sensor (adi) on the same go-e device and caps at 16 A when it reports an active adapter. The HEMS maximum-current setting is an additional cap. Requested current is rounded down to a supported step and never above verified grid headroom. If the adi sensor is missing or unavailable, scheduled grid charging is blocked.",
           "fronius_discharge_limit_entity": "Maps only “Battery discharge power limit”. HEMS reduces normal discharge when the PV outlook is weak and the battery is below its protection target. It releases discharge for an imminent grid peak or planned battery-to-EV energy shift. The AC power limit is explicitly unsuitable.",
           "fronius_discharge_limit_switch_entity": "Maps “Battery discharge power limiting”. HEMS stores the original value and state and restores both when control is disabled or the integration unloads. The official Fronius 15-minute heartbeat and automatic fallback must be enabled.",
@@ -247,7 +245,8 @@
     },
     "operating_mode": {
       "monitor": "Monitor — measurements only",
-      "shadow": "Shadow — recommendations without control"
+      "shadow": "Shadow — recommendations without control",
+      "active": "Active — device control and recommendations"
     },
     "forecast_source": {
       "auto": "Automatic (Helios if available, otherwise GeoSphere)",
