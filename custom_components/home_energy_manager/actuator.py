@@ -237,11 +237,19 @@ class HEMSControlAdapter:
                 )
                 return False
             is_current = entity_id == self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
+            round_down = (
+                is_current
+                or entity_id == self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
+                or entity_id == self._option(CONF_GOE_STOP_TIME_ENTITY)
+            )
+            round_up = entity_id == self._option(CONF_GOE_ENERGY_TARGET_ENTITY)
             normalized = normalize_number_setpoint(
-                requested, minimum, maximum, step, round_down=(
-                    is_current
-                    or entity_id == self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
-                )
+                requested,
+                minimum,
+                maximum,
+                step,
+                round_down=round_down,
+                round_up=round_up,
             )
             if normalized is None:
                 return False
@@ -633,6 +641,16 @@ class HEMSControlAdapter:
                     "target_soc_pct": target_soc,
                     "solar_overflow": overflow,
                 }
+
+        if connected and departure is not None and target_soc is not None and current_limits is None:
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "reason": (
+                    "The live go-e current min/max/step or 16 A adapter state cannot "
+                    "be verified; scheduled grid charging is blocked."
+                ),
+            }
 
         schedule = plan_ev_charge(
             connected=connected,
