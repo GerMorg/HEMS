@@ -40,11 +40,11 @@ from custom_components.home_energy_manager.const import (
 from custom_components.home_energy_manager.coordinator import (
     HEMSCoordinator,
     _battery_flow_required,
-    _resolve_battery_power,
     _latest_total_load_sample_age_seconds,
     _max_age_for_role,
     _normalise_value,
     _read_numeric_state,
+    _resolve_battery_power,
 )
 from custom_components.home_energy_manager.select import HEMSModeSelect
 from custom_components.home_energy_manager.sensor import (
