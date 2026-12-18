@@ -19,7 +19,7 @@
 
 ## v0.6.5 battery telemetry resolution
 
-- Prefer the native signed Fronius SolarNet Power Flow `Power battery` sensor over derived charge/discharge `net_power` template helpers. Auto-discovery ranks the native signed channel ahead of calculated helpers.
+- Prefer the native signed Fronius SolarNet Power Flow `Power battery` sensor over derived charge/discharge `net_power` template helpers. Auto-discovery ranks the native signed channel ahead of calculated helpers. Its raw sign is positive discharge/negative charge; HEMS normalizes it to positive charge/negative discharge when the configured sign is `negative_charging`.
 - An optional `Battery standby` binary sensor is accepted only as a separate, explicitly mapped binary source. A fresh `on` state (maximum age 60 seconds) may replace an unavailable or older-than-60-second battery power reading with 0 W. It is not inferred from SoC or minimum reserve.
 - The effective battery mode is exposed as `measured`, `measured_stale`, `verified_standby_zero` or `unavailable`. `measured_stale` can remain in the configured household accounting freshness window, but the strict go-e feed still refuses it; a verified standby zero is permitted only while the binary state is fresh.
 
