@@ -13,7 +13,6 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
-    CONF_MODE,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_DISCHARGE,
     CONF_BATTERY_PROTECT_SOC_PCT,
@@ -39,6 +38,7 @@ from .const import (
     CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
     CONF_GOE_STOP_TIME_ENTITY,
     CONF_GRID_LIMIT_KW,
+    CONF_MODE,
     CONF_SAFETY_MARGIN_PCT,
     DEFAULTS,
     MODE_ACTIVE,
@@ -926,7 +926,7 @@ class HEMSControlAdapter:
         self.hass.async_create_task(self._async_pv_tick(now))
 
     async def _async_pv_tick(self, now: datetime) -> None:
-        """Feed current grid/PV/battery values to the go-e ECO controller."""
+        """Feed current grid/PV/battery values to go-e ECO and Next Trip."""
         if not self._control_active():
             return
         if self._last_ev_action.get("status") not in {"eco", "automatic_stop"}:
