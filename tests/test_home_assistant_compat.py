@@ -433,7 +433,6 @@ def test_legacy_control_toggle_migrates_to_unified_active_mode() -> None:
     )
     assert runtime_passive == {"mode": MODE_SHADOW}
 
-    """A previously explicit hardware-control opt-in remains explicitly active."""
     migrated = normalise_options(
         {CONF_MODE: MODE_SHADOW, CONF_AUTOMATIC_CONTROL_ENABLED: True}
     )
