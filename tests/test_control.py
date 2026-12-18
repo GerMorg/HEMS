@@ -236,7 +236,7 @@ def test_ev_schedules_a_next_morning_departure_before_midnight() -> None:
         min_current_a=6,
         current_step_a=1,
         phases=3,
-        schedule_lead_hours=6,
+        schedule_lead_hours=10,
     )
     assert result["mode"] == "automatic_stop"
     assert result["crosses_midnight"] is True
