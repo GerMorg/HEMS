@@ -292,6 +292,7 @@ def plan_solar_overflow_absorption(
 
     overflow_kwh = 0.0
     first_overflow_at: datetime | None = None
+    battery_energy_at_first_overflow_kwh: float | None = None
     slots = min(96, len(pv_profile), len(load_profile))
     for index in range(slots):
         pv = pv_profile[index]
@@ -337,10 +338,23 @@ def plan_solar_overflow_absorption(
                         return {"status": "forecast_invalid", "shift_kwh": 0.0}
                     if first_overflow_at.tzinfo is None:
                         return {"status": "forecast_invalid", "shift_kwh": 0.0}
+                    battery_energy_at_first_overflow_kwh = battery_kwh
         else:
             battery_kwh = max(reserve_kwh, battery_kwh + net_energy_kwh)
 
-    shift_kwh = min(overflow_kwh, available_battery_kwh, ev_remaining_kwh)
+    # Only energy still available above reserve when forecast export begins
+    # may be shifted; initial SoC alone would overstate headroom after
+    # intervening household discharge.
+    battery_headroom_at_overflow_kwh = max(
+        0.0,
+        (battery_energy_at_first_overflow_kwh or reserve_kwh) - reserve_kwh,
+    )
+    shift_kwh = min(
+        overflow_kwh,
+        available_battery_kwh,
+        battery_headroom_at_overflow_kwh,
+        ev_remaining_kwh,
+    )
     if shift_kwh < minimum_overflow or first_overflow_at is None:
         return {
             "status": "no_forecast_export",
