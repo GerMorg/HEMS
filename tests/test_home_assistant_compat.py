@@ -9,7 +9,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import probatio
-import custom_components.home_energy_manager as integration_module
 from homeassistant.config_entries import OptionsFlowWithReload
 from homeassistant.const import Platform
 from homeassistant.data_entry_flow import FlowResultType
