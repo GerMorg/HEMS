@@ -66,7 +66,7 @@ def test_ev_prefers_pv_surplus_until_the_departure_window() -> None:
         grid_limit_kw=10,
         safety_margin_pct=10,
         max_current_a=16,
-        phases=1,
+        phases=3,
         schedule_lead_hours=6,
     )
     assert result["mode"] == "eco"
