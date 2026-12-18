@@ -35,6 +35,7 @@ from .const import (
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
     CONF_GOE_LOGIC_MODE_ENTITY,
+    CONF_GOE_PHASE_MODE_ENTITY,
     CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
     CONF_GOE_STOP_TIME_ENTITY,
     CONF_GRID_LIMIT_KW,
@@ -44,6 +45,7 @@ from .const import (
 from .hem_core.control import (
     normalize_number_setpoint,
     plan_ev_charge,
+    plan_ev_charge_with_phase_control,
     plan_solar_overflow_absorption,
     recommend_battery_discharge_limit,
 )
@@ -555,6 +557,29 @@ class HEMSControlAdapter:
             self._option(CONF_EV_CHARGING_PHASES, DEFAULTS[CONF_EV_CHARGING_PHASES])
         )
         current_limits = self._goe_current_limits()
+        phase_mode_id = self._option(CONF_GOE_PHASE_MODE_ENTITY)
+        phase_control_available = False
+        if phase_mode_id:
+            phase_state = self.hass.states.get(phase_mode_id)
+            phase_options = (
+                phase_state.attributes.get("options")
+                if phase_state is not None
+                else None
+            )
+            if (
+                phase_state is None
+                or phase_state.state in {"unknown", "unavailable", "none", ""}
+                or not isinstance(phase_options, (list, tuple))
+                or not {"0", "1", "2"}.issubset({str(option) for option in phase_options})
+            ):
+                return {
+                    "status": "phase_mode_unavailable",
+                    "reason": (
+                        "The mapped go-e phase-mode select must expose the live options "
+                        "0 (automatic), 1 (single phase) and 2 (three phases)."
+                    ),
+                }
+            phase_control_available = True
         current_min_a, current_max_a, current_step_a = (
             current_limits if current_limits is not None else (6, 0, 1)
         )
@@ -649,7 +674,8 @@ class HEMSControlAdapter:
                     "solar_overflow": overflow,
                 }
 
-        schedule = plan_ev_charge(
+        schedule = plan_ev_charge_with_phase_control(
+            phase_control_available=phase_control_available,
             connected=connected,
             ev_soc_pct=ev_soc,
             target_soc_pct=target_soc,
@@ -739,6 +765,14 @@ class HEMSControlAdapter:
                     "reason": f"Could not capture the original value of {entity_id}.",
                 }
 
+        if phase_mode_id and not await self._capture_baseline(
+            "goe_phase_mode", phase_mode_id
+        ):
+            return {
+                "status": "baseline_unavailable",
+                "reason": f"Could not capture the original phase mode of {phase_mode_id}.",
+            }
+
         if schedule.get("mode") == "automatic_stop":
             target_entities = (
                 ("goe_energy_target", self._option(CONF_GOE_ENERGY_TARGET_ENTITY)),
@@ -778,6 +812,9 @@ class HEMSControlAdapter:
                 ),
                 (fup_id, False),
                 (acp_id, True),
+                *((phase_mode_id, schedule["phase_mode"]),)
+                if phase_mode_id and schedule.get("phase_mode") is not None
+                else (),
                 (lmo_id, "5"),
             )
             for entity_id, value in commands:
@@ -802,7 +839,12 @@ class HEMSControlAdapter:
             await self.async_restore_originals(
                 roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
             )
-            commands = ((lmo_id, "4"), (fup_id, True), (acp_id, True))
+            commands = (
+                *((phase_mode_id, "0"),) if phase_mode_id else (),
+                (lmo_id, "4"),
+                (fup_id, True),
+                (acp_id, True),
+            )
             for entity_id, value in commands:
                 if not await self._write_entity(entity_id, value):
                     await self.async_restore_originals(
@@ -825,6 +867,8 @@ class HEMSControlAdapter:
             "reason": schedule.get("reason"),
             "required_energy_wh": schedule.get("energy_wh"),
             "scheduled_current_a": schedule.get("current_a"),
+            "charging_phases": schedule.get("phases"),
+            "phase_mode": schedule.get("phase_mode"),
             "connection_age_seconds": connection_age,
             "pv_data_error": self._pv_last_error,
             "solar_overflow": trip.get("solar_overflow"),
