@@ -62,6 +62,8 @@ class EnergyHistory:
         self.load_profiles: list[dict[str, Any]] = []
         self.current_interval: dict[str, Any] | None = None
         self.current_load_interval: dict[str, Any] | None = None
+        self.control_baselines: dict[str, dict[str, Any]] = {}
+        self.trip_plan: dict[str, Any] | None = None
         self._profile_month_stores: dict[str, Store] = {}
         self._profile_months: set[str] = set()
         self._dirty_profile_months: set[str] = set()
@@ -90,6 +92,14 @@ class EnergyHistory:
         self.samples = (
             stored.get("samples", []) if isinstance(stored.get("samples"), list) else []
         )
+        baselines = stored.get("control_baselines", {})
+        self.control_baselines = (
+            {str(key): value for key, value in baselines.items() if isinstance(value, dict)}
+            if isinstance(baselines, dict)
+            else {}
+        )
+        trip_plan = stored.get("trip_plan")
+        self.trip_plan = trip_plan if isinstance(trip_plan, dict) else None
         self.intervals = (
             stored.get("intervals", []) if isinstance(stored.get("intervals"), list) else []
         )
@@ -185,6 +195,32 @@ class EnergyHistory:
             if latest_profile_epoch is None or sample_bucket > latest_profile_epoch:
                 self._record_load_profile(sample)
         self._trim()
+
+    def capture_control_baseline(
+        self, role: str, *, entity_id: str, domain: str, value: Any
+    ) -> None:
+        """Persist the original device value before HEMS takes write ownership."""
+        self.control_baselines.setdefault(
+            role,
+            {"entity_id": entity_id, "domain": domain, "value": value},
+        )
+
+    def control_baseline(self, role: str, entity_id: str) -> dict[str, Any] | None:
+        """Return a baseline only when it belongs to the currently mapped entity."""
+        baseline = self.control_baselines.get(role)
+        return baseline if baseline and baseline.get("entity_id") == entity_id else None
+
+    def clear_control_baselines(self) -> None:
+        """Forget restored setpoints after the controller is disabled."""
+        self.control_baselines.clear()
+
+    def set_trip_plan(self, plan: dict[str, Any]) -> None:
+        """Persist the next exceptional journey plan."""
+        self.trip_plan = dict(plan)
+
+    def clear_trip_plan(self) -> None:
+        """Remove an expired or completed one-off journey plan."""
+        self.trip_plan = None
 
     def record_grid_sample(self, timestamp: datetime, import_power_w: float) -> None:
         """Integrate valid grid-import samples over their actual elapsed time."""
@@ -565,6 +601,8 @@ class EnergyHistory:
                     "pv_forecasts": self.pv_forecasts,
                     "current_interval": self.current_interval,
                     "profile_months": sorted(self._profile_months),
+                    "control_baselines": self.control_baselines,
+                    "trip_plan": self.trip_plan,
                 }
             )
             self._last_save = now
