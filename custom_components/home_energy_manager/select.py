@@ -18,6 +18,7 @@ from .const import (
     MODE_ACTIVE,
     MODE_MONITOR,
     MODE_SHADOW,
+    MODES,
     NAME,
     VERSION,
 )
@@ -58,7 +59,7 @@ class HEMSModeSelect(CoordinatorEntity[HEMSCoordinator], SelectEntity):
     def current_option(self) -> str:
         """Return a mode that is guaranteed to be present in the selector."""
         option = self.coordinator.options.get(CONF_MODE, MODE_MONITOR)
-        return option if option in self._attr_options else MODE_MONITOR
+        return option if option in MODES else MODE_MONITOR
 
     async def async_select_option(self, option: str) -> None:
         """Persist and apply the selected mode immediately."""
