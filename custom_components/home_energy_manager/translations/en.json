@@ -277,7 +277,7 @@
   "services": {
     "plan_trip": {
       "name": "Plan exceptional ID.4 trip",
-      "description": "Store a one-off distance and departure time. HEMS calculates the charge target from the configured usable battery capacity and consumption estimate.",
+      "description": "Store a one-off distance and departure time. The same form is available as native HEMS dashboard entities.",
       "fields": {
         "departure": {
           "name": "Departure",
@@ -292,6 +292,26 @@
     "clear_trip_plan": {
       "name": "Clear exceptional trip",
       "description": "Remove the pending one-off trip and return to learned habits."
+    }
+  },
+  "entity": {
+    "datetime": {
+      "id4_trip_departure": {
+        "name": "ID.4 departure"
+      }
+    },
+    "number": {
+      "id4_trip_distance": {
+        "name": "ID.4 trip distance"
+      }
+    },
+    "button": {
+      "plan_id4_trip": {
+        "name": "Plan ID.4 trip"
+      },
+      "clear_id4_trip": {
+        "name": "Clear ID.4 trip plan"
+      }
     }
   }
 }
