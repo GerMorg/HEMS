@@ -463,6 +463,7 @@ def test_pv_keepalive_continues_in_eco_and_next_trip_modes() -> None:
                 options={
                     "mode": MODE_ACTIVE,
                     "ev_connected_entity": "binary_sensor.ev_connected",
+                    "pv_power_entity": "sensor.pv_generation",
                 },
                 data={
                     "grid_status": "ok",
@@ -488,6 +489,13 @@ def test_operating_mode_selector_includes_active_and_displays_saved_value() -> N
         coordinator=SimpleNamespace(options={CONF_MODE: MODE_ACTIVE})
     )
     assert HEMSModeSelect.current_option.fget(entity) == MODE_ACTIVE
+
+
+def test_operating_mode_selector_falls_back_from_invalid_persisted_value() -> None:
+    entity = SimpleNamespace(
+        coordinator=SimpleNamespace(options={CONF_MODE: "mystery"})
+    )
+    assert HEMSModeSelect.current_option.fget(entity) == "monitor"
 
 
 def test_legacy_battery_flow_toggle_is_discarded() -> None:
@@ -566,6 +574,67 @@ def test_goe_config_entry_is_resolved_from_all_mapped_controls(monkeypatch) -> N
     config_id, error = adapter._goe_service_config_id()
     assert config_id is None
     assert "same physical charger" in error
+
+
+def test_goe_pv_payload_contains_all_fresh_signed_measurements() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        async_call = AsyncMock(return_value={"success": "true"})
+        hass = SimpleNamespace(
+            services=SimpleNamespace(async_call=async_call),
+            async_create_task=asyncio.create_task,
+        )
+        options = {
+            "pv_power_entity": "sensor.pv_generation",
+            "battery_soc_entity": "sensor.battery_soc",
+            "battery_power_entity": "sensor.battery_power",
+        }
+        adapter = HEMSControlAdapter(
+            hass,
+            SimpleNamespace(options=options, history=SimpleNamespace()),
+        )
+        adapter._goe_config_entry_id = "goe-config-entry"
+        data = {
+            "grid_power_w": 1000.0,
+            "grid_power_source": "signed_grid_sensor",
+            "sensor_age_seconds": {
+                "grid_power": 1,
+                "pv_power": 1,
+                "battery_power": 1,
+            },
+            "pv_power_w": 2400.0,
+            "battery_power_w": 500.0,
+        }
+
+        adapter._schedule_pv_data(data, now)
+        await adapter._pv_task
+
+        sent = async_call.await_args.args[2]
+        assert sent["configid"] == "goe-config-entry"
+        assert sent["pgrid"] == 1000.0
+        assert sent["ppv"] == 2400.0
+        assert sent["pakku"] == -500.0
+        assert sent["require_ack"] is True
+
+    asyncio.run(exercise())
+
+
+def test_goe_pv_data_is_withheld_when_battery_power_is_stale() -> None:
+    coordinator = SimpleNamespace(
+        options={
+            "pv_power_entity": "sensor.pv_generation",
+            "battery_soc_entity": "sensor.battery_soc",
+            "battery_power_entity": "sensor.battery_power",
+        },
+        history=SimpleNamespace(),
+    )
+    adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+    data = {
+        "pv_power_w": 1000.0,
+        "battery_power_w": 400.0,
+        "sensor_age_seconds": {"pv_power": 1, "battery_power": 61},
+    }
+    assert "battery power" in adapter._pv_telemetry_issue(data)
 
 
 def test_goe_pv_feed_requires_and_records_explicit_acknowledgement() -> None:
