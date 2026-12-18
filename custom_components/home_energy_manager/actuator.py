@@ -13,7 +13,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
-    CONF_AUTOMATIC_CONTROL_ENABLED,
+    CONF_MODE,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_DISCHARGE,
     CONF_BATTERY_PROTECT_SOC_PCT,
@@ -41,6 +41,7 @@ from .const import (
     CONF_GRID_LIMIT_KW,
     CONF_SAFETY_MARGIN_PCT,
     DEFAULTS,
+    MODE_ACTIVE,
 )
 from .hem_core.control import (
     normalize_number_setpoint,
@@ -95,6 +96,10 @@ class HEMSControlAdapter:
 
     def _option(self, key: str, default=None):
         return self.coordinator.options.get(key, default)
+
+    def _control_active(self) -> bool:
+        """Return whether the unified operating mode permits device writes."""
+        return self._option(CONF_MODE, DEFAULTS[CONF_MODE]) == MODE_ACTIVE
 
     def _number_limits(self, entity_id: str | None) -> tuple[float, float, float] | None:
         """Read a number entity's current native min/max/step from HA state."""
@@ -829,7 +834,7 @@ class HEMSControlAdapter:
                     self._option(CONF_GOE_CURRENT_LIMIT_ENTITY),
                     schedule["current_a"],
                 ),
-                (fup_id, False),
+                (fup_id, True),
                 (acp_id, True),
                 *(
                     ((phase_mode_id, schedule["phase_mode"]),)
@@ -881,8 +886,10 @@ class HEMSControlAdapter:
                         "status": "write_failed",
                         "reason": "A go-e ECO setpoint could not be applied.",
                     }
-            if connected:
-                self._schedule_pv_data(data, now)
+
+        # The go-e needs the live PV/grid/battery feed in both ECO and Next Trip.
+        if connected:
+            self._schedule_pv_data(data, now)
 
         return {
             "status": "automatic_stop" if schedule.get("mode") == "automatic_stop" else "eco",
@@ -904,7 +911,7 @@ class HEMSControlAdapter:
 
     async def async_start(self) -> None:
         """Start the 4-second go-e PV-data keepalive when active control is enabled."""
-        if not self._option(CONF_AUTOMATIC_CONTROL_ENABLED, False):
+        if not self._control_active():
             return
         if self._pv_unsub is None:
             self._pv_unsub = async_track_time_interval(
@@ -920,9 +927,9 @@ class HEMSControlAdapter:
 
     async def _async_pv_tick(self, now: datetime) -> None:
         """Feed current grid/PV/battery values to the go-e ECO controller."""
-        if not self._option(CONF_AUTOMATIC_CONTROL_ENABLED, False):
+        if not self._control_active():
             return
-        if self._last_ev_action.get("status") != "eco":
+        if self._last_ev_action.get("status") not in {"eco", "automatic_stop"}:
             return
         data = self.coordinator.data
         if not isinstance(data, dict) or data.get("grid_status") != "ok":
@@ -1016,13 +1023,13 @@ class HEMSControlAdapter:
 
     async def async_apply(self, data: dict, now: datetime) -> dict:
         """Apply the two coordinated control loops when explicitly enabled."""
-        if not self._option(
-            CONF_AUTOMATIC_CONTROL_ENABLED,
-            DEFAULTS[CONF_AUTOMATIC_CONTROL_ENABLED],
-        ):
+        if not self._control_active():
             if self.history.control_baselines:
                 await self.async_restore_originals()
-            return {"status": "disabled", "reason": "Automatic control is disabled."}
+            return {
+                "status": "disabled",
+                "reason": "Monitor and Shadow modes never write to devices.",
+            }
 
         ev_task = self._apply_goe(data, now)
         fronius_task = self._apply_fronius(data, now)
