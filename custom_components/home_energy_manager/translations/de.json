@@ -24,7 +24,7 @@
       },
       "entities": {
         "title": "Geräte und Sensoren",
-        "description": "Ordne die Sensoren zu, die HEMS auslesen soll. Für den Hausverbrauch werden echte PV-Erzeugungsleistung, Netzbezug und Netzeinspeisung benötigt. Bei einem Fronius GEN24 bitte „SolarNet Power photovoltaics“ verwenden – nicht „SolarNet Power AC“, da dieser Gesamtwert auch Batterieentladung enthalten kann. Bei zugeordnetem Speicher muss auch seine Batterieleistung verfügbar sein. Erkannte und zugeordnete Entitäten (Rolle: Anzeigename und entity_id): {discovered_summary}. Die Liste dient der Kontrolle; Entitäten werden nicht allein durch Erkennung aktiviert.",
+        "description": "Ordne die Sensoren zu, die HEMS auslesen soll. Für den Hausverbrauch werden echte PV-Erzeugungsleistung, Netzbezug und Netzeinspeisung benötigt. Für Fronius GEN24 bevorzugt HEMS den nativen, vorzeichenbehafteten Sensor „Power battery“ aus dem SolarNet Power Flow (Laden positiv, Entladen negativ); vermeide dafür berechnete net_power-Hilfssensoren. Optional kann „Battery standby“ zugeordnet werden: Nur wenn dieser Fronius-Status frisch und eindeutig Standby meldet, darf HEMS einen fehlenden/veralteten Batterieleistungswert als 0 W behandeln. Ein niedriger Ladezustand allein reicht dafür niemals aus. Erkannte und zugeordnete Entitäten (Rolle: Anzeigename und entity_id): {discovered_summary}. Die Liste dient der Kontrolle; Entitäten werden nicht allein durch Erkennung aktiviert.",
         "data": {
           "auto_discover_entities": "Automatische Sensorerkennung aktivieren (nur passende Vorschläge verwenden)",
           "grid_import_power_entity": "Netzbezug-Leistung (eigener Import-Sensor)",
@@ -37,7 +37,8 @@
           "ev_soc_entity": "ID.4 Ladezustand",
           "ev_charging_power_entity": "go-e Ladeleistung",
           "pv_forecast_today_entity": "PV-Prognose heute (kWh)",
-          "pv_forecast_tomorrow_entity": "PV-Prognose morgen (kWh)"
+          "pv_forecast_tomorrow_entity": "PV-Prognose morgen (kWh)",
+          "battery_standby_entity": "Batterie-Standby (Fronius Power Flow, binärer Sensor)"
         },
         "data_description": {
           "auto_discover_entities": "Wenn aktiviert, darf HEMS nicht zugeordnete Rollen anhand passender Entitätsnamen und Einheiten automatisch ergänzen. Prüfe jede erkannte Entität, bevor du dich auf ihre Messwerte verlässt.",
@@ -47,11 +48,12 @@
           "pv_power_entity": "Echte PV-Generatorleistung in W oder kW. Beim Fronius GEN24 den Sensor „SolarNet Power photovoltaics“ (typischerweise sensor.solarnet_power_photovoltaics) zuordnen. Nicht „SolarNet Power AC“ oder den gesamten Wechselrichter-AC-Ausgang verwenden: Dieser kann bei Hybridgeräten auch Leistung aus dem Speicher enthalten. Kein kumulierter Energiezähler (kWh).",
           "pv_energy_total_entity": "Optionaler kumulierter PV-Energiezähler in kWh. Für Energiesummen und Diagnose, nicht für die momentane Hausverbrauchsberechnung.",
           "battery_soc_entity": "Optionaler Ladezustand des Hausspeichers in Prozent.",
-          "battery_power_entity": "Optionale Batterieleistung in W oder kW. Die Vorzeichenrichtung wird nur angezeigt, wenn dieser Sensor zugeordnet ist.",
+          "battery_power_entity": "Optionale Batterieleistung in W oder kW. Beim Fronius GEN24 den nativen Sensor „Power battery“ aus dem SolarNet Power Flow verwenden. Dieser meldet Entladung positiv und Laden negativ; wähle deshalb unter „Vorzeichen des Batteriesensors“ die Option „Laden wird negativ angezeigt“. HEMS normalisiert diesen Wert anschließend auf Laden positiv und Entladen negativ. Der Sensor ist in der Fronius-Integration standardmäßig deaktiviert und muss zuerst in der Entitätenliste des Fronius-Geräts aktiviert werden. Berechnete net_power-Hilfssensoren aus getrennten Lade-/Entladewerten können bei unverändertem 0-W-Zustand veralten.",
           "ev_soc_entity": "Optionaler Ladezustand des Fahrzeugs in Prozent.",
           "ev_charging_power_entity": "Optionale Ladeleistung der Wallbox in W oder kW. Die Vorzeichenrichtung wird nur angezeigt, wenn dieser Sensor zugeordnet ist.",
           "pv_forecast_today_entity": "Optionaler externer Prognosesensor für die PV-Energie von heute in kWh.",
-          "pv_forecast_tomorrow_entity": "Optionaler externer Prognosesensor für die PV-Energie von morgen in kWh."
+          "pv_forecast_tomorrow_entity": "Optionaler externer Prognosesensor für die PV-Energie von morgen in kWh.",
+          "battery_standby_entity": "Optionaler Binärsensor „Battery standby“ der offiziellen Fronius-Integration. Nur ein frisch gemeldeter Zustand „on/Standby“ erlaubt HEMS, einen fehlenden oder veralteten Batterieleistungswert durch 0 W zu ersetzen. Bei „off“, unknown, unavailable oder veraltetem Standby-Signal bleibt die Batterieleistung zwingend erforderlich. HEMS leitet 0 W niemals allein aus dem Ladezustand oder der Mindestreserve ab."
         }
       },
       "grid": {
@@ -68,7 +70,7 @@
       },
       "behavior": {
         "title": "Energiefluss, Datenqualität und Betriebsart",
-        "description": "Der Hausverbrauch wird aus PV-Erzeugung + Netzbezug − Netzeinspeisung berechnet. Wenn ein Speicher zugeordnet ist, berücksichtigt HEMS automatisch zusätzlich seine Leistung: Laden (positiv) wird abgezogen, Entladen (negativ) addiert. Ist die dafür nötige Batterieleistung nicht frisch verfügbar, bleibt der Hausverbrauch unbekannt statt einen falschen Wert anzuzeigen. Monitor erfasst nur Messwerte, Shadow berechnet unverbindliche Empfehlungen, Active erlaubt zusätzlich die zugeordneten Gerätesteuerungen.",
+        "description": "Der Hausverbrauch wird aus PV-Erzeugung + Netzbezug − Netzeinspeisung berechnet. Wenn ein Speicher zugeordnet ist, berücksichtigt HEMS automatisch zusätzlich seine Leistung: Laden (HEMS-intern positiv) wird abgezogen, Entladen (HEMS-intern negativ) addiert. Beim nativen Fronius-Sensor „Power battery“ muss dafür „Laden wird negativ angezeigt“ eingestellt sein. Der optionale Fronius-Status „Battery standby“ erlaubt 0 W nur bei frischer, eindeutiger Standby-Meldung; ein niedriger Ladezustand allein reicht nicht. Ist die dafür nötige Batterieleistung nicht frisch verfügbar und Standby nicht bestätigt, bleibt der Hausverbrauch unbekannt. Monitor erfasst nur Messwerte, Shadow berechnet unverbindliche Empfehlungen, Active erlaubt zusätzlich die zugeordneten Gerätesteuerungen.",
         "data": {
           "grid_import_power_sign": "Vorzeichen des Netzbezugssensors (positiv/negativ)",
           "grid_export_power_sign": "Vorzeichen des Netzeinspeisesensors (positiv/negativ)",
@@ -235,7 +237,7 @@
     },
     "battery_direction": {
       "positive_charging": "Laden wird positiv angezeigt",
-      "negative_charging": "Laden wird negativ angezeigt"
+      "negative_charging": "Laden wird negativ angezeigt (Fronius Power battery)"
     },
     "ev_direction": {
       "positive_consumption": "Ladeleistung wird positiv angezeigt",

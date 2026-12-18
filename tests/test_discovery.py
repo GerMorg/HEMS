@@ -2,8 +2,12 @@
 
 from types import SimpleNamespace
 
-from custom_components.home_energy_manager.const import ROLE_PV_POWER
+from custom_components.home_energy_manager.const import (
+    ROLE_BATTERY_POWER,
+    ROLE_PV_POWER,
+)
 from custom_components.home_energy_manager.discovery import (
+    discover_battery_standby_entity,
     discover_entities,
     pv_power_source_issue,
     resolve_entity_map,
@@ -85,3 +89,38 @@ def test_fronius_total_ac_output_is_rejected_as_pv_generation() -> None:
     assert pv_power_source_issue(
         hass, "sensor.solarnet_power_photovoltaics"
     ) is None
+
+
+def test_battery_discovery_prefers_native_fronius_signed_power_over_net_power_helper() -> None:
+    native = SimpleNamespace(
+        domain="sensor",
+        entity_id="sensor.solarnet_power_flow_power_battery",
+        attributes={"unit_of_measurement": "W", "friendly_name": "Power battery"},
+    )
+    helper = SimpleNamespace(
+        domain="sensor",
+        entity_id="sensor.energy_battery_net_power",
+        attributes={"unit_of_measurement": "W", "friendly_name": "Battery net power"},
+    )
+    hass = SimpleNamespace(states=SimpleNamespace(async_all=lambda: [helper, native]))
+
+    discovered = discover_entities(hass)
+
+    assert discovered[ROLE_BATTERY_POWER] == native.entity_id
+    assert discovered.get(ROLE_PV_POWER) != native.entity_id
+
+
+def test_fronius_battery_standby_binary_sensor_is_discovered() -> None:
+    standby = SimpleNamespace(
+        domain="binary_sensor",
+        entity_id="binary_sensor.fronius_battery_standby",
+        attributes={"friendly_name": "Battery standby"},
+    )
+    other = SimpleNamespace(
+        domain="binary_sensor",
+        entity_id="binary_sensor.inverter_standby",
+        attributes={"friendly_name": "Inverter standby"},
+    )
+    hass = SimpleNamespace(states=SimpleNamespace(async_all=lambda: [other, standby]))
+
+    assert discover_battery_standby_entity(hass) == standby.entity_id

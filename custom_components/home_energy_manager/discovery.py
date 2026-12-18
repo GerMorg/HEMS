@@ -128,6 +128,20 @@ def _score(role: str, state: State) -> int:
     ) and not re.search(r"photovoltaics?", haystack):
         # Total inverter AC power can include battery discharge on a hybrid system.
         return 0
+    if role == ROLE_PV_POWER and re.search(
+        r"(battery|batterie|akku)", haystack
+    ):
+        # SolarNet Power battery contains "solar" in the entity name but is
+        # storage flow, never PV generator output.
+        return 0
+    if role == ROLE_BATTERY_POWER:
+        # Prefer Fronius' signed Power battery flow channel over calculated
+        # charge/discharge helpers: helper/template entities can stop reporting
+        # when both inputs remain unchanged at zero.
+        if re.search(r"net[_\s-]*power|calculated|derived|template", haystack):
+            return 20
+        if re.search(r"(?:power[_\s-]*battery|battery[_\s-]*power)", haystack):
+            return 120
     if role == ROLE_PV_ENERGY_TOTAL:
         if (
             state.attributes.get("device_class") != "energy"
@@ -203,3 +217,25 @@ def resolve_entity_map(
         or (discovered.get(role) if auto_discovery else None)
         for role in roles
     }
+
+
+def discover_battery_standby_entity(hass: HomeAssistant) -> str | None:
+    """Find the official Fronius battery-standby binary sensor, if present."""
+    ranked: list[tuple[int, str]] = []
+    for state in hass.states.async_all():
+        if state.domain != "binary_sensor":
+            continue
+        haystack = (
+            f"{state.entity_id} {state.attributes.get('friendly_name', '')}"
+        ).lower().replace("-", "_")
+        if not re.search(r"(battery|batterie|akku)", haystack):
+            continue
+        if not re.search(r"standby|stand_by", haystack):
+            continue
+        score = 100
+        if "battery_standby" in state.entity_id.lower():
+            score += 30
+        if re.search(r"(fronius|solarnet)", haystack):
+            score += 20
+        ranked.append((score, state.entity_id))
+    return max(ranked, default=(0, None))[1]

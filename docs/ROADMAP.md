@@ -1,3 +1,12 @@
+## v0.6.5 — Fronius battery idle-state handling
+
+- [x] Prefer the native signed Fronius Power battery source over derived net_power helpers during automatic entity discovery.
+- [x] Add an optional Fronius Battery standby binary-sensor mapping with a strict 60-second freshness requirement.
+- [x] Substitute 0 W only when standby is freshly and explicitly on and the measured battery-power value is missing or older than 60 seconds; do not infer zero from SoC or reserve settings.
+- [x] Expose measured, measured-stale and verified-standby-zero modes and their source ages in HEMS data quality.
+- [x] Keep go-e PV telemetry blocked for stale battery power unless the explicit standby fallback is valid; add regression tests and update setup/documentation.
+- [ ] On the installed GEN24, compare native Power battery, Battery standby, SoC, grid power and HEMS battery resolution through minimum-SoC and active charging/discharging transitions.
+
 ## v0.6.4 — Correct PV semantics and confirmed go-e data feed
 
 - [x] Make Monitor, Shadow and Active available in the runtime selector and synchronize the actuator lifecycle immediately on mode changes.

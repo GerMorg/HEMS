@@ -24,7 +24,7 @@
       },
       "entities": {
         "title": "Devices and sensors",
-        "description": "Map the sensors HEMS should read. Calculated household load requires actual PV generator production, grid import and grid export. For a Fronius GEN24, use “SolarNet Power photovoltaics”, not “SolarNet Power AC”, which may include battery discharge. When a home battery is mapped, its power measurement must also be available. Detected and mapped entities (role: display name and entity_id): {discovered_summary}. This list is for review; discovery alone does not activate a mapping.",
+        "description": "Map the sensors HEMS should read. Calculated household load requires actual PV generator production, grid import and grid export. For Fronius GEN24, prefer the native signed “Power battery” sensor from SolarNet Power Flow (charging positive, discharging negative); avoid calculated net_power helper sensors for this measurement. Optionally map “Battery standby”: only a fresh, explicit Fronius standby state lets HEMS treat a missing/stale battery-power reading as 0 W. A low state of charge alone is never sufficient. Detected and mapped entities (role: display name and entity_id): {discovered_summary}. This list is for review; discovery alone does not activate a mapping.",
         "data": {
           "auto_discover_entities": "Enable automatic sensor discovery (use matching suggestions)",
           "grid_import_power_entity": "Grid import power (dedicated import sensor)",
@@ -37,7 +37,8 @@
           "ev_soc_entity": "ID.4 state of charge",
           "ev_charging_power_entity": "go-e charging power",
           "pv_forecast_today_entity": "PV forecast today (kWh)",
-          "pv_forecast_tomorrow_entity": "PV forecast tomorrow (kWh)"
+          "pv_forecast_tomorrow_entity": "PV forecast tomorrow (kWh)",
+          "battery_standby_entity": "Battery standby (Fronius Power Flow binary sensor)"
         },
         "data_description": {
           "auto_discover_entities": "When enabled, HEMS may fill unmapped roles using matching entity names and units. Review every detected entity before relying on its measurements.",
@@ -47,11 +48,12 @@
           "pv_power_entity": "Actual PV generator production in W or kW. For Fronius GEN24 map “SolarNet Power photovoltaics” (typically sensor.solarnet_power_photovoltaics). Do not use “SolarNet Power AC” or total inverter AC output: on a hybrid system it may include battery discharge. Do not select cumulative energy (kWh).",
           "pv_energy_total_entity": "Optional cumulative PV energy counter in kWh. Used for energy totals and diagnostics, not for the instantaneous household-load calculation.",
           "battery_soc_entity": "Optional battery state of charge (percentage).",
-          "battery_power_entity": "Optional battery power in W or kW. Its sign convention is configured only when this sensor is assigned.",
+          "battery_power_entity": "Optional battery power in W or kW. For Fronius GEN24, use the native SolarNet Power Flow “Power battery” sensor. It reports discharge as positive and charging as negative, so select “Charging is negative” under the battery power direction setting. HEMS then normalizes it internally to charging positive and discharging negative. The Fronius entity is disabled by default and must first be enabled in the Fronius device's entity list. Calculated net_power helpers built from separate charge/discharge values can become stale when their result remains unchanged at 0 W.",
           "ev_soc_entity": "Optional vehicle state of charge in percent.",
           "ev_charging_power_entity": "Optional wallbox charging power in W or kW. Its sign convention is configured only when this sensor is assigned.",
           "pv_forecast_today_entity": "Optional external forecast sensor for today's PV energy in kWh.",
-          "pv_forecast_tomorrow_entity": "Optional external forecast sensor for tomorrow's PV energy in kWh."
+          "pv_forecast_tomorrow_entity": "Optional external forecast sensor for tomorrow's PV energy in kWh.",
+          "battery_standby_entity": "Optional “Battery standby” binary sensor from the official Fronius integration. Only a freshly reported “on/standby” state allows HEMS to substitute 0 W when the battery-power sensor is missing or stale. When standby is off, unknown, unavailable or stale, the battery-power measurement remains mandatory. HEMS never infers 0 W from state of charge or the minimum reserve alone."
         }
       },
       "grid": {
@@ -68,7 +70,7 @@
       },
       "behavior": {
         "title": "Energy flow, data quality and operating mode",
-        "description": "Household load is calculated as PV generation + grid import − grid export. When a home battery is mapped, HEMS automatically includes its signed power: charging (positive) is subtracted and discharging (negative) is added. If required battery power is missing or stale, household load stays unavailable instead of displaying a misleading value. Monitor collects measurements only; Shadow adds non-binding recommendations; Active additionally permits mapped device control.",
+        "description": "Household load is calculated as PV generation + grid import − grid export. When a home battery is mapped, HEMS automatically includes its signed power: charging (positive internally in HEMS) is subtracted and discharging (negative internally) is added. For the native Fronius “Power battery” sensor, set the direction to “Charging is negative”. The optional Fronius “Battery standby” state allows 0 W only when a fresh, explicit standby state is reported; a low state of charge alone is never sufficient. If the required battery-power reading is stale and standby is not confirmed, household load stays unavailable. Monitor collects measurements only; Shadow adds non-binding recommendations; Active additionally permits mapped device control.",
         "data": {
           "grid_import_power_sign": "Grid import sensor direction (positive/negative)",
           "grid_export_power_sign": "Grid export sensor direction (positive/negative)",
@@ -235,7 +237,7 @@
     },
     "battery_direction": {
       "positive_charging": "Charging is positive",
-      "negative_charging": "Charging is negative"
+      "negative_charging": "Charging is negative (Fronius Power battery)"
     },
     "ev_direction": {
       "positive_consumption": "Charging power is positive",
