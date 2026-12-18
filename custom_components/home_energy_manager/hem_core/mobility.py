@@ -199,14 +199,24 @@ def manual_trip_target_soc(
 
 
 def required_charge_energy_wh(
-    *, current_soc_pct: float, target_soc_pct: float, battery_capacity_kwh: float
+    *,
+    current_soc_pct: float,
+    target_soc_pct: float,
+    battery_capacity_kwh: float,
+    charging_efficiency_pct: float = 90.0,
 ) -> float | None:
-    """Return energy needed to reach a target SoC, or None without a valid capacity."""
+    """Return AC wallbox energy required to reach a target vehicle SoC."""
     if not 0 <= current_soc_pct <= 100 or not 0 <= target_soc_pct <= 100:
         return None
-    if not 0 < battery_capacity_kwh <= 120:
+    if not 0 < battery_capacity_kwh <= 120 or not 80 <= charging_efficiency_pct <= 100:
         return None
-    return round(max(0.0, target_soc_pct - current_soc_pct) / 100 * battery_capacity_kwh * 1000, 0)
+    stored_energy_wh = (
+        max(0.0, target_soc_pct - current_soc_pct)
+        / 100
+        * battery_capacity_kwh
+        * 1000
+    )
+    return round(stored_energy_wh / (charging_efficiency_pct / 100), 0)
 
 
 def stop_time_seconds(departure: datetime, timezone_name: str) -> int | None:
