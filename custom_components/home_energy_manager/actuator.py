@@ -387,10 +387,15 @@ class HEMSControlAdapter:
                 "connection_age_seconds": connection_age,
             }
 
+        sensor_ages = data.get("sensor_age_seconds", {})
         ev_soc = data.get("ev_soc_pct")
-        ev_soc_age = data.get("sensor_age_seconds", {}).get("ev_soc")
+        ev_soc_age = sensor_ages.get("ev_soc")
         if ev_soc_age is None or ev_soc_age > EV_SOC_MAX_AGE_SECONDS:
             ev_soc = None
+        ev_power = data.get("ev_charging_power_w")
+        ev_power_age = sensor_ages.get("ev_charging_power")
+        if ev_power_age is None or ev_power_age > 60:
+            ev_power = None
         trip = self._departure_target(now, ev_soc)
         departure = (
             trip.get("departure_at")
@@ -404,12 +409,39 @@ class HEMSControlAdapter:
         # A manually planned journey has priority. Otherwise, when the
         # forecast predicts PV export after the battery fills, consume some
         # of the stored energy in the connected EV before that surplus arrives.
+        solar_current_limit_a = None
+        battery_power = data.get("battery_power_w")
+        battery_power_age = sensor_ages.get("battery_power")
+        max_battery_discharge_kw = float(
+            self._option(
+                CONF_BATTERY_MAX_DISCHARGE,
+                DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+            )
+        )
+        phases = int(
+            self._option(CONF_EV_CHARGING_PHASES, DEFAULTS[CONF_EV_CHARGING_PHASES])
+        )
         if (
             trip.get("source") != "manual_trip"
             and self._option(CONF_EV_SOLAR_OVERFLOW_ENABLED, True)
             and ev_soc is not None
             and data.get("battery_soc_pct") is not None
+            and battery_power is not None
+            and battery_power_age is not None
+            and battery_power_age <= 900
+            and ev_power is not None
+            and max_battery_discharge_kw > 0
+            and phases in {1, 3}
         ):
+            current_battery_discharge_w = max(0.0, -float(battery_power))
+            other_battery_discharge_w = max(
+                0.0, current_battery_discharge_w - max(0.0, float(ev_power))
+            )
+            battery_headroom_w = max(
+                0.0,
+                max_battery_discharge_kw * 1000 - other_battery_discharge_w,
+            )
+            solar_current_limit_a = int(battery_headroom_w // (230.0 * phases))
             overflow = plan_solar_overflow_absorption(
                 pv_profile=data.get("pv_forecast_profile_24h", []),
                 load_profile=data.get("learning_total_load_profile_24h", []),
@@ -449,11 +481,21 @@ class HEMSControlAdapter:
                     departure = deadline
                 trip = {
                     **trip,
-                    "source": "solar_overflow",
+                    "source": (
+                        "solar_overflow"
+                        if trip.get("source") != "mobility_history"
+                        else "mobility_history"
+                    ),
                     "departure_at": departure,
                     "target_soc_pct": target_soc,
                     "solar_overflow": overflow,
                 }
+                if solar_current_limit_a < 6:
+                    trip.pop("solar_overflow", None)
+                    if trip.get("source") == "solar_overflow":
+                        trip = {"status": "battery_discharge_headroom_low"}
+                        departure = None
+                        target_soc = None
 
         schedule = plan_ev_charge(
             connected=connected,
@@ -471,28 +513,44 @@ class HEMSControlAdapter:
             projected_quarter_net_import_kw=data.get(
                 "projected_quarter_net_import_kw"
             ),
-            current_ev_power_w=data.get("ev_charging_power_w"),
+            current_ev_power_w=ev_power,
             grid_limit_kw=float(
                 self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
             ),
             safety_margin_pct=float(
                 self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
             ),
-            max_current_a=int(
-                self._option(
-                    CONF_EV_MAX_CHARGING_CURRENT_A,
-                    DEFAULTS[CONF_EV_MAX_CHARGING_CURRENT_A],
-                )
+            max_current_a=min(
+                int(
+                    self._option(
+                        CONF_EV_MAX_CHARGING_CURRENT_A,
+                        DEFAULTS[CONF_EV_MAX_CHARGING_CURRENT_A],
+                    )
+                ),
+                solar_current_limit_a
+                if trip.get("solar_overflow") and solar_current_limit_a is not None
+                else 32,
             ),
-            phases=int(
-                self._option(
-                    CONF_EV_CHARGING_PHASES, DEFAULTS[CONF_EV_CHARGING_PHASES]
+            phases=phases,
+            schedule_lead_hours=(
+                min(
+                    24,
+                    max(
+                        int(
+                            self._option(
+                                CONF_EV_SCHEDULE_LEAD_HOURS,
+                                DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
+                            )
+                        ),
+                        int(max(1, (departure - now).total_seconds() // 3600 + 1)),
+                    ),
                 )
-            ),
-            schedule_lead_hours=int(
-                self._option(
-                    CONF_EV_SCHEDULE_LEAD_HOURS,
-                    DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
+                if trip.get("solar_overflow") and departure is not None
+                else int(
+                    self._option(
+                        CONF_EV_SCHEDULE_LEAD_HOURS,
+                        DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
+                    )
                 )
             ),
             charging_efficiency_pct=float(
@@ -576,6 +634,11 @@ class HEMSControlAdapter:
                         "reason": "A go-e Automatic Stop setpoint could not be applied.",
                     }
         else:
+            # Remove the old Automatic Stop current cap and energy/time target
+            # before returning to ECO, otherwise stale values can limit PV charging.
+            await self.async_restore_originals(
+                roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
+            )
             commands = ((lmo_id, "4"), (fup_id, True), (acp_id, True))
             for entity_id, value in commands:
                 if not await self._write_entity(entity_id, value):
@@ -630,6 +693,19 @@ class HEMSControlAdapter:
         data = self.coordinator.data
         if not isinstance(data, dict) or data.get("grid_status") != "ok":
             return
+        ages = data.get("sensor_age_seconds", {})
+        source = data.get("grid_power_source")
+        grid_roles = (
+            ("grid_import_power", "grid_export_power")
+            if source == "separate_import_export_sensors"
+            else ("grid_power",)
+        )
+        if any(ages.get(role) is None or ages[role] > 15 for role in grid_roles):
+            return
+        if data.get("pv_power_w") is not None and (
+            ages.get("pv_power") is None or ages["pv_power"] > 30
+        ):
+            return
         connected, _ = _boolean_state(
             self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
         )
@@ -649,13 +725,27 @@ class HEMSControlAdapter:
         if now.timestamp() - self._pv_last_sent < GOE_PV_DATA_INTERVAL_SECONDS - 0.25:
             return
         grid_power = data.get("grid_power_w")
-        if grid_power is None:
-            self._pv_last_error = "Grid power is unavailable; no PV data sent."
+        ages = data.get("sensor_age_seconds", {})
+        source = data.get("grid_power_source")
+        grid_roles = (
+            ("grid_import_power", "grid_export_power")
+            if source == "separate_import_export_sensors"
+            else ("grid_power",)
+        )
+        if (
+            grid_power is None
+            or any(ages.get(role) is None or ages[role] > 15 for role in grid_roles)
+        ):
+            self._pv_last_error = "Grid telemetry is missing or stale; no PV data sent."
             return
         payload = {"pgrid": round(float(grid_power), 1), "require_ack": True}
-        if data.get("pv_power_w") is not None:
+        if data.get("pv_power_w") is not None and (
+            ages.get("pv_power") is not None and ages["pv_power"] <= 30
+        ):
             payload["ppv"] = round(float(data["pv_power_w"]), 1)
-        if data.get("battery_power_w") is not None:
+        if data.get("battery_power_w") is not None and (
+            ages.get("battery_power") is not None and ages["battery_power"] <= 60
+        ):
             # go-e uses positive battery discharge and negative battery charge;
             # HEMS normalizes the sign the other way around.
             payload["pakku"] = round(-float(data["battery_power_w"]), 1)
