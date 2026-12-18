@@ -53,6 +53,7 @@ GOE_PV_DATA_SERVICE = "set_pv_data"
 GOE_PV_DATA_INTERVAL_SECONDS = 4.0
 EV_CONNECTION_MAX_AGE_SECONDS = 120
 EV_SOC_MAX_AGE_SECONDS = 1800
+GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
 
 
 def _boolean_state(
@@ -429,7 +430,7 @@ class HEMSControlAdapter:
             and data.get("battery_soc_pct") is not None
             and battery_power is not None
             and battery_power_age is not None
-            and battery_power_age <= 900
+            and battery_power_age <= 60
             and ev_power is not None
             and max_battery_discharge_kw > 0
             and phases in {1, 3}
@@ -704,7 +705,7 @@ class HEMSControlAdapter:
             if source == "separate_import_export_sensors"
             else ("grid_power",)
         )
-        if any(ages.get(role) is None or ages[role] > 15 for role in grid_roles):
+        if any(ages.get(role) is None or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS for role in grid_roles):
             return
         if data.get("pv_power_w") is not None and (
             ages.get("pv_power") is None or ages["pv_power"] > 30
@@ -738,7 +739,7 @@ class HEMSControlAdapter:
         )
         if (
             grid_power is None
-            or any(ages.get(role) is None or ages[role] > 15 for role in grid_roles)
+            or any(ages.get(role) is None or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS for role in grid_roles)
         ):
             self._pv_last_error = "Grid telemetry is missing or stale; no PV data sent."
             return
