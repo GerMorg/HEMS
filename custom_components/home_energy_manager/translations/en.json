@@ -215,52 +215,6 @@
           "battery_saver_discharge_pct": "Maximum normal discharge power during expected energy scarcity. The cap is released when a 15-minute grid peak is imminent and measurements are valid.",
           "fronius_fallback_confirmed": "The official Fronius integration must have “Revert power and battery limits if Home Assistant stops” enabled in its configuration. HEMS also checks this setting against the Fronius config entry and will not control the inverter otherwise."
         }
-      },
-      "controlStep": {
-        "title": "Automatic control – ID.4, go-e and Fronius",
-        "description": "Optional active operation. Disabled by default. HEMS uses existing go-e and Fronius entities and does not implement a separate device protocol. go-e: the “go-eCharger APIv2” integration must provide the set_pv_data service. The EV connection must be available as a binary sensor. Fronius: only the battery discharge power limit is used – never the AC power limit, grid charging or minimum reserve. Enable “Revert power and battery limits if Home Assistant stops” in the official Fronius integration. The native backup reserve remains untouched.",
-        "data": {
-          "automatic_control_enabled": "Enable automatic control",
-          "ev_connected_entity": "Vehicle connected to wallbox",
-          "goe_pv_surplus_switch_entity": "go-e: PV surplus charging (fup)",
-          "goe_charge_pause_switch_entity": "go-e: Allow charge pause (acp)",
-          "goe_logic_mode_entity": "go-e: Logic mode (lmo)",
-          "goe_energy_target_entity": "go-e: Automatic-stop energy (ate, Wh)",
-          "goe_stop_time_entity": "go-e: Automatic-stop time (att, seconds since midnight)",
-          "goe_current_limit_entity": "go-e: Charging current (amp, A)",
-          "fronius_discharge_limit_entity": "Fronius: Battery discharge power limit (%)",
-          "fronius_discharge_limit_switch_entity": "Fronius: Enable battery discharge power limiting",
-          "ev_battery_capacity_kwh": "Usable ID.4 battery capacity (kWh)",
-          "ev_consumption_kwh_per_100km": "Assumed consumption (kWh/100 km)",
-          "ev_target_soc_buffer_pct": "Additional charge buffer before departure (%)",
-          "ev_max_charging_current_a": "Maximum charging current (A)",
-          "ev_charging_phases": "Phases used for the conservative power calculation",
-          "ev_schedule_lead_hours": "Latest scheduling lead time before departure (hours)",
-          "battery_protect_soc_pct": "Battery protection target during low PV outlook (SoC %)",
-          "battery_saver_discharge_pct": "Normal discharge power cap during energy scarcity (%)",
-          "fronius_fallback_confirmed": "I have enabled the Fronius automatic fallback"
-        },
-        "data_description": {
-          "automatic_control_enabled": "Enables device setpoint control. Each control loop remains blocked when entity mappings are incomplete, telemetry is stale or the Fronius fallback is not confirmed.",
-          "ev_connected_entity": "Binary sensor from the go-e or Volkswagen integration that is on when the vehicle is physically connected. Automatic departure planning is unavailable without this sensor.",
-          "goe_pv_surplus_switch_entity": "Maps the go-e “Use PV surplus” switch. HEMS enables it in ECO mode and supplies current grid, PV and battery data through goecharger_api2.set_pv_data every four seconds.",
-          "goe_charge_pause_switch_entity": "Maps the go-e “Allow Charge Pause” switch. HEMS enables it so the charger may pause when surplus is insufficient.",
-          "goe_logic_mode_entity": "Maps the go-e logic mode. HEMS uses ECO (4) for surplus charging and Automatic Stop (5) only when a learned or manually planned departure requires it.",
-          "goe_energy_target_entity": "Maps go-e parameter ate. It receives the remaining energy in Wh required by Automatic Stop mode.",
-          "goe_stop_time_entity": "Maps go-e parameter att. It receives the planned departure time as seconds after local midnight.",
-          "goe_current_limit_entity": "Maps go-e charging current amp. During scheduled top-up HEMS caps current according to remaining 15-minute grid headroom. The configured phase count is used conservatively.",
-          "fronius_discharge_limit_entity": "Maps only “Battery discharge power limit”. HEMS limits normal discharge when the PV outlook is weak, then releases the cap if a grid peak is imminent. The AC power limit is explicitly unsuitable.",
-          "fronius_discharge_limit_switch_entity": "Maps “Battery discharge power limiting”. HEMS stores the original value and state and restores both when control is stopped.",
-          "ev_battery_capacity_kwh": "Enter the usable capacity for the exact ID.4 battery variant. A value of 0 disables kWh-based departure charging; PV surplus charging remains available.",
-          "ev_consumption_kwh_per_100km": "Used for manually planned trips and as a starting value for learning. It can later be refined from actual SoC changes.",
-          "ev_target_soc_buffer_pct": "Additional buffer above the energy requirement calculated from typical journeys or a manually planned distance.",
-          "ev_max_charging_current_a": "Absolute HEMS upper limit. It must not exceed the hardware go-e configuration or vehicle limits.",
-          "ev_charging_phases": "Used for the grid power calculation. Three phases is conservative when the wallbox automatically switches between one- and three-phase charging.",
-          "ev_schedule_lead_hours": "Within this window HEMS may switch from pure PV-surplus charging to go-e Automatic Stop mode when necessary to reach the required charge before departure.",
-          "battery_protect_soc_pct": "When the PV outlook is below expected household demand, HEMS protects the battery below this SoC target by lowering its discharge power cap. The native minimum reserve is not changed.",
-          "battery_saver_discharge_pct": "Maximum normal discharge power during expected energy scarcity. The cap is released when a 15-minute grid peak is imminent and measurements are valid.",
-          "fronius_fallback_confirmed": "The official Fronius integration must have “Revert power and battery limits if Home Assistant stops” enabled in its configuration. HEMS also checks this setting against the Fronius config entry and will not control the inverter otherwise."
-        }
       }
     }
   },
