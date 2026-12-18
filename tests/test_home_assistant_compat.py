@@ -27,9 +27,9 @@ from custom_components.home_energy_manager.const import (
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_MODE,
+    migrate_operating_mode_options,
     MODE_ACTIVE,
     MODE_SHADOW,
-    migrate_operating_mode_options,
     ROLE_BATTERY_POWER,
     VERSION,
 )
