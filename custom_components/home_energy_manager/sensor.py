@@ -560,6 +560,7 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                     }
                     for role_name, item in diagnostics.items()
                 },
+                "automatic_control": data.get("control_status", {}),
                 "last_updated": data.get("updated_at"),
             }
 
