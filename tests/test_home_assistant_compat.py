@@ -17,6 +17,7 @@ from homeassistant.helpers import selector
 
 from custom_components.home_energy_manager import actuator as actuator_module
 from custom_components.home_energy_manager.actuator import HEMSControlAdapter
+import custom_components.home_energy_manager as integration_module
 from custom_components.home_energy_manager.button import HEMSRediscoverButton
 from custom_components.home_energy_manager.config_flow import (
     HEMSOptionsFlow,
@@ -82,6 +83,9 @@ def test_all_home_assistant_modules_import() -> None:
     )
     for module in modules:
         importlib.import_module(f"custom_components.home_energy_manager.{module}")
+
+    assert integration_module.DateTime is datetime
+    assert isinstance(datetime.now(UTC), integration_module.DateTime)
 
     for module in (
         "calendar_features",
