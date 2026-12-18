@@ -1,3 +1,20 @@
+## v0.6.0 — Guarded EV and Fronius control
+
+- [x] Add an opt-in control adapter that defaults to disabled and uses existing go-e and official Fronius Home Assistant entities.
+- [x] Keep go-e PV/grid/battery telemetry on a separate four-second keepalive, without increasing the 15-second history sampling rate.
+- [x] Use signed net-grid import/export for 15-minute peak metering and EV current-headroom calculations.
+- [x] Add a repeated-transition weekday/weekend ID.4 mobility learner and a one-off distance/departure trip service.
+- [x] Use go-e ECO/PV-surplus mode by default and native Automatic Stop only when departure/forecast targets and current grid headroom are valid.
+- [x] Add Fronius battery discharge power limiting only; require the official integration's automatic power-limit fallback and native 15-minute heartbeat.
+- [x] Keep Fronius AC limit, grid charging, native minimum reserve and Backupcontroller controls outside HEMS write ownership.
+- [x] Add conservative PV-overflow simulation to shift available Reserva energy into a connected ID.4 before forecast export, bounded by configured battery reserve, battery discharge limit and EV headroom.
+- [x] Persist original control values before writing and restore them on control disable or integration unload.
+- [x] Add pure-control regression coverage for reserve protection, signed-grid headroom, charging losses, mobility learning and solar-overflow energy shifts.
+- [ ] Verify all mapped entity IDs and power-flow sign conventions on the physical installation.
+- [ ] Verify the official Fronius 15-minute auto-revert heartbeat and go-e five-second PV-data timeout on the installed firmware.
+- [ ] Validate solar-overflow shifting with live battery power and DSO meter data; retain ECO fallback if battery discharge does not supply the EV load.
+- [ ] Run shadow-only operation through representative sunny/cloudy days and compare quarter-hour means against DSO settlement data before enabling active control.
+
 ## v0.5.0 — Trustworthy quarter-hour metering and lean entities
 
 - [x] Replace sample-count averaging with time-weighted trapezoidal integration of grid import.
