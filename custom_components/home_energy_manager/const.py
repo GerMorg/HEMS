@@ -116,6 +116,8 @@ def migrate_operating_mode_options(options: dict[str, Any]) -> dict[str, Any]:
         }
     if legacy_enabled:
         migrated[CONF_MODE] = MODE_ACTIVE
+    if migrated.get(CONF_MODE) not in MODES:
+        migrated[CONF_MODE] = MODE_MONITOR
     return migrated
 
 FORECAST_SOURCE_AUTO = "auto"
