@@ -88,6 +88,7 @@ def plan_ev_charge(
     max_current_a: int,
     phases: int,
     schedule_lead_hours: int,
+    charging_efficiency_pct: float = 90.0,
 ) -> dict[str, Any]:
     """Choose ECO or bounded go-e Automatic Stop mode for an imminent departure."""
     eco = {
@@ -136,6 +137,7 @@ def plan_ev_charge(
         current_soc_pct=soc,
         target_soc_pct=target,
         battery_capacity_kwh=capacity,
+        charging_efficiency_pct=charging_efficiency_pct,
     )
     stop_at = stop_time_seconds(departure_at, timezone_name)
     if energy_wh is None or stop_at is None or energy_wh < 100:
