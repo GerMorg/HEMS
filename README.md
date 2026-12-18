@@ -144,3 +144,28 @@ HEMS stores compact measurement and forecast-verification history locally in Hom
 ## Current limitations
 
 This is an alpha energy-management system, not a fully validated autonomous optimizer. Active control is disabled by default and has not yet been validated against the physical installation. Before enabling it, map the exact go-e and Fronius entities, enable Fronius auto-revert in the official integration, confirm battery/vehicle capacities and discharge limits, and check units, signs and source freshness. First verify quarter-hour HEMS estimates against DSO smart-meter readings and observe a period in Shadow mode. Remaining work includes Recorder backfill, hourly Austrian tariffs and capacity charges, broader weather-conditioned load learning, automatic PV residual calibration, measured battery-to-EV transfer efficiency and hardware-in-the-loop tests. The configured 10 kW grid reference is a planning input, not a confirmed legal billing threshold.
+
+## EV mobility learning and manual trips
+
+HEMS learns recurring ID.4 departures from the mapped go-e vehicle-connection
+binary sensor and five-minute ID.4 SoC samples. A connected-to-disconnected
+transition marks a departure; the next disconnected-to-connected transition
+closes the trip and its SoC drop estimates energy use. The learner needs at
+least three repeated departures and three completed trips with valid SoC
+changes. It separates weekdays from weekends and retains the underlying local
+history in Home Assistant storage.
+
+The ID.4 SoC sensor alone is not enough to infer when a journey starts or ends.
+Map the go-e vehicle-connection entity as **EV connected** as well as the ID.4
+SoC entity. In the EV status attributes, `departure_support` and
+`completed_trip_support` show the evidence collected so far. Until the learner
+has enough evidence, HEMS stays in ECO rather than inventing a departure plan.
+
+For a one-off journey, no file or YAML is needed: open **Settings → Developer
+Tools → Actions**, choose **HEMS: Außergewöhnliche ID.4-Fahrt planen**, and enter
+the local departure time and total route distance. HEMS stores the plan in its
+local Home Assistant history and clears it after the departure. The action
+requires a fresh ID.4 SoC value (maximum age 30 minutes) and a configured usable
+ID.4 battery capacity and consumption estimate. The estimated departure target
+is the trip energy plus the configured safety buffer; if that exceeds 100%,
+HEMS rejects the plan instead of presenting a capped target as sufficient.
