@@ -250,7 +250,7 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
     ),
     HEMSSensorDescription(
         key="ev_trip_plan_status",
-        name="ID.4 trip planning status",
+        name="ID.4-Fahrtplanung",
         icon="mdi:car-clock",
     ),
 )
@@ -260,6 +260,7 @@ _OPTIONAL_SENSOR_ROLES = {
     "battery_soc_pct": ROLE_BATTERY_SOC,
     "battery_power_w": ROLE_BATTERY_POWER,
     "ev_soc_pct": ROLE_EV_SOC,
+    "ev_trip_plan_status": ROLE_EV_SOC,
     "ev_charging_power_w": ROLE_EV_CHARGING_POWER,
     "pv_forecast_today_kwh": ROLE_PV_FORECAST_TODAY,
     "pv_forecast_tomorrow_kwh": ROLE_PV_FORECAST_TOMORROW,
@@ -414,6 +415,16 @@ def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
         departure = trip_draft_departure(coordinator.history, now)
         if departure <= now:
             return "departure_not_future"
+        sensor_ages = data.get("sensor_age_seconds") or {}
+        soc_age = sensor_ages.get("ev_soc")
+        if data.get("ev_soc_pct") is None or soc_age is None or soc_age > 1800:
+            return "waiting_for_vehicle_soc"
+        capacity = float(coordinator.options.get("ev_battery_capacity_kwh", 0) or 0)
+        consumption = float(
+            coordinator.options.get("ev_consumption_kwh_per_100km", 0) or 0
+        )
+        if capacity <= 0 or consumption <= 0:
+            return "configuration_error"
         return "ready_to_schedule"
     return "draft_incomplete"
 
