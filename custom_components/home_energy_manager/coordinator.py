@@ -667,10 +667,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         )
         if house_load_w is not None:
             house_load_status = "derived"
+        elif diagnostics.get(ROLE_PV_POWER, {}).get("status") == "wrong_measurement_semantics":
+            house_load_status = "invalid_pv_source"
         elif include_battery_flow and battery_power_w is None:
             house_load_status = "waiting_for_battery_power"
         elif pv_power_w is None or grid_import_w is None or grid_export_w is None:
-            house_load_status = "waiting_for_inverter_or_grid_flow"
+            house_load_status = "waiting_for_pv_or_grid_flow"
         else:
             house_load_status = "invalid_energy_balance"
         diagnostics[ROLE_HOUSE_LOAD_POWER] = {
