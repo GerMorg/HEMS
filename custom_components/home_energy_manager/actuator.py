@@ -79,6 +79,7 @@ class HEMSControlAdapter:
         self.coordinator = coordinator
         self.history = coordinator.history
         self.options = coordinator.options
+        self._baseline_lock = asyncio.Lock()
         self._pv_task: asyncio.Task | None = None
         self._pv_unsub = None
         self._pv_last_sent = 0.0
@@ -93,31 +94,32 @@ class HEMSControlAdapter:
         """Save the current value once before the first HEMS write."""
         if not entity_id:
             return False
-        if self.history.control_baseline(role, entity_id) is not None:
+        async with self._baseline_lock:
+            if self.history.control_baseline(role, entity_id) is not None:
+                return True
+            state = self.hass.states.get(entity_id)
+            if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+                return False
+            domain = entity_id.split(".", 1)[0]
+            value: object = state.state
+            if domain == "number":
+                try:
+                    value = float(state.state)
+                except (TypeError, ValueError, OverflowError):
+                    return False
+            elif domain == "switch":
+                if state.state not in {"on", "off"}:
+                    return False
+                value = state.state == "on"
+            elif domain == "select":
+                value = str(state.state)
+            else:
+                return False
+            self.history.capture_control_baseline(
+                role, entity_id=entity_id, domain=domain, value=value
+            )
+            await self.history.async_save(force=True)
             return True
-        state = self.hass.states.get(entity_id)
-        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
-            return False
-        domain = entity_id.split(".", 1)[0]
-        value: object = state.state
-        if domain == "number":
-            try:
-                value = float(state.state)
-            except (TypeError, ValueError, OverflowError):
-                return False
-        elif domain == "switch":
-            if state.state not in {"on", "off"}:
-                return False
-            value = state.state == "on"
-        elif domain == "select":
-            value = str(state.state)
-        else:
-            return False
-        self.history.capture_control_baseline(
-            role, entity_id=entity_id, domain=domain, value=value
-        )
-        await self.history.async_save(force=True)
-        return True
 
     async def _write_entity(self, entity_id: str | None, value: object) -> bool:
         """Write one mapped HA entity only when the requested value differs."""
@@ -513,37 +515,39 @@ class HEMSControlAdapter:
         if schedule.get("mode") == "automatic_stop":
             # Write the stop plan and current cap before switching the native
             # go-e controller into Automatic Stop mode.
-            writes_ok = all(
-                [
-                    await self._write_entity(
-                        self._option(CONF_GOE_ENERGY_TARGET_ENTITY),
-                        schedule["energy_wh"],
-                    ),
-                    await self._write_entity(
-                        self._option(CONF_GOE_STOP_TIME_ENTITY),
-                        schedule["stop_time_seconds"] // 60,
-                    ),
-                    await self._write_entity(
-                        self._option(CONF_GOE_CURRENT_LIMIT_ENTITY),
-                        schedule["current_a"],
-                    ),
-                    await self._write_entity(fup_id, False),
-                    await self._write_entity(acp_id, True),
-                    await self._write_entity(lmo_id, "5"),
-                ]
+            commands = (
+                (
+                    self._option(CONF_GOE_ENERGY_TARGET_ENTITY),
+                    schedule["energy_wh"],
+                ),
+                (
+                    self._option(CONF_GOE_STOP_TIME_ENTITY),
+                    schedule["stop_time_seconds"] // 60,
+                ),
+                (
+                    self._option(CONF_GOE_CURRENT_LIMIT_ENTITY),
+                    schedule["current_a"],
+                ),
+                (fup_id, False),
+                (acp_id, True),
+                (lmo_id, "5"),
             )
-            if not writes_ok:
-                return {"status": "write_failed", "reason": "The go-e Automatic Stop setpoints could not be applied."}
+            for entity_id, value in commands:
+                if not await self._write_entity(entity_id, value):
+                    await self.async_restore_originals()
+                    return {
+                        "status": "write_failed",
+                        "reason": "A go-e Automatic Stop setpoint could not be applied.",
+                    }
         else:
-            writes_ok = all(
-                [
-                    await self._write_entity(lmo_id, "4"),
-                    await self._write_entity(fup_id, True),
-                    await self._write_entity(acp_id, True),
-                ]
-            )
-            if not writes_ok:
-                return {"status": "write_failed", "reason": "The go-e ECO mode could not be applied."}
+            commands = ((lmo_id, "4"), (fup_id, True), (acp_id, True))
+            for entity_id, value in commands:
+                if not await self._write_entity(entity_id, value):
+                    await self.async_restore_originals()
+                    return {
+                        "status": "write_failed",
+                        "reason": "A go-e ECO setpoint could not be applied.",
+                    }
             if connected:
                 self._schedule_pv_data(data, now)
 
