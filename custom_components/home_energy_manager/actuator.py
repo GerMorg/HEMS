@@ -473,7 +473,10 @@ class HEMSControlAdapter:
                     )
                 ),
             )
-            if overflow.get("status") == "shift_available":
+            if (
+                overflow.get("status") == "shift_available"
+                and solar_current_limit_a >= 6
+            ):
                 deadline = datetime.fromisoformat(overflow["deadline_at"])
                 if target_soc is None or overflow["target_soc_pct"] > target_soc:
                     target_soc = overflow["target_soc_pct"]
@@ -490,12 +493,6 @@ class HEMSControlAdapter:
                     "target_soc_pct": target_soc,
                     "solar_overflow": overflow,
                 }
-                if solar_current_limit_a < 6:
-                    trip.pop("solar_overflow", None)
-                    if trip.get("source") == "solar_overflow":
-                        trip = {"status": "battery_discharge_headroom_low"}
-                        departure = None
-                        target_soc = None
 
         schedule = plan_ev_charge(
             connected=connected,
