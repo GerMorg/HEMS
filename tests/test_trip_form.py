@@ -92,7 +92,8 @@ def test_dashboard_trip_draft_requires_all_inputs_and_resets_after_submission() 
     assert not trip_draft_is_ready(history)
 
     update_trip_draft_time(history, time(8, 0), now)
-    assert not trip_draft_is_ready(history)
+    assert trip_draft_is_ready(history)
+    assert history.trip_draft["submitted"] is False
     assert history.trip_draft["date_confirmed"] is True
     assert history.trip_draft["time_confirmed"] is True
     assert history.trip_draft["distance_confirmed"] is True
