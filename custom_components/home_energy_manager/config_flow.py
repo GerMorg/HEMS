@@ -1001,9 +1001,11 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
                 probatio.Required(
                     CONF_EV_CHARGING_PHASES,
-                    default=self._options.get(
-                        CONF_EV_CHARGING_PHASES,
-                        defaults[CONF_EV_CHARGING_PHASES],
+                    default=str(
+                        self._options.get(
+                            CONF_EV_CHARGING_PHASES,
+                            defaults[CONF_EV_CHARGING_PHASES],
+                        )
                     ),
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
