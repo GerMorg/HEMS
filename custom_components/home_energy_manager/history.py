@@ -72,7 +72,8 @@ class EnergyHistory:
         self.current_interval: dict[str, Any] | None = None
         self.current_load_interval: dict[str, Any] | None = None
         self.control_baselines: dict[str, dict[str, Any]] = {}
-        self.trip_plan: dict[str, Any] | None = None\n        self.trip_draft: dict[str, Any] | None = None
+        self.trip_plan: dict[str, Any] | None = None
+        self.trip_draft: dict[str, Any] | None = None
         self._profile_month_stores: dict[str, Store] = {}
         self._profile_months: set[str] = set()
         self._dirty_profile_months: set[str] = set()
@@ -109,6 +110,8 @@ class EnergyHistory:
         )
         trip_plan = stored.get("trip_plan")
         self.trip_plan = trip_plan if isinstance(trip_plan, dict) else None
+        trip_draft = stored.get("trip_draft")
+        self.trip_draft = trip_draft if isinstance(trip_draft, dict) else None
         self.intervals = (
             stored.get("intervals", []) if isinstance(stored.get("intervals"), list) else []
         )
@@ -238,6 +241,10 @@ class EnergyHistory:
     def clear_trip_plan(self) -> None:
         """Remove an expired or completed one-off journey plan."""
         self.trip_plan = None
+
+    def set_trip_draft(self, draft: dict[str, Any]) -> None:
+        """Persist editable dashboard inputs for the next one-off journey."""
+        self.trip_draft = dict(draft)
 
     def record_grid_sample(self, timestamp: datetime, net_import_power_w: float) -> None:
         """Integrate signed net import (import minus export) over elapsed time."""
@@ -642,7 +649,8 @@ class EnergyHistory:
                     "current_interval": self.current_interval,
                     "profile_months": sorted(self._profile_months),
                     "control_baselines": self.control_baselines,
-                    "trip_plan": self.trip_plan,\n                    "trip_draft": self.trip_draft,
+                    "trip_plan": self.trip_plan,
+                    "trip_draft": self.trip_draft,
                 }
             )
             self._last_save = now
