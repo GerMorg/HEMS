@@ -152,7 +152,7 @@
 
 - [x] Separate grid import and export sensors with independent sign conventions.
 - [x] Retain the former signed grid sensor as a compatibility fallback.
-- [x] Derive household load from inverter production + grid import - grid export.
+- [x] Derive household load from PV-generator production + grid import - grid export; automatically include signed battery power when a battery is configured.
 - [x] Automatically include signed battery power when a home battery is configured; require valid battery power before deriving household load.
 - [x] Move freshness and plausibility controls into the behavior page, removing the separate page that failed during setup.
 - [x] Add regression coverage for household-load balance and missing-input handling.
