@@ -86,6 +86,8 @@ def test_all_home_assistant_modules_import() -> None:
 
     assert integration_module.DateTime is datetime
     assert isinstance(datetime.now(UTC), integration_module.DateTime)
+    validated_departure = cv.datetime("2026-12-20T07:30:00+01:00")
+    assert isinstance(validated_departure, integration_module.DateTime)
 
     for module in (
         "calendar_features",
