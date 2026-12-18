@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import floor, isfinite
 from typing import Any
 
@@ -33,7 +33,11 @@ def recommend_battery_discharge_limit(
         load_next_24h_kwh,
     )
     if any(value is None for value in required):
-        return {"status": "insufficient_data", "limit_pct": None, "reason": "Grid, SoC, PV and load forecasts are all required."}
+        return {
+            "status": "insufficient_data",
+            "limit_pct": None,
+            "reason": "Grid, SoC, PV and load forecasts are all required.",
+        }
     try:
         projected = float(projected_quarter_import_kw)
         soc = float(battery_soc_pct)
@@ -44,18 +48,36 @@ def recommend_battery_discharge_limit(
         protect = float(protect_soc_pct)
         saver = float(saver_discharge_pct)
     except (TypeError, ValueError, OverflowError):
-        return {"status": "invalid_input", "limit_pct": None, "reason": "A control input is not numeric."}
-    if not all(isfinite(value) for value in (projected, soc, pv, load, limit, margin, protect, saver)):
-        return {"status": "invalid_input", "limit_pct": None, "reason": "A control input is not finite."}
+        return {
+            "status": "invalid_input",
+            "limit_pct": None,
+            "reason": "A control input is not numeric.",
+        }
+    if not all(
+        isfinite(value)
+        for value in (projected, soc, pv, load, limit, margin, protect, saver)
+    ):
+        return {
+            "status": "invalid_input",
+            "limit_pct": None,
+            "reason": "A control input is not finite.",
+        }
     if projected < 0 or not 1 <= limit <= 100 or not 0 <= soc <= 100:
-        return {"status": "invalid_input", "limit_pct": None, "reason": "Grid or battery values are outside valid ranges."}
+        return {
+            "status": "invalid_input",
+            "limit_pct": None,
+            "reason": "Grid or battery values are outside valid ranges.",
+        }
 
     peak_threshold_kw = limit * (1 - max(0.0, min(50.0, margin)) / 100)
     if projected >= peak_threshold_kw:
         return {
             "status": "peak_support",
             "limit_pct": 100,
-            "reason": "The projected 15-minute grid import is within the safety margin; full native battery discharge capability is released.",
+            "reason": (
+                "The projected 15-minute grid import is within the safety margin; "
+                "full native battery discharge capability is released."
+            ),
         }
 
     energy_deficit = pv < load
@@ -63,7 +85,10 @@ def recommend_battery_discharge_limit(
         return {
             "status": "preserve_battery",
             "limit_pct": int(max(0.0, min(100.0, saver))),
-            "reason": "The next-24-hour PV forecast is below expected household demand and battery SoC is below the protection target.",
+            "reason": (
+                "The next-24-hour PV forecast is below household demand and "
+                "battery SoC is below its protection target."
+            ),
         }
     return {
         "status": "normal",
@@ -123,7 +148,10 @@ def plan_ev_charge(
     if not 0 <= soc <= 100 or not 0 <= target <= 100 or target <= soc + 0.5:
         return {**eco, "reason": "The vehicle already has the required charge."}
     if not 0 < capacity <= 120 or not 1 <= limit <= 100 or phase_count not in {1, 3}:
-        return {**eco, "reason": "Battery capacity, grid limit or charging phases are not configured."}
+        return {
+            **eco,
+            "reason": "Battery capacity, grid limit or charging phases are not configured.",
+        }
 
     seconds_to_departure = (departure_at - now).total_seconds()
     if seconds_to_departure > lead_hours * 3600:
@@ -131,7 +159,13 @@ def plan_ev_charge(
     local_now = now.astimezone(departure_at.tzinfo)
     local_departure = departure_at.astimezone(departure_at.tzinfo)
     if local_now.date() != local_departure.date():
-        return {**eco, "reason": "Scheduled grid top-up is deferred until the local departure day; PV-surplus charging remains active."}
+        return {
+            **eco,
+            "reason": (
+                "Scheduled top-up is deferred until the local departure day; "
+                "PV-surplus charging remains active."
+            ),
+        }
 
     energy_wh = required_charge_energy_wh(
         current_soc_pct=soc,
@@ -144,7 +178,10 @@ def plan_ev_charge(
         return {**eco, "reason": "A valid remaining energy target and stop time are required."}
 
     if projected_quarter_net_import_kw is None or current_ev_power_w is None:
-        return {**eco, "reason": "Fresh quarter-hour grid projection and EV power are required before scheduled charging."}
+        return {
+            **eco,
+            "reason": "Fresh quarter-hour grid projection and EV power are required.",
+        }
     try:
         projected_w = float(projected_quarter_net_import_kw) * 1000
         ev_power_w = max(0.0, float(current_ev_power_w))
@@ -161,12 +198,18 @@ def plan_ev_charge(
     if safe_amps < 6:
         return {
             **eco,
-            "reason": "Not enough verified 15-minute grid headroom for the minimum charging current; stay in PV-surplus mode.",
+            "reason": (
+                "Not enough verified 15-minute grid headroom for minimum current; "
+                "stay in PV-surplus mode."
+            ),
         }
 
     return {
         "mode": "automatic_stop",
-        "reason": "The departure deadline is approaching; go-e Automatic Stop uses the remaining signed net-grid headroom.",
+        "reason": (
+            "The departure deadline is approaching; go-e Automatic Stop uses "
+            "the remaining signed net-grid headroom."
+        ),
         "target_soc_pct": round(target, 1),
         "energy_wh": energy_wh,
         "current_a": int(safe_amps),
