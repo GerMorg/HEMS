@@ -31,6 +31,7 @@ from custom_components.home_energy_manager.const import (
     MODE_ACTIVE,
     MODE_SHADOW,
     ROLE_BATTERY_POWER,
+    ROLE_BATTERY_SOC,
     VERSION,
     migrate_operating_mode_options,
 )
@@ -504,7 +505,7 @@ def test_operating_mode_selector_falls_back_from_invalid_persisted_value() -> No
 
 def test_household_balance_requires_battery_power_when_battery_is_mapped() -> None:
     assert _battery_flow_required({ROLE_BATTERY_POWER: "sensor.battery_power"})
-    assert _battery_flow_required({"battery_soc": "sensor.battery_soc"})
+    assert _battery_flow_required({ROLE_BATTERY_SOC: "sensor.battery_soc"})
     assert not _battery_flow_required({})
 
 
