@@ -448,6 +448,9 @@ def test_legacy_control_toggle_migrates_to_unified_active_mode() -> None:
     assert passive["mode"] == MODE_SHADOW
     assert CONF_AUTOMATIC_CONTROL_ENABLED not in passive
 
+    invalid_mode = migrate_operating_mode_options({"mode": "unknown"})
+    assert invalid_mode["mode"] == "monitor"
+
 
 def test_pv_keepalive_continues_in_eco_and_next_trip_modes() -> None:
     """Keep the go-e dynamic PV feed alive in both supported charging modes."""
