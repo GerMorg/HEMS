@@ -41,7 +41,7 @@ from .const import (
     VERSION,
 )
 from .coordinator import HEMSCoordinator
-from .trip_form import trip_draft_departure, trip_draft_distance, trip_draft_is_ready
+from .trip_form import trip_draft_departure, trip_draft_is_ready
 
 
 @dataclass(frozen=True, kw_only=True)
