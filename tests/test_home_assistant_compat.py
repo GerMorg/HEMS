@@ -15,9 +15,9 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
+import custom_components.home_energy_manager as integration_module
 from custom_components.home_energy_manager import actuator as actuator_module
 from custom_components.home_energy_manager.actuator import HEMSControlAdapter
-import custom_components.home_energy_manager as integration_module
 from custom_components.home_energy_manager.button import HEMSRediscoverButton
 from custom_components.home_energy_manager.config_flow import (
     HEMSOptionsFlow,
