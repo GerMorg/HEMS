@@ -270,14 +270,21 @@ def _battery_flow_required(
 def _resolve_battery_power(
     measured_power_w: float | None,
     *,
+    measured_age_seconds: float | None,
     battery_standby: bool | None,
     battery_standby_status: str,
 ) -> tuple[float | None, str]:
-    """Use 0 W only when a fresh, explicit standby signal confirms no flow."""
-    if measured_power_w is not None:
+    """Resolve battery power, replacing old readings only on fresh standby proof."""
+    if measured_power_w is not None and (
+        measured_age_seconds is not None and measured_age_seconds <= 60
+    ):
         return measured_power_w, "measured"
     if battery_standby is True and battery_standby_status == "ok":
         return 0.0, "verified_standby_zero"
+    if measured_power_w is not None:
+        # Keep the configured long freshness window for household accounting,
+        # but let the actuator reject this value for the tighter 60 s PV feed.
+        return measured_power_w, "measured_stale"
     return None, "unavailable"
 
 
@@ -722,6 +729,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         )
         battery_power_w, battery_power_mode = _resolve_battery_power(
             measured_battery_power_w,
+            measured_age_seconds=diagnostics.get(ROLE_BATTERY_POWER, {}).get(
+                "age_seconds"
+            ),
             battery_standby=battery_standby_state,
             battery_standby_status=battery_standby_status,
         )
