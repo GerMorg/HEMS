@@ -32,8 +32,6 @@ from .const import (
     CONF_GRID_LIMIT_KW,
     CONF_SAFETY_MARGIN_PCT,
     DEFAULTS,
-    SERVICE_CLEAR_TRIP,
-    SERVICE_PLAN_TRIP,
 )
 from .hem_core.control import (
     plan_ev_charge,
@@ -47,20 +45,6 @@ GOE_PV_DATA_SERVICE = "set_pv_data"
 GOE_PV_DATA_INTERVAL_SECONDS = 4.0
 EV_CONNECTION_MAX_AGE_SECONDS = 120
 MIN_GO_E_CURRENT_A = 6
-
-
-def _numeric_state(hass: HomeAssistant, entity_id: str | None) -> float | None:
-    """Read a finite numeric entity state without treating unavailable as zero."""
-    if not entity_id:
-        return None
-    state = hass.states.get(entity_id)
-    if state is None or state.state in {"unknown", "unavailable", "none", ""}:
-        return None
-    try:
-        value = float(state.state)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    return value if value == value and abs(value) != float("inf") else None
 
 
 def _boolean_state(
@@ -96,7 +80,7 @@ class HEMSControlAdapter:
         self._last_ev_action: dict = {}
 
     def _option(self, key: str, default=None):
-        return self.options.get(key, default)
+        return self.coordinator.options.get(key, default)
 
     async def _capture_baseline(self, role: str, entity_id: str | None) -> bool:
         """Save the current value once before the first HEMS write."""
@@ -337,12 +321,9 @@ class HEMSControlAdapter:
             self._option(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY),
             self._option(CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY),
             self._option(CONF_GOE_LOGIC_MODE_ENTITY),
-            self._option(CONF_GOE_ENERGY_TARGET_ENTITY),
-            self._option(CONF_GOE_STOP_TIME_ENTITY),
-            self._option(CONF_GOE_CURRENT_LIMIT_ENTITY),
         )
         if not all(required_entities):
-            return {"status": "not_configured", "reason": "Map the go-e connection, ECO, charge-pause, logic-mode and Automatic Stop entities."}
+            return {"status": "not_configured", "reason": "Map the go-e connection, PV-surplus, charge-pause and logic-mode entities."}
 
         if not self.hass.services.has_service(GOE_DOMAIN, GOE_PV_DATA_SERVICE):
             return {"status": "goe_service_missing", "reason": "The go-e APIv2 set_pv_data service is not available."}
@@ -422,10 +403,17 @@ class HEMSControlAdapter:
                 ("goe_stop_time", self._option(CONF_GOE_STOP_TIME_ENTITY)),
                 ("goe_current_limit", self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)),
             )
+            if not all(entity_id for _, entity_id in target_entities):
+                schedule = {
+                    **schedule,
+                    "mode": "eco",
+                    "reason": "Automatic Stop entities are not fully mapped; keep native PV-surplus charging.",
+                }
             for role, entity_id in target_entities:
-                if not await self._capture_baseline(role, entity_id):
+                if entity_id and not await self._capture_baseline(role, entity_id):
                     return {"status": "baseline_unavailable", "reason": f"Could not capture the original value of {entity_id}."}
 
+        if schedule.get("mode") == "automatic_stop":
             # Write the stop plan and current cap before switching the native
             # go-e controller into Automatic Stop mode.
             writes_ok = all(
@@ -530,10 +518,16 @@ class HEMSControlAdapter:
             ev_task, fronius_task, return_exceptions=True
         )
         if isinstance(ev_result, Exception):
-            _LOGGER.exception("HEMS go-e controller failed", exc_info=ev_result)
+            _LOGGER.error(
+                "HEMS go-e controller failed",
+                exc_info=(type(ev_result), ev_result, ev_result.__traceback__),
+            )
             ev_result = {"status": "error", "reason": str(ev_result)[:250]}
         if isinstance(fronius_result, Exception):
-            _LOGGER.exception("HEMS Fronius controller failed", exc_info=fronius_result)
+            _LOGGER.error(
+                "HEMS Fronius controller failed",
+                exc_info=(type(fronius_result), fronius_result, fronius_result.__traceback__),
+            )
             fronius_result = {"status": "error", "reason": str(fronius_result)[:250]}
         self._last_ev_action = ev_result
         self._last_fronius_action = fronius_result
