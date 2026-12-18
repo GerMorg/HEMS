@@ -305,7 +305,12 @@ def test_pv_forecast_verification_ignores_legacy_ac_output_samples(monkeypatch) 
     from custom_components.home_energy_manager import history as history_module
 
     history = _history()
-    history.pv_forecasts = [{"issued_at": "2026-12-18T10:00:00+00:00"}]
+    history.pv_forecasts = [
+        {
+            "issued_at": "2026-12-18T10:00:00+00:00",
+            "normalization_version": 4,
+        }
+    ]
     history.samples = [
         {"normalization_version": 3, "pv_power_w": 2500},
         {"normalization_version": 4, "pv_power_w": 0},
@@ -327,4 +332,4 @@ def test_pv_forecast_verification_ignores_legacy_ac_output_samples(monkeypatch) 
     assert captured["samples"] == [
         {"normalization_version": 4, "pv_power_w": 0}
     ]
-    assert captured["forecasts"] is history.pv_forecasts
+    assert captured["forecasts"] == history.pv_forecasts
