@@ -50,9 +50,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HEMSConfigEntry) -> bool
             departure = dt_util.as_local(departure)
         soc = (current.data or {}).get("ev_soc_pct")
         soc_age = (current.data or {}).get("sensor_age_seconds", {}).get("ev_soc")
-        if soc is None or soc_age is None or soc_age > 86_400:
+        if soc is None or soc_age is None or soc_age > 1_800:
             raise HomeAssistantError(
-                "A fresh ID.4 state-of-charge sensor is required to plan a trip."
+                "A current ID.4 state-of-charge value no older than 30 minutes "
+                "is required to plan a trip."
             )
         try:
             await current.control_adapter.async_plan_trip(
