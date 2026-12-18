@@ -64,8 +64,9 @@ def test_all_home_assistant_modules_import() -> None:
     modules = (
         "__init__",
         "button",
-        "datetime",
+        "date",
         "number",
+        "time",
         "trip_form",
         "actuator",
         "config_flow",
@@ -128,7 +129,8 @@ def test_manifest_and_translations_are_valid_json() -> None:
     assert manifest["config_flow"] is True
     assert manifest["version"] == VERSION
     assert manifest["single_config_entry"] is True
-    assert Platform.DATETIME in PLATFORMS
+    assert Platform.DATE in PLATFORMS
+    assert Platform.TIME in PLATFORMS
     assert Platform.NUMBER in PLATFORMS
 
     required_steps = {"install", "entities", "grid", "behavior", "forecast", "economics", "control"}
@@ -154,8 +156,9 @@ def test_manifest_and_translations_are_valid_json() -> None:
     for filename in ("strings.json", "translations/de.json", "translations/en.json"):
         translations = json.loads((INTEGRATION / filename).read_text())
         options = translations["options"]["step"]
-        assert {"datetime", "number", "button"} <= translations["entity"].keys()
-        assert "id4_trip_departure" in translations["entity"]["datetime"]
+        assert {"date", "time", "number", "button"} <= translations["entity"].keys()
+        assert "id4_trip_date" in translations["entity"]["date"]
+        assert "id4_trip_time" in translations["entity"]["time"]
         assert "id4_trip_distance" in translations["entity"]["number"]
         assert {"plan_id4_trip", "clear_id4_trip"} <= translations["entity"]["button"].keys()
         assert required_steps <= options.keys()
