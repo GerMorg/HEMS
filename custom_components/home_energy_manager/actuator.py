@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from math import isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -41,6 +42,7 @@ from .const import (
     DEFAULTS,
 )
 from .hem_core.control import (
+    normalize_number_setpoint,
     plan_ev_charge,
     plan_solar_overflow_absorption,
     recommend_battery_discharge_limit,
@@ -93,6 +95,84 @@ class HEMSControlAdapter:
     def _option(self, key: str, default=None):
         return self.coordinator.options.get(key, default)
 
+    def _number_limits(self, entity_id: str | None) -> tuple[float, float, float] | None:
+        """Read a number entity's current native min/max/step from HA state."""
+        if not entity_id or entity_id.split(".", 1)[0] != "number":
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            return None
+        attributes = state.attributes
+        try:
+            minimum = float(attributes["min"])
+            maximum = float(attributes["max"])
+            step = float(attributes["step"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+        if (
+            not all(isfinite(value) for value in (minimum, maximum, step))
+            or minimum > maximum
+            or step <= 0
+        ):
+            return None
+        return minimum, maximum, step
+
+    def _goe_current_limits(self) -> tuple[int, int, int] | None:
+        """Return the live, adapter-aware integer amp range for the go-e charger.
+
+        The APIv2 integration adjusts amp's min/max using mca/ama. The 16 A
+        adapter binary sensor is read from the same HA device so an attached
+        adapter also caps a 22 kW/32 A charger even if the integration's
+        separate 11 kW limit option was not selected.
+        """
+        entity_id = self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
+        limits = self._number_limits(entity_id)
+        if limits is None:
+            return None
+        minimum, maximum, step = limits
+        values = (minimum, maximum, step)
+        if any(abs(value - round(value)) > 1e-6 for value in values):
+            return None
+        minimum_i, maximum_i, step_i = (int(round(value)) for value in values)
+        if not 1 <= minimum_i <= maximum_i <= 32 or not 1 <= step_i <= 32:
+            return None
+
+        registry = er.async_get(self.hass)
+        amp_entry = registry.async_get(entity_id)
+        if amp_entry is None or not amp_entry.device_id:
+            return None
+        adapter_entry = next(
+            (
+                entry
+                for entry in er.async_entries_for_device(
+                    registry, amp_entry.device_id
+                )
+                if entry.platform == GOE_DOMAIN
+                and entry.domain == "binary_sensor"
+                and entry.unique_id.endswith("_adi")
+            ),
+            None,
+        )
+        if adapter_entry is None:
+            _LOGGER.warning(
+                "HEMS cannot locate the go-e 16 A adapter sensor; "
+                "scheduled charging is blocked."
+            )
+            return None
+        adapter_state = self.hass.states.get(adapter_entry.entity_id)
+        if adapter_state is None or adapter_state.state not in {"on", "off"}:
+            _LOGGER.warning(
+                "HEMS cannot verify the go-e 16 A adapter state; "
+                "scheduled charging is blocked."
+            )
+            return None
+        if adapter_state.state == "on":
+            maximum_i = min(maximum_i, 16)
+
+        if minimum_i > maximum_i:
+            return None
+        return minimum_i, maximum_i, step_i
+
     async def _capture_baseline(self, role: str, entity_id: str | None) -> bool:
         """Save the current value once before the first HEMS write."""
         if not entity_id:
@@ -125,7 +205,7 @@ class HEMSControlAdapter:
             return True
 
     async def _write_entity(self, entity_id: str | None, value: object) -> bool:
-        """Write one mapped HA entity only when the requested value differs."""
+        """Write only a currently valid, supported native HA setpoint."""
         if not entity_id:
             return False
         domain = entity_id.split(".", 1)[0]
@@ -145,20 +225,59 @@ class HEMSControlAdapter:
         if domain == "number":
             try:
                 current = float(state.state)
-                desired_number = float(value)
+                requested = float(value)
             except (TypeError, ValueError, OverflowError):
                 return False
-            if abs(current - desired_number) < 0.5:
+            limits = self._number_limits(entity_id)
+            if limits is None:
+                _LOGGER.warning(
+                    "HEMS refusing number write without live min/max/step: %s", entity_id
+                )
+                return False
+            minimum, maximum, step = limits
+            # Never silently exceed an entity's allowed range. For the go-e
+            # current entity, quantize down so a step can never break headroom.
+            if requested < minimum - 1e-6 or requested > maximum + 1e-6:
+                _LOGGER.warning(
+                    "HEMS refusing out-of-range value for %s: %.3f not in [%.3f, %.3f]",
+                    entity_id, requested, minimum, maximum,
+                )
+                return False
+            is_current = entity_id == self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
+            round_down = (
+                is_current
+                or entity_id == self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
+                or entity_id == self._option(CONF_GOE_STOP_TIME_ENTITY)
+            )
+            round_up = entity_id == self._option(CONF_GOE_ENERGY_TARGET_ENTITY)
+            normalized = normalize_number_setpoint(
+                requested,
+                minimum,
+                maximum,
+                step,
+                round_down=round_down,
+                round_up=round_up,
+            )
+            if normalized is None:
+                return False
+            if abs(current - normalized) < 1e-6:
                 return True
             await self.hass.services.async_call(
                 "number",
                 "set_value",
-                {"entity_id": entity_id, "value": desired_number},
+                {"entity_id": entity_id, "value": normalized},
                 blocking=True,
             )
             return True
         if domain == "select":
             desired_option = str(value)
+            options = state.attributes.get("options")
+            if not isinstance(options, (list, tuple)) or desired_option not in options:
+                _LOGGER.warning(
+                    "HEMS refusing unsupported select option %s for %s (options=%s)",
+                    desired_option, entity_id, options,
+                )
+                return False
             if state.state == desired_option:
                 return True
             await self.hass.services.async_call(
@@ -435,6 +554,21 @@ class HEMSControlAdapter:
         phases = int(
             self._option(CONF_EV_CHARGING_PHASES, DEFAULTS[CONF_EV_CHARGING_PHASES])
         )
+        current_limits = self._goe_current_limits()
+        current_min_a, current_max_a, current_step_a = (
+            current_limits if current_limits is not None else (6, 0, 1)
+        )
+        configured_current_cap_a = int(
+            self._option(
+                CONF_EV_MAX_CHARGING_CURRENT_A,
+                DEFAULTS[CONF_EV_MAX_CHARGING_CURRENT_A],
+            )
+        )
+        effective_current_cap_a = (
+            min(configured_current_cap_a, current_max_a)
+            if current_limits is not None
+            else 0
+        )
         if (
             trip.get("source") != "manual_trip"
             and self._option(CONF_EV_SOLAR_OVERFLOW_ENABLED, True)
@@ -446,6 +580,7 @@ class HEMSControlAdapter:
             and ev_power is not None
             and max_battery_discharge_kw > 0
             and phases in {1, 3}
+            and current_limits is not None
         ):
             current_battery_discharge_w = max(0.0, -float(battery_power))
             other_battery_discharge_w = max(
@@ -495,7 +630,7 @@ class HEMSControlAdapter:
             )
             if (
                 overflow.get("status") == "shift_available"
-                and solar_current_limit_a >= 6
+                and solar_current_limit_a >= current_min_a
             ):
                 deadline = datetime.fromisoformat(overflow["deadline_at"])
                 if target_soc is None or overflow["target_soc_pct"] > target_soc:
@@ -537,17 +672,13 @@ class HEMSControlAdapter:
             safety_margin_pct=float(
                 self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
             ),
-            max_current_a=min(
-                int(
-                    self._option(
-                        CONF_EV_MAX_CHARGING_CURRENT_A,
-                        DEFAULTS[CONF_EV_MAX_CHARGING_CURRENT_A],
-                    )
-                ),
-                solar_current_limit_a
+            max_current_a=(
+                min(effective_current_cap_a, solar_current_limit_a)
                 if trip.get("solar_overflow") and solar_current_limit_a is not None
-                else 32,
+                else effective_current_cap_a
             ),
+            min_current_a=current_min_a,
+            current_step_a=current_step_a,
             phases=phases,
             schedule_lead_hours=(
                 min(
@@ -577,6 +708,21 @@ class HEMSControlAdapter:
                 )
             ),
         )
+
+        if (
+            connected
+            and departure is not None
+            and target_soc is not None
+            and current_limits is None
+        ):
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "reason": (
+                    "The live go-e current min/max/step or 16 A adapter state cannot "
+                    "be verified; scheduled grid charging is blocked."
+                ),
+            }
 
         lmo_id = self._option(CONF_GOE_LOGIC_MODE_ENTITY)
         fup_id = self._option(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY)
@@ -883,7 +1029,7 @@ class HEMSControlAdapter:
     async def async_restore_originals(
         self, *, roles: set[str] | None = None
     ) -> dict[str, Any]:
-        """Restore captured values before relinquishing write ownership."""
+        """Restore captured values through the current entity capability checks."""
         restored = []
         failures = []
         for role, baseline in list(self.history.control_baselines.items()):
@@ -895,27 +1041,10 @@ class HEMSControlAdapter:
             try:
                 if not entity_id or not domain or value is None:
                     continue
-                if domain == "switch":
-                    service = "turn_on" if bool(value) else "turn_off"
-                    await self.hass.services.async_call(
-                        "switch", service, {"entity_id": entity_id}, blocking=True
-                    )
-                elif domain == "number":
-                    await self.hass.services.async_call(
-                        "number",
-                        "set_value",
-                        {"entity_id": entity_id, "value": float(value)},
-                        blocking=True,
-                    )
-                elif domain == "select":
-                    await self.hass.services.async_call(
-                        "select",
-                        "select_option",
-                        {"entity_id": entity_id, "option": str(value)},
-                        blocking=True,
-                    )
-                else:
+                if domain not in {"switch", "number", "select"}:
                     continue
+                if not await self._write_entity(entity_id, value):
+                    raise ValueError("The original value is not currently supported by the entity.")
                 restored.append(role)
             except Exception as err:  # noqa: BLE001 - keep other controls restorable
                 failures.append({"role": role, "entity_id": entity_id, "error": str(err)[:200]})

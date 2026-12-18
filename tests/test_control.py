@@ -66,7 +66,7 @@ def test_ev_prefers_pv_surplus_until_the_departure_window() -> None:
         grid_limit_kw=10,
         safety_margin_pct=10,
         max_current_a=16,
-        phases=1,
+        phases=3,
         schedule_lead_hours=6,
     )
     assert result["mode"] == "eco"
@@ -215,3 +215,118 @@ def test_solar_overflow_plan_refuses_to_cross_the_battery_protection_reserve() -
     )
     assert result["status"] == "no_flexible_capacity"
     assert result["shift_kwh"] == 0
+
+
+
+def test_ev_schedules_a_next_morning_departure_before_midnight() -> None:
+    now = datetime(2026, 12, 18, 22, 0, tzinfo=UTC)
+    result = plan_ev_charge(
+        connected=True,
+        ev_soc_pct=45,
+        target_soc_pct=80,
+        departure_at=now + timedelta(hours=9, minutes=30),
+        now=now,
+        timezone_name="UTC",
+        battery_capacity_kwh=77,
+        projected_quarter_net_import_kw=3,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        min_current_a=6,
+        current_step_a=1,
+        phases=3,
+        schedule_lead_hours=10,
+    )
+    assert result["mode"] == "automatic_stop"
+    assert result["crosses_midnight"] is True
+    assert result["stop_time_seconds"] == 7 * 3600 + 30 * 60
+
+
+def test_ev_uses_live_minimum_and_rounds_current_down_to_supported_step() -> None:
+    now = datetime(2026, 12, 18, 22, 0, tzinfo=UTC)
+    result = plan_ev_charge(
+        connected=True,
+        ev_soc_pct=70,
+        target_soc_pct=80,
+        departure_at=now + timedelta(hours=4),
+        now=now,
+        timezone_name="UTC",
+        battery_capacity_kwh=77,
+        projected_quarter_net_import_kw=7.5,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        min_current_a=6,
+        current_step_a=2,
+        phases=1,
+        schedule_lead_hours=6,
+    )
+    assert result["mode"] == "automatic_stop"
+    assert result["current_a"] == 6
+    assert result["current_step_a"] == 2
+
+
+def test_ev_stays_in_eco_when_grid_headroom_is_below_live_wallbox_minimum() -> None:
+    now = datetime(2026, 12, 18, 22, 0, tzinfo=UTC)
+    result = plan_ev_charge(
+        connected=True,
+        ev_soc_pct=70,
+        target_soc_pct=80,
+        departure_at=now + timedelta(hours=4),
+        now=now,
+        timezone_name="UTC",
+        battery_capacity_kwh=77,
+        projected_quarter_net_import_kw=8,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        min_current_a=10,
+        current_step_a=1,
+        phases=3,
+        schedule_lead_hours=6,
+    )
+    assert result["mode"] == "eco"
+    assert "minimum of 10 A" in result["reason"]
+
+
+def test_ev_starts_earlier_when_required_energy_needs_more_time_than_lead_setting() -> None:
+    now = datetime(2026, 12, 18, 21, 0, tzinfo=UTC)
+    result = plan_ev_charge(
+        connected=True,
+        ev_soc_pct=20,
+        target_soc_pct=90,
+        departure_at=now + timedelta(hours=10),
+        now=now,
+        timezone_name="UTC",
+        battery_capacity_kwh=77,
+        projected_quarter_net_import_kw=7,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        min_current_a=6,
+        current_step_a=1,
+        phases=1,
+        schedule_lead_hours=2,
+    )
+    assert result["mode"] == "automatic_stop"
+    assert result["estimated_charge_hours"] > 10
+    assert result["deadline_feasible"] is False
+
+
+def test_number_setpoint_is_clamped_and_quantized_to_the_live_step() -> None:
+    from custom_components.home_energy_manager.hem_core.control import (
+        normalize_number_setpoint,
+    )
+
+    assert normalize_number_setpoint(9, 6, 16, 2, round_down=True) == 8
+    assert normalize_number_setpoint(9, 6, 16, 2) == 10
+    assert normalize_number_setpoint(9, 6, 16, 2, round_up=True) == 10
+    assert normalize_number_setpoint(15, 1, 15, 3, round_up=True) is None
+    assert normalize_number_setpoint(14, 1, 16, 3, round_up=True) == 16
+    assert normalize_number_setpoint(9, 6, 16, 2, round_down=True, round_up=True) is None
+    assert normalize_number_setpoint(99, 6, 16, 2) == 16
+    assert normalize_number_setpoint(7, 6, 16, 0) is None

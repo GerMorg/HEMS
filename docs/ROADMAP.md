@@ -48,6 +48,17 @@
 - [ ] Verify and tune standard school-date rules against each annual official school calendar and support school-type exceptions via a dedicated HA calendar.
 - [ ] Validate long-horizon demand estimates against at least one full year of actual household measurements.
 
+## v0.6.1 — Overnight departure charging and live setpoint capabilities
+
+- [x] Support next-calendar-day departures within the next 24 hours using the go-e native Automatic Stop time-of-day target.
+- [x] Calculate the earliest grid top-up window from required AC energy, configured phases and live grid-safe current instead of relying only on a fixed lead time.
+- [x] Use the live go-e amp NumberEntity min/max/step, including dynamic mca/ama and 16 A adapter limits; quantize current downward only.
+- [x] Validate every numeric setpoint against the current Home Assistant min/max/step and every select option against the entity's advertised options.
+- [x] Restore captured setpoints through the same live capability validation used for normal writes.
+- [x] Add regression coverage for overnight deadlines, longer charge duration, minimum current, stepped current values and invalid number ranges.
+- [ ] Verify on the installed go-e firmware that Automatic Stop interprets an earlier time-of-day as the next local-day departure; confirm target energy, stop-time read-back and wallbox clock/timezone/DST alignment with Home Assistant.
+- [ ] Hardware-test current changes when mca/ama, a 16 A adapter, cable limit, charger derating and household load headroom change while the car is charging.
+
 # Development roadmap
 
 ## v0.4.6 — Calendar-aware load learning and forecast reliability

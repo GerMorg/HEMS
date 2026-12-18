@@ -2,11 +2,55 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
-from math import floor, isfinite
+from datetime import UTC, datetime, timedelta
+from math import ceil, floor, isfinite
 from typing import Any
 
 from .mobility import required_charge_energy_wh, stop_time_seconds
+
+
+def normalize_number_setpoint(
+    value: float,
+    minimum: float,
+    maximum: float,
+    step: float,
+    *,
+    round_down: bool = False,
+    round_up: bool = False,
+) -> float | None:
+    """Clamp and quantize a requested value to a HA NumberEntity's live range.
+
+    HA exposes native_min_value/native_max_value/native_step as the state
+    attributes min/max/step. For go-e amp this range is dynamic: the APIv2
+    integration updates it when mca/ama or the 16 A adapter limit changes.
+    """
+    try:
+        requested = float(value)
+        lower = float(minimum)
+        upper = float(maximum)
+        increment = float(step)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(isfinite(item) for item in (requested, lower, upper, increment)):
+        return None
+    if lower > upper or increment <= 0 or (round_down and round_up):
+        return None
+
+    bounded = max(lower, min(upper, requested))
+    step_count = (bounded - lower) / increment
+    if round_down:
+        steps = floor(step_count + 1e-9)
+    elif round_up:
+        steps = ceil(step_count - 1e-9)
+    else:
+        steps = floor(step_count + 0.5 + 1e-9)
+    normalized = lower + steps * increment
+    if normalized > upper + 1e-7:
+        if round_up:
+            return None
+        normalized = lower + floor((upper - lower) / increment + 1e-9) * increment
+    return round(normalized, 6)
+
 
 
 def recommend_battery_discharge_limit(
@@ -113,9 +157,17 @@ def plan_ev_charge(
     max_current_a: int,
     phases: int,
     schedule_lead_hours: int,
+    min_current_a: int = 6,
+    current_step_a: int = 1,
     charging_efficiency_pct: float = 90.0,
 ) -> dict[str, Any]:
-    """Choose ECO or bounded go-e Automatic Stop mode for an imminent departure."""
+    """Choose PV ECO or a safe, deadline-aware go-e Automatic Stop schedule.
+
+    The native go-e stop-time field contains a local time-of-day, not a date.
+    A departure within the next 24 hours may therefore be scheduled across
+    midnight; the charger's native Automatic Stop logic owns the next-trip
+    rollover. Hardware-in-the-loop validation remains a release requirement.
+    """
     eco = {
         "mode": "eco",
         "reason": "Keep native go-e PV-surplus charging active.",
@@ -140,31 +192,41 @@ def plan_ev_charge(
         current_limit = int(max_current_a)
         phase_count = int(phases)
         lead_hours = int(schedule_lead_hours)
+        minimum_current = int(min_current_a)
+        current_step = int(current_step_a)
     except (TypeError, ValueError, OverflowError):
         return {**eco, "reason": "A vehicle charging parameter is invalid."}
 
-    if not all(isfinite(value) for value in (soc, target, capacity, limit, margin)):
+    numeric = (soc, target, capacity, limit, margin)
+    if not all(isfinite(value) for value in numeric):
         return {**eco, "reason": "A vehicle charging parameter is not finite."}
     if not 0 <= soc <= 100 or not 0 <= target <= 100 or target <= soc + 0.5:
         return {**eco, "reason": "The vehicle already has the required charge."}
-    if not 0 < capacity <= 120 or not 1 <= limit <= 100 or phase_count not in {1, 3}:
-        return {
-            **eco,
-            "reason": "Battery capacity, grid limit or charging phases are not configured.",
-        }
-
-    seconds_to_departure = (departure_at - now).total_seconds()
-    if seconds_to_departure > lead_hours * 3600:
-        return {**eco, "reason": "There is still enough time to prefer PV-surplus charging."}
-    local_now = now.astimezone(departure_at.tzinfo)
-    local_departure = departure_at.astimezone(departure_at.tzinfo)
-    if local_now.date() != local_departure.date():
+    if (
+        not 0 < capacity <= 120
+        or not 1 <= limit <= 100
+        or phase_count not in {1, 3}
+        or not 1 <= minimum_current <= current_limit <= 32
+        or not 1 <= current_step <= 32
+        or lead_hours < 1
+    ):
         return {
             **eco,
             "reason": (
-                "Scheduled top-up is deferred until the local departure day; "
-                "PV-surplus charging remains active."
+                "Battery capacity, grid limit, charger current range or phases "
+                "are not configured."
             ),
+        }
+
+    seconds_to_departure = (
+        departure_at.astimezone(UTC) - now.astimezone(UTC)
+    ).total_seconds()
+    # Automatic Stop's att value is only a local time-of-day. Restrict its
+    # horizon to one day so a date-less command cannot target the wrong trip.
+    if seconds_to_departure > 24 * 3600:
+        return {
+            **eco,
+            "reason": "The departure is more than 24 hours away; keep PV charging for now.",
         }
 
     energy_wh = required_charge_energy_wh(
@@ -194,29 +256,76 @@ def plan_ev_charge(
     non_ev_import_w = projected_w - ev_power_w
     available_w = max(0.0, safe_import_w - non_ev_import_w)
     amps_available = floor(available_w / (230.0 * phase_count))
-    safe_amps = min(max(6, current_limit), amps_available)
-    if safe_amps < 6:
+    maximum_safe_current = min(current_limit, amps_available)
+    if maximum_safe_current < minimum_current:
         return {
             **eco,
             "reason": (
-                "Not enough verified 15-minute grid headroom for minimum current; "
-                "stay in PV-surplus mode."
+                f"Grid headroom is below the wallbox minimum of {minimum_current} A; "
+                "remain in PV-surplus mode until safe grid capacity is available."
             ),
+            "available_current_a": amps_available,
+            "minimum_current_a": minimum_current,
         }
 
+    # Quantize down from the live minimum. Never round a safe headroom value
+    # upward to a current step that could exceed the grid limit.
+    step_count = floor(
+        (maximum_safe_current - minimum_current) / current_step + 1e-9
+    )
+    safe_amps = minimum_current + step_count * current_step
+    if safe_amps < minimum_current or safe_amps > current_limit:
+        return {**eco, "reason": "No valid current setpoint exists in the live charger range."}
+
+    charge_power_w = 230.0 * phase_count * safe_amps
+    estimated_charge_hours = energy_wh / charge_power_w
+    start_window_hours = min(
+        24.0,
+        max(float(lead_hours), estimated_charge_hours * 1.15 + 0.25),
+    )
+    remaining_hours = seconds_to_departure / 3600
+    if remaining_hours > start_window_hours:
+        return {
+            **eco,
+            "reason": (
+                "There is still enough time to prefer PV-surplus charging; "
+                "the grid top-up window has not started."
+            ),
+            "estimated_charge_hours": round(estimated_charge_hours, 2),
+            "grid_top_up_window_hours": round(start_window_hours, 2),
+            "supported_current_a": safe_amps,
+        }
+
+    deadline_feasible = estimated_charge_hours <= remaining_hours
+    reason = (
+        "The next-departure deadline is approaching; use the highest current "
+        "supported by the live charger range and verified grid headroom."
+    )
+    if not deadline_feasible:
+        reason = (
+            "Start grid charging now at the highest safe supported current. "
+            "The remaining time is shorter than the estimated charge duration, "
+            "so the target SoC cannot be guaranteed."
+        )
+
+    local_now = now.astimezone(departure_at.tzinfo)
+    local_departure = departure_at.astimezone(departure_at.tzinfo)
     return {
         "mode": "automatic_stop",
-        "reason": (
-            "The departure deadline is approaching; go-e Automatic Stop uses "
-            "the remaining signed net-grid headroom."
-        ),
+        "reason": reason,
         "target_soc_pct": round(target, 1),
         "energy_wh": energy_wh,
         "current_a": int(safe_amps),
         "stop_time_seconds": stop_at,
         "headroom_w": round(available_w, 0),
+        "minimum_current_a": minimum_current,
+        "maximum_current_a": current_limit,
+        "current_step_a": current_step,
+        "estimated_charge_hours": round(estimated_charge_hours, 2),
+        "grid_top_up_window_hours": round(start_window_hours, 2),
+        "deadline_feasible": deadline_feasible,
+        "crosses_midnight": local_now.date() != local_departure.date(),
     }
-
 
 def plan_solar_overflow_absorption(
     *,
