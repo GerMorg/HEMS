@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from math import isfinite
 from typing import Any
 
@@ -42,7 +42,7 @@ def trip_draft_distance(history: Any) -> float:
 
 
 def trip_draft_is_ready(history: Any) -> bool:
-    """Require both inputs to have been explicitly set since the last submission."""
+    """Require the date, time and distance to have been explicitly entered."""
     draft = history.trip_draft if isinstance(history.trip_draft, dict) else {}
     departure = dt_util.parse_datetime(str(draft.get("departure_at", "")))
     try:
@@ -54,16 +54,49 @@ def trip_draft_is_ready(history: Any) -> bool:
         and departure.tzinfo is not None
         and isfinite(distance)
         and MIN_TRIP_DISTANCE_KM <= distance <= MAX_TRIP_DISTANCE_KM
-        and draft.get("departure_confirmed")
+        and draft.get("date_confirmed")
+        and draft.get("time_confirmed")
         and draft.get("distance_confirmed")
         and not draft.get("submitted")
     )
 
 
 def update_trip_draft(history: Any, **updates: Any) -> dict[str, Any]:
-    """Update a draft and require a fresh submit after either input changes."""
+    """Update a draft and require a fresh submit after any input changes."""
     draft = dict(history.trip_draft) if isinstance(history.trip_draft, dict) else {}
     draft.update(updates)
     draft["submitted"] = False
     history.set_trip_draft(draft)
     return draft
+
+
+def update_trip_draft_date(
+    history: Any, value: date, now: datetime
+) -> datetime:
+    """Update only the departure date and preserve the selected local time."""
+    current = trip_draft_departure(history, now)
+    departure = dt_util.as_local(datetime.combine(value, current.timetz()))
+    update_trip_draft(
+        history,
+        departure_at=departure.isoformat(),
+        date_confirmed=True,
+    )
+    return departure
+
+
+def update_trip_draft_time(
+    history: Any, value: time, now: datetime
+) -> datetime:
+    """Update only the departure time and preserve the selected local date."""
+    current = trip_draft_departure(history, now)
+    local_time = value.replace(tzinfo=None)
+    departure = datetime.combine(current.date(), local_time).replace(
+        tzinfo=current.tzinfo
+    )
+    departure = dt_util.as_local(departure)
+    update_trip_draft(
+        history,
+        departure_at=departure.isoformat(),
+        time_confirmed=True,
+    )
+    return departure
