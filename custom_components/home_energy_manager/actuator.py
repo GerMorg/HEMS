@@ -91,6 +91,17 @@ class HEMSControlAdapter:
         self._pv_unsub = None
         self._pv_last_sent = 0.0
         self._pv_last_error: str | None = None
+        self._goe_config_entry_id: str | None = None
+        self._pv_data_diagnostics: dict[str, Any] = {
+            "status": "not_started",
+            "reason": "No go-e PV telemetry has been sent yet.",
+            "service": f"{GOE_DOMAIN}.{GOE_PV_DATA_SERVICE}",
+            "config_entry_id": None,
+            "last_attempt_at": None,
+            "last_acknowledged_at": None,
+            "last_error": None,
+            "last_payload": None,
+        }
         self._last_fronius_action: dict = {}
         self._last_ev_action: dict = {}
 
@@ -100,6 +111,94 @@ class HEMSControlAdapter:
     def _control_active(self) -> bool:
         """Return whether the unified operating mode permits device writes."""
         return self._option(CONF_MODE, DEFAULTS[CONF_MODE]) == MODE_ACTIVE
+
+    def _set_pv_data_status(
+        self,
+        status: str,
+        reason: str,
+        *,
+        now: datetime | None = None,
+    ) -> None:
+        """Update the operator-facing PV-feed state without losing its last ACK."""
+        self._pv_data_diagnostics["status"] = status
+        self._pv_data_diagnostics["reason"] = reason
+        if now is not None:
+            self._pv_data_diagnostics["updated_at"] = now.isoformat()
+
+    def _goe_service_config_id(self) -> tuple[str | None, str | None]:
+        """Resolve and validate one physical go-e charger and its config entry."""
+        mapped_options = (
+            CONF_GOE_LOGIC_MODE_ENTITY,
+            CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
+            CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
+            CONF_GOE_PHASE_MODE_ENTITY,
+            CONF_GOE_ENERGY_TARGET_ENTITY,
+            CONF_GOE_STOP_TIME_ENTITY,
+            CONF_GOE_CURRENT_LIMIT_ENTITY,
+        )
+        mapped_entities = [
+            (key, self._option(key))
+            for key in mapped_options
+            if self._option(key)
+        ]
+        if not mapped_entities:
+            return None, "No go-e control entity is mapped."
+
+        registry = er.async_get(self.hass)
+        reference_entry = None
+        for _key, entity_id in mapped_entities:
+            entity_entry = registry.async_get(entity_id)
+            if (
+                entity_entry is None
+                or entity_entry.platform != GOE_DOMAIN
+                or not entity_entry.device_id
+                or not entity_entry.config_entry_id
+            ):
+                return None, (
+                    f"{entity_id} is not a registered go-e APIv2 entity with a "
+                    "device and config entry."
+                )
+            if reference_entry is None:
+                reference_entry = entity_entry
+                continue
+            if (
+                entity_entry.device_id != reference_entry.device_id
+                or entity_entry.config_entry_id != reference_entry.config_entry_id
+            ):
+                return None, (
+                    "Mapped go-e controls do not all belong to the same physical "
+                    "charger and APIv2 config entry."
+                )
+        return reference_entry.config_entry_id, None
+
+    def _pv_telemetry_issue(self, data: dict) -> str | None:
+        """Require complete, fresh PV/battery inputs before feeding the EVSE."""
+        if not self._option("pv_power_entity"):
+            return "Map the PV-generator production sensor before enabling go-e PV control."
+        ages = data.get("sensor_age_seconds", {})
+        pv_age = ages.get("pv_power")
+        if (
+            data.get("pv_power_w") is None
+            or pv_age is None
+            or pv_age > 30
+        ):
+            return "PV generation is missing, invalid or older than 30 seconds."
+        battery_configured = bool(
+            self._option("battery_soc_entity") or self._option("battery_power_entity")
+        )
+        if battery_configured:
+            battery_age = ages.get("battery_power")
+            if (
+                not self._option("battery_power_entity")
+                or data.get("battery_power_w") is None
+                or battery_age is None
+                or battery_age > 60
+            ):
+                return (
+                    "A battery is configured but its live power measurement is missing "
+                    "or older than 60 seconds."
+                )
+        return None
 
     def _number_limits(self, entity_id: str | None) -> tuple[float, float, float] | None:
         """Read a number entity's current native min/max/step from HA state."""
@@ -503,28 +602,45 @@ class HEMSControlAdapter:
             self._option(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY),
             self._option(CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY),
             self._option(CONF_GOE_LOGIC_MODE_ENTITY),
+            self._option("pv_power_entity"),
         )
         if not all(required_entities):
-            return {
-                "status": "not_configured",
-                "reason": "Map the go-e connection, PV-surplus, pause and logic-mode entities.",
-            }
+            reason = (
+                "Map the go-e connection, PV-surplus, pause, logic-mode and PV-generation "
+                "entities before enabling go-e control."
+            )
+            self._set_pv_data_status("not_configured", reason, now=now)
+            return {"status": "not_configured", "reason": reason}
+
+        config_entry_id, binding_error = self._goe_service_config_id()
+        if binding_error:
+            self._set_pv_data_status("configuration_error", binding_error, now=now)
+            return {"status": "configuration_error", "reason": binding_error}
+        self._goe_config_entry_id = config_entry_id
+        self._pv_data_diagnostics["config_entry_id"] = config_entry_id
 
         if not self.hass.services.has_service(GOE_DOMAIN, GOE_PV_DATA_SERVICE):
-            return {
-                "status": "goe_service_missing",
-                "reason": "The go-e APIv2 set_pv_data service is unavailable.",
-            }
+            reason = "The go-e APIv2 set_pv_data service is unavailable."
+            self._set_pv_data_status("service_missing", reason, now=now)
+            return {"status": "goe_service_missing", "reason": reason}
 
         connected, connection_age = _boolean_state(
             self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
         )
         if connected is None:
+            reason = "The vehicle connection signal is unavailable or stale."
+            self._set_pv_data_status("connection_unavailable", reason, now=now)
             return {
                 "status": "connection_unavailable",
-                "reason": "The vehicle connection signal is unavailable or stale.",
+                "reason": reason,
                 "connection_age_seconds": connection_age,
             }
+        if not connected:
+            self._set_pv_data_status(
+                "waiting_for_vehicle",
+                "PV telemetry is sent only while the vehicle is physically connected.",
+                now=now,
+            )
 
         sensor_ages = data.get("sensor_age_seconds", {})
         ev_soc = data.get("ev_soc_pct")
@@ -759,6 +875,17 @@ class HEMSControlAdapter:
             ),
         )
 
+        pv_telemetry_issue = self._pv_telemetry_issue(data)
+        if schedule.get("mode") == "automatic_stop" and pv_telemetry_issue:
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "reason": (
+                    "Scheduled grid top-up is blocked because PV/battery telemetry "
+                    f"is not ready: {pv_telemetry_issue}"
+                ),
+            }
+
         if (
             connected
             and departure is not None
@@ -905,6 +1032,7 @@ class HEMSControlAdapter:
             "phase_mode": schedule.get("phase_mode"),
             "connection_age_seconds": connection_age,
             "pv_data_error": self._pv_last_error,
+            "goe_pv_telemetry": dict(self._pv_data_diagnostics),
             "solar_overflow": trip.get("solar_overflow"),
         }
 
@@ -912,6 +1040,7 @@ class HEMSControlAdapter:
     async def async_start(self) -> None:
         """Start the 4-second go-e PV-data keepalive when active control is enabled."""
         if not self._control_active():
+            await self.async_stop()
             return
         if self._pv_unsub is None:
             self._pv_unsub = async_track_time_interval(
@@ -919,6 +1048,15 @@ class HEMSControlAdapter:
                 self._handle_pv_tick,
                 timedelta(seconds=GOE_PV_DATA_INTERVAL_SECONDS),
             )
+
+    async def async_update_mode(self) -> None:
+        """Synchronize the live keepalive and baselines with the selected mode."""
+        if self._control_active():
+            await self.async_start()
+            return
+        await self.async_stop()
+        if self.history.control_baselines:
+            await self.async_restore_originals()
 
     @callback
     def _handle_pv_tick(self, now: datetime) -> None:
@@ -928,11 +1066,20 @@ class HEMSControlAdapter:
     async def _async_pv_tick(self, now: datetime) -> None:
         """Feed current grid/PV/battery values to go-e ECO and Next Trip."""
         if not self._control_active():
+            self._set_pv_data_status("disabled", "HEMS is not in Active mode.", now=now)
             return
         if self._last_ev_action.get("status") not in {"eco", "automatic_stop"}:
+            self._set_pv_data_status(
+                "waiting_for_control",
+                "The go-e control loop has not confirmed ECO or Next Trip yet.",
+                now=now,
+            )
             return
         data = self.coordinator.data
         if not isinstance(data, dict) or data.get("grid_status") != "ok":
+            self._set_pv_data_status(
+                "waiting_for_grid", "Valid grid telemetry is not available.", now=now
+            )
             return
         ages = data.get("sensor_age_seconds", {})
         source = data.get("grid_power_source")
@@ -946,22 +1093,50 @@ class HEMSControlAdapter:
             or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS
             for role in grid_roles
         ):
+            self._set_pv_data_status(
+                "waiting_for_fresh_grid",
+                "Grid power is stale or incomplete; no values are sent to the wallbox.",
+                now=now,
+            )
             return
-        if data.get("pv_power_w") is not None and (
-            ages.get("pv_power") is None or ages["pv_power"] > 30
-        ):
+        telemetry_issue = self._pv_telemetry_issue(data)
+        if telemetry_issue:
+            status = (
+                "waiting_for_fresh_pv"
+                if "PV generation" in telemetry_issue or "PV-generator" in telemetry_issue
+                else "waiting_for_fresh_battery"
+            )
+            self._set_pv_data_status(status, telemetry_issue, now=now)
             return
         connected, _ = _boolean_state(
             self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
         )
         if connected is True:
             self._schedule_pv_data(data, now)
+        elif connected is False:
+            self._set_pv_data_status(
+                "waiting_for_vehicle",
+                "The vehicle is disconnected; the go-e service is not called.",
+                now=now,
+            )
+        else:
+            self._set_pv_data_status(
+                "connection_unavailable",
+                "The vehicle connection state is unavailable or stale.",
+                now=now,
+            )
 
     async def async_stop(self) -> None:
-        """Stop the go-e keepalive timer before unloading the integration."""
+        """Stop the keepalive and cancel an in-flight PV-data update."""
         if self._pv_unsub is not None:
             self._pv_unsub()
             self._pv_unsub = None
+        if self._pv_task is not None and not self._pv_task.done():
+            self._pv_task.cancel()
+            try:
+                await self._pv_task
+            except asyncio.CancelledError:
+                pass
 
     def _schedule_pv_data(self, data: dict, now: datetime) -> None:
         """Keep the go-e PV-surplus data alive without blocking metering."""
@@ -985,24 +1160,49 @@ class HEMSControlAdapter:
                 for role in grid_roles
             )
         ):
-            self._pv_last_error = "Grid telemetry is missing or stale; no PV data sent."
+            reason = "Grid telemetry is missing or stale; no PV data sent."
+            self._pv_last_error = reason
+            self._set_pv_data_status("waiting_for_fresh_grid", reason, now=now)
             return
-        payload = {"pgrid": round(float(grid_power), 1), "require_ack": True}
-        if data.get("pv_power_w") is not None and (
-            ages.get("pv_power") is not None and ages["pv_power"] <= 30
-        ):
-            payload["ppv"] = round(float(data["pv_power_w"]), 1)
-        if data.get("battery_power_w") is not None and (
-            ages.get("battery_power") is not None and ages["battery_power"] <= 60
-        ):
+        telemetry_issue = self._pv_telemetry_issue(data)
+        if telemetry_issue:
+            status = (
+                "waiting_for_fresh_pv"
+                if "PV generation" in telemetry_issue or "PV-generator" in telemetry_issue
+                else "waiting_for_fresh_battery"
+            )
+            self._set_pv_data_status(status, telemetry_issue, now=now)
+            return
+        if not self._goe_config_entry_id:
+            reason = "The target go-e config entry could not be resolved."
+            self._set_pv_data_status("configuration_error", reason, now=now)
+            return
+        payload = {
+            "configid": self._goe_config_entry_id,
+            "pgrid": round(float(grid_power), 1),
+            "ppv": round(float(data["pv_power_w"]), 1),
+            "require_ack": True,
+        }
+        if self._option("battery_soc_entity") or self._option("battery_power_entity"):
             # go-e uses positive battery discharge and negative battery charge;
             # HEMS normalizes the sign the other way around.
             payload["pakku"] = round(-float(data["battery_power_w"]), 1)
         self._pv_last_sent = now.timestamp()
-        self._pv_task = self.hass.async_create_task(self._async_send_pv_data(payload))
+        self._pv_data_diagnostics["last_attempt_at"] = now.isoformat()
+        self._pv_data_diagnostics["last_payload"] = {
+            key: value for key, value in payload.items() if key != "require_ack"
+        }
+        self._set_pv_data_status(
+            "awaiting_acknowledgement",
+            "PV/grid/battery values sent; waiting for the go-e API acknowledgement.",
+            now=now,
+        )
+        self._pv_task = self.hass.async_create_task(
+            self._async_send_pv_data(payload, now)
+        )
 
-    async def _async_send_pv_data(self, payload: dict) -> None:
-        """Send and acknowledge the go-e native PV surplus input."""
+    async def _async_send_pv_data(self, payload: dict, sent_at: datetime) -> None:
+        """Send PV surplus data and retain the go-e API acknowledgement for diagnostics."""
         try:
             response = await self.hass.services.async_call(
                 GOE_DOMAIN,
@@ -1012,25 +1212,55 @@ class HEMSControlAdapter:
                 return_response=True,
             )
             if isinstance(response, dict) and response.get("error"):
-                self._pv_last_error = str(response["error"])[:250]
-            else:
+                error = str(response["error"])[:250]
+                self._pv_last_error = error
+                self._pv_data_diagnostics["last_error"] = error
+                self._set_pv_data_status("rejected", error, now=sent_at)
+            elif isinstance(response, dict) and str(response.get("success", "")).lower() in {
+                "true",
+                "1",
+            }:
                 self._pv_last_error = None
+                self._pv_data_diagnostics["last_error"] = None
+                self._pv_data_diagnostics["last_acknowledged_at"] = datetime.now(
+                    UTC
+                ).isoformat()
+                self._pv_data_diagnostics["last_response"] = "success"
+                self._set_pv_data_status(
+                    "acknowledged",
+                    "The go-e API acknowledged the PV/grid/battery update.",
+                    now=sent_at,
+                )
+            else:
+                error = "The go-e service returned no explicit success acknowledgement."
+                self._pv_last_error = error
+                self._pv_data_diagnostics["last_error"] = error
+                self._pv_data_diagnostics["last_response"] = str(response)[:250]
+                self._set_pv_data_status("unconfirmed", error, now=sent_at)
         except asyncio.CancelledError:
             raise
         except Exception as err:  # noqa: BLE001 - device failures must not stop metering
-            self._pv_last_error = f"{type(err).__name__}: {err}"[:250]
+            error = f"{type(err).__name__}: {err}"[:250]
+            self._pv_last_error = error
+            self._pv_data_diagnostics["last_error"] = error
+            self._pv_data_diagnostics["last_response"] = None
+            self._set_pv_data_status("error", error, now=sent_at)
             _LOGGER.warning("HEMS go-e PV data update failed: %s", err)
 
     async def async_apply(self, data: dict, now: datetime) -> dict:
         """Apply the two coordinated control loops when explicitly enabled."""
         if not self._control_active():
+            await self.async_stop()
             if self.history.control_baselines:
                 await self.async_restore_originals()
             return {
                 "status": "disabled",
                 "reason": "Monitor and Shadow modes never write to devices.",
+                "goe_pv_telemetry": dict(self._pv_data_diagnostics),
             }
 
+        # Also recover the keepalive if Active was selected without a full reload.
+        await self.async_start()
         ev_task = self._apply_goe(data, now)
         fronius_task = self._apply_fronius(data, now)
         ev_result, fronius_result = await asyncio.gather(
@@ -1054,6 +1284,7 @@ class HEMSControlAdapter:
             "status": "active",
             "ev": ev_result,
             "fronius": fronius_result,
+            "goe_pv_telemetry": dict(self._pv_data_diagnostics),
         }
 
     async def async_plan_trip(

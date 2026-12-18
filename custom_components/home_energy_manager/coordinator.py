@@ -32,7 +32,6 @@ from .const import (
     CONF_GRID_IMPORT_POWER_SIGN,
     CONF_GRID_LIMIT_KW,
     CONF_GRID_POWER_SIGN,
-    CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
     CONF_HOUSE_LOAD_INCLUDES_EV,
     CONF_IMPORT_ENERGY_PRICE,
     CONF_MAX_POWER_SANITY_KW,
@@ -68,7 +67,7 @@ from .const import (
     UPDATE_INTERVAL_SECONDS,
     migrate_operating_mode_options,
 )
-from .discovery import discover_entities, resolve_entity_map
+from .discovery import discover_entities, pv_power_source_issue, resolve_entity_map
 from .forecast_provider import PVForecastProvider
 from .hem_core.calendar_features import calendar_event_day_map
 from .hem_core.dispatch import (
@@ -252,6 +251,13 @@ def _normalise_value(
         return converted, "ok"
 
     return None, "unsupported_role"
+
+
+def _battery_flow_required(entity_map: dict[str, str | None]) -> bool:
+    """Require signed battery power whenever any battery role is configured."""
+    return bool(
+        entity_map.get(ROLE_BATTERY_SOC) or entity_map.get(ROLE_BATTERY_POWER)
+    )
 
 
 def _latest_total_load_sample_age_seconds(
@@ -558,6 +564,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 **state_details,
             }
 
+        pv_entity_id = self.entity_map.get(ROLE_PV_POWER)
+        pv_semantics_issue = pv_power_source_issue(self.hass, pv_entity_id)
+        if pv_semantics_issue:
+            normalized[ROLE_PV_POWER] = None
+            diagnostics[ROLE_PV_POWER]["status"] = pv_semantics_issue
+            diagnostics[ROLE_PV_POWER]["reason"] = (
+                "The mapped Fronius/inverter AC output can include battery discharge. "
+                "Map SolarNet Power photovoltaics instead."
+            )
+
         # Separate import/export channels are preferred. A single legacy signed
         # grid meter remains supported for users upgrading from v0.3.x.
         has_separate_grid_mapping = bool(
@@ -641,12 +657,11 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         )
         pv_power_w = normalized.get(ROLE_PV_POWER)
 
-        include_battery_flow = bool(
-            self.options.get(
-                CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
-                DEFAULTS[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW],
-            )
-        ) and bool(self.entity_map.get(ROLE_BATTERY_POWER))
+        # A Fronius hybrid-system PV channel is generator production, not
+        # total inverter AC output. When a battery is configured, its signed
+        # power must always be included in the balance; an optional checkbox
+        # here would permit a silently wrong household-load measurement.
+        include_battery_flow = _battery_flow_required(self.entity_map)
         house_load_w = derive_house_load_power_w(
             inverter_power_w=pv_power_w,
             grid_import_power_w=grid_import_w,
@@ -656,22 +671,24 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         )
         if house_load_w is not None:
             house_load_status = "derived"
+        elif diagnostics.get(ROLE_PV_POWER, {}).get("status") == "wrong_measurement_semantics":
+            house_load_status = "invalid_pv_source"
         elif include_battery_flow and battery_power_w is None:
             house_load_status = "waiting_for_battery_power"
         elif pv_power_w is None or grid_import_w is None or grid_export_w is None:
-            house_load_status = "waiting_for_inverter_or_grid_flow"
+            house_load_status = "waiting_for_pv_or_grid_flow"
         else:
             house_load_status = "invalid_energy_balance"
         diagnostics[ROLE_HOUSE_LOAD_POWER] = {
             "entity_id": None,
             "status": house_load_status,
             "calculation": (
-                "inverter_power + grid_import - grid_export - signed_battery_power"
+                "pv_generation + grid_import - grid_export - signed_battery_power"
                 if include_battery_flow
-                else "inverter_power + grid_import - grid_export"
+                else "pv_generation + grid_import - grid_export"
             ),
             "inputs": {
-                "inverter_power_entity": self.entity_map.get(ROLE_PV_POWER),
+                "pv_generation_entity": self.entity_map.get(ROLE_PV_POWER),
                 "grid_import_entity": (
                     self.entity_map.get(ROLE_GRID_IMPORT_POWER)
                     or self.entity_map.get(ROLE_GRID_POWER)
@@ -710,7 +727,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "ev_soc_pct": ev_soc,
                     "ev_connected": ev_connected,
                     "battery_soc_pct": battery_soc,
-                    "normalization_version": 3,
+                    "normalization_version": 4,
                 }
             )
             self._last_learning_sample = now.timestamp()
@@ -771,12 +788,13 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 intervals_for_month.append({**interval, "month_key": month_key})
         peak = monthly_peak_kw(intervals_for_month, month_key)
 
-        # Earlier releases stored samples with a mapped/signed household-load
-        # source. Do not mix those observations with the new energy-balance model.
+        # Earlier releases allowed total inverter AC output and an optional
+        # battery-flow correction. Do not mix those samples with the PV-generator
+        # balance used from normalization version 4 onward.
         clean_samples = [
             sample
             for sample in self.history.samples
-            if sample.get("normalization_version") == 3
+            if sample.get("normalization_version") == 4
         ]
         latest_total_load_age_seconds = _latest_total_load_sample_age_seconds(
             clean_samples,
@@ -803,7 +821,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         learning_profiles = [
             profile
             for profile in self.history.load_profiles
-            if profile.get("normalization_version") == 3
+            if profile.get("normalization_version") == 4
         ]
         if not learning_profiles:
             # Upgrade fallback: use retained raw observations until compact

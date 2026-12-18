@@ -502,7 +502,8 @@ class EnergyHistory:
 
     def record_pv_forecast_snapshots(self, snapshots: list[dict[str, Any]]) -> None:
         """Store fixed-lead forecast samples, replacing unverified older forecasts."""
-        for snapshot in snapshots:
+        for source_snapshot in snapshots:
+            snapshot = {**source_snapshot, "normalization_version": 4}
             identity = (
                 snapshot.get("source"),
                 snapshot.get("lead_hours"),
@@ -523,14 +524,31 @@ class EnergyHistory:
             )
             if existing is None:
                 self.pv_forecasts.append(dict(snapshot))
+            elif existing.get("normalization_version") != 4:
+                # Replace a legacy record wholesale; do not retain its old
+                # actual/error values from incompatible PV source semantics.
+                existing.clear()
+                existing.update(snapshot)
             elif existing.get("actual_w") is None:
                 if str(snapshot.get("issued_at", "")) > str(existing.get("issued_at", "")):
                     existing.update(snapshot)
         self._trim()
 
     def verify_pv_forecasts(self, now: datetime) -> int:
-        """Settle due forecasts against retained five-minute PV measurements."""
-        return verify_pv_forecast_snapshots(self.pv_forecasts, self.samples, now=now)
+        """Settle forecasts only against measurements with current PV semantics."""
+        valid_pv_samples = [
+            sample
+            for sample in self.samples
+            if sample.get("normalization_version") == 4
+        ]
+        current_forecasts = [
+            snapshot
+            for snapshot in self.pv_forecasts
+            if snapshot.get("normalization_version") == 4
+        ]
+        return verify_pv_forecast_snapshots(
+            current_forecasts, valid_pv_samples, now=now
+        )
 
     def pv_forecast_metrics(self) -> list[dict[str, Any]]:
         """Return verified source and lead-time accuracy metrics."""

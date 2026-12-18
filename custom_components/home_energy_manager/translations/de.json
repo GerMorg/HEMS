@@ -24,13 +24,13 @@
       },
       "entities": {
         "title": "Geräte und Sensoren",
-        "description": "Ordne die Sensoren zu, die HEMS auslesen soll. Für den berechneten Hausverbrauch werden Wechselrichter-AC-Leistung, Netzbezug und Netzeinspeisung benötigt. Den alten bidirektionalen Netzsensor nur verwenden, wenn keine getrennten Bezugs- und Einspeisesensoren zugeordnet sind. Erkannte und bereits zugeordnete Entitäten (Rolle: Anzeigename und entity_id): {discovered_summary}. Die Liste dient der Kontrolle; Entitäten werden nicht allein durch Erkennung aktiviert.",
+        "description": "Ordne die Sensoren zu, die HEMS auslesen soll. Für den Hausverbrauch werden echte PV-Erzeugungsleistung, Netzbezug und Netzeinspeisung benötigt. Bei einem Fronius GEN24 bitte „SolarNet Power photovoltaics“ verwenden – nicht „SolarNet Power AC“, da dieser Gesamtwert auch Batterieentladung enthalten kann. Bei zugeordnetem Speicher muss auch seine Batterieleistung verfügbar sein. Erkannte und zugeordnete Entitäten (Rolle: Anzeigename und entity_id): {discovered_summary}. Die Liste dient der Kontrolle; Entitäten werden nicht allein durch Erkennung aktiviert.",
         "data": {
           "auto_discover_entities": "Automatische Sensorerkennung aktivieren (nur passende Vorschläge verwenden)",
           "grid_import_power_entity": "Netzbezug-Leistung (eigener Import-Sensor)",
           "grid_export_power_entity": "Netzeinspeise-Leistung (eigener Export-Sensor)",
           "grid_power_entity": "Alter bidirektionaler Netzleistungssensor (Fallback)",
-          "pv_power_entity": "Wechselrichter-/PV-AC-Leistung (Erzeugungsleistung)",
+          "pv_power_entity": "PV-Erzeugungsleistung (GEN24: SolarNet Power photovoltaics)",
           "pv_energy_total_entity": "Kumulierte PV-Energie (kWh)",
           "battery_soc_entity": "Speicher-Ladezustand",
           "battery_power_entity": "Batterie-Leistung (positiv = Laden, abhängig von Vorzeichenkonfiguration)",
@@ -44,7 +44,7 @@
           "grid_import_power_entity": "Leistungssensor für den Strombezug aus dem Netz (W oder kW). Das Vorzeichen wird weiter unten festgelegt: positiv, wenn Bezug als positiver Wert erscheint, negativ bei negativem Wert.",
           "grid_export_power_entity": "Leistungssensor für die Einspeisung ins Netz (W oder kW). Das Vorzeichen wird weiter unten festgelegt: positiv, wenn Einspeisung als positiver Wert erscheint, negativ bei negativem Wert.",
           "grid_power_entity": "Nur verwenden, wenn keine getrennten Sensoren für Bezug und Einspeisung zugeordnet sind. Der Sensor muss ein vorzeichenbehafteter Wert sein: Bezug in die eine, Einspeisung in die andere Richtung.",
-          "pv_power_entity": "AC-Ausgangsleistung des Wechselrichters in W oder kW. Nicht den kumulierten Energiezähler (kWh) auswählen. Dieser Sensor ist eine der drei Grundlagen für den berechneten Hausverbrauch.",
+          "pv_power_entity": "Echte PV-Generatorleistung in W oder kW. Beim Fronius GEN24 den Sensor „SolarNet Power photovoltaics“ (typischerweise sensor.solarnet_power_photovoltaics) zuordnen. Nicht „SolarNet Power AC“ oder den gesamten Wechselrichter-AC-Ausgang verwenden: Dieser kann bei Hybridgeräten auch Leistung aus dem Speicher enthalten. Kein kumulierter Energiezähler (kWh).",
           "pv_energy_total_entity": "Optionaler kumulierter PV-Energiezähler in kWh. Für Energiesummen und Diagnose, nicht für die momentane Hausverbrauchsberechnung.",
           "battery_soc_entity": "Optionaler Ladezustand des Hausspeichers in Prozent.",
           "battery_power_entity": "Optionale Batterieleistung in W oder kW. Die Vorzeichenrichtung wird nur angezeigt, wenn dieser Sensor zugeordnet ist.",
@@ -68,7 +68,7 @@
       },
       "behavior": {
         "title": "Energiefluss, Datenqualität und Betriebsart",
-        "description": "Der Hausverbrauch wird aus Wechselrichter-AC-Erzeugung + Netzbezug − Netzeinspeisung berechnet. Angezeigt werden nur Einstellungen, die zu den zugeordneten Sensoren passen. Monitor erfasst Messwerte, Shadow ergänzt unverbindliche Empfehlungen und Active erlaubt zusätzlich die zugeordnete Gerätesteuerung.",
+        "description": "Der Hausverbrauch wird aus PV-Erzeugung + Netzbezug − Netzeinspeisung berechnet. Wenn ein Speicher zugeordnet ist, berücksichtigt HEMS automatisch zusätzlich seine Leistung: Laden (positiv) wird abgezogen, Entladen (negativ) addiert. Ist die dafür nötige Batterieleistung nicht frisch verfügbar, bleibt der Hausverbrauch unbekannt statt einen falschen Wert anzuzeigen. Monitor erfasst nur Messwerte, Shadow berechnet unverbindliche Empfehlungen, Active erlaubt zusätzlich die zugeordneten Gerätesteuerungen.",
         "data": {
           "grid_import_power_sign": "Vorzeichen des Netzbezugssensors (positiv/negativ)",
           "grid_export_power_sign": "Vorzeichen des Netzeinspeisesensors (positiv/negativ)",
@@ -76,7 +76,6 @@
           "battery_power_sign": "Vorzeichen des Batteriesensors (positiv = Laden)",
           "ev_charging_power_sign": "Vorzeichen des Wallbox-Leistungssensors",
           "house_load_includes_ev_charger": "EV-Ladeleistung beim Lernen des Basisverbrauchs abziehen (go-e-Sensor erforderlich)",
-          "house_load_include_battery_flow": "Batterie-Laden/Entladen in der Hausverbrauchsberechnung berücksichtigen",
           "power_sensor_max_age_seconds": "Maximales Alter für Leistungssensoren (Sekunden)",
           "soc_sensor_max_age_seconds": "Maximales Alter für Ladezustandssensoren (Sekunden)",
           "forecast_sensor_max_age_seconds": "Maximales Alter für Prognosesensoren (Sekunden)",
@@ -91,7 +90,6 @@
           "battery_power_sign": "Positiv wählen, wenn Laden als positiver Wert angezeigt wird; negativ, wenn Laden als negativer Wert angezeigt wird.",
           "ev_charging_power_sign": "Positiv wählen, wenn die Ladeleistung als positiver Wert angezeigt wird; negativ bei negativem Messwert.",
           "house_load_includes_ev_charger": "Zieht die Wallbox-Leistung nur vom gelernten Grundverbrauch ohne E-Auto ab. Der angezeigte gesamte Hausverbrauch bleibt unverändert. Benötigt einen gültigen Wallbox-Leistungssensor.",
-          "house_load_include_battery_flow": "Optionale Korrektur für PV-Erzeugungssensoren, deren Messwert vor Berücksichtigung des Batterie-Ladens/Entladens liegt. Positive Batterieleistung bedeutet Laden und wird abgezogen; Entladen wird addiert. Nur aktivieren, wenn die Wechselrichterleistung genau diese Messbedeutung hat.",
           "power_sensor_max_age_seconds": "Maximales Alter eines Leistungsmesswerts, bevor HEMS ihn als veraltet einstuft. Kürzere Werte erkennen Ausfälle schneller; wähle einen Wert etwas oberhalb des normalen Aktualisierungsintervalls des Sensors.",
           "soc_sensor_max_age_seconds": "Maximales Alter eines Batterie- oder Fahrzeug-Ladezustands, bevor HEMS ihn als veraltet einstuft. Diese Sensoren aktualisieren sich oft seltener als Leistungssensoren.",
           "forecast_sensor_max_age_seconds": "Maximales Alter eines externen Prognosewerts, bevor HEMS ihn als veraltet einstuft. Prognosen werden normalerweise seltener aktualisiert als Live-Leistungsdaten.",
@@ -172,7 +170,7 @@
       },
       "control": {
         "title": "Gerätesteuerung konfigurieren – ID.4, go-e und Fronius",
-        "description": "Diese Seite ordnet die vorhandenen go-e- und offiziellen Fronius-Entitäten zu und legt die Parameter für die ID.4-Ladeplanung fest. Aktuell zugeordnete Aktor-Entitäten (Rolle: Anzeigename und entity_id): {control_entity_summary}. Die tatsächliche Steuerung erfolgt ausschließlich über die Betriebsart Active auf der vorherigen Seite; Monitor und Shadow schreiben niemals auf Geräte. HEMS bleibt bei nativen Home-Assistant-Entitäten und den vorhandenen Integrationen. Die go-e-APIv2-Integration muss set_pv_data bereitstellen. HEMS hält die PV-/Netz-/Batteriedaten alle vier Sekunden sowohl in ECO als auch in Next Trip aktuell. Next Trip nutzt PV-Überschuss, solange er verfügbar ist, und ergänzt Netzstrom möglichst spät vor der Abfahrt. Der Planer wechselt erst in das geplante Next-Trip-Zeitfenster und zurück zu ECO, wenn das Ladeziel erreicht, der Abfahrtsplan nicht mehr gültig oder eine sichere Netzladung nicht mehr belegbar ist. Die aktuellen Amp-Grenzen, Schrittweiten, Adapter- und Phasenlimits werden zur Laufzeit geprüft. Die Fronius-Steuerung bleibt auf die Batterie-Entladeleistungsgrenze beschränkt; AC-Leistungsgrenze, Netzladung, native Mindestreserve und Backupreserve werden nicht verändert. Die Folgetag-Logik von Next Trip, Wallbox-Uhrzeit/Zeitzone und DST müssen vor dem aktiven Betrieb auf der installierten Firmware geprüft werden.",
+        "description": "Diese Seite ordnet vorhandene go-e- und offizielle Fronius-Entitäten zu und konfiguriert die Ladeplanung für den ID.4. Bereits zugeordnete Steuerungsentitäten (Rolle: Anzeigename und entity_id): {control_entity_summary}. Nur die Betriebsart Active erlaubt Geräteschreibzugriffe; Monitor und Shadow bleiben schreibgeschützt. HEMS nutzt die vorhandenen Home-Assistant-Integrationen. Für go-e APIv2 muss der Dienst set_pv_data verfügbar sein; HEMS ermittelt die passende go-e-Konfiguration über die zugeordneten Entitäten und zeigt Sende-/Bestätigungsstatus unter „HEMS data quality“. PV-, Netz- und Batteriewerte werden bei verbundenem Fahrzeug alle vier Sekunden in ECO und Next Trip aktualisiert. Next Trip nutzt verfügbaren PV-Überschuss und ergänzt Netzenergie so spät wie möglich vor der Abfahrt. Fronius-Steuerung bleibt auf die Batterie-Entladeleistungsgrenze beschränkt; native AC-Grenze, Netzladung, Mindestreserve und Backupreserve werden nicht verändert. Vor Active müssen Next-Trip-Tageswechsel, Wallbox-Uhr/Zeitzone und Sommerzeit am installierten Gerät geprüft werden.",
         "data": {
           "ev_connected_entity": "Fahrzeug an Wallbox angeschlossen",
           "goe_pv_surplus_switch_entity": "go-e: PV-Überschussladen (fup)",
@@ -198,7 +196,7 @@
         },
         "data_description": {
           "ev_connected_entity": "Binary-Sensor aus go-e oder Volkswagen, der EIN ist, sobald das Fahrzeug physisch angeschlossen ist. Ohne diesen Sensor ist keine automatische Mobilitätsplanung möglich.",
-          "goe_pv_surplus_switch_entity": "Ordnet go-e „Use PV surplus“ zu. HEMS hält den Schalter in ECO und Next Trip aktiv und sendet signierte Netzleistung, PV-Leistung und Batteriefluss über goecharger_api2.set_pv_data alle vier Sekunden. Die Wallbox verwirft diese Daten nach fünf Sekunden; der Keepalive darf daher auch im Next-Trip-Modus nicht aussetzen.",
+          "goe_pv_surplus_switch_entity": "Ordnet go-e „PV-Überschussladen“ (fup) zu. Bei verbundenem Fahrzeug hält HEMS diese Funktion in ECO und Next Trip aktiv und sendet Netzleistung, echte PV-Erzeugung und Batterieleistung über goecharger_api2.set_pv_data. Die Werte verfallen in der Wallbox nach fünf Sekunden; der HEMS-Keepalive läuft deshalb alle vier Sekunden. HEMS übermittelt die ID der zugeordneten go-e-Konfiguration explizit und zeigt die API-Bestätigung unter dem Diagnoseattribut goe_pv_telemetry am Sensor „HEMS data quality“ an. Im WAN-Modus überträgt go-e die Werte nur, wenn ein Fahrzeug verbunden ist.",
           "goe_charge_pause_switch_entity": "Ordnet den go-e-Schalter „Allow Charge Pause“ zu. Er wird aktiviert, damit die Wallbox bei fehlendem Überschuss pausieren darf.",
           "goe_logic_mode_entity": "Ordnet den go-e-Logikmodus zu. ECO (4) dient dem PV-Überschussladen. Next Trip (5) wird nur im berechneten Netz-Top-up-Zeitfenster aktiviert. PV-Überschuss bleibt dabei aktiv; der 4-Sekunden-Datenfeed läuft weiter. HEMS kehrt zu ECO zurück, wenn das Ziel erreicht oder der geplante Netz-Top-up nicht mehr erforderlich bzw. sicher möglich ist.",
           "goe_energy_target_entity": "Ordnet den Parameter ate zu. Er erhält die noch erforderliche AC-Ladeenergie in Wh einschließlich des konfigurierten Ladeverlusts.",

@@ -1,6 +1,13 @@
 """Tests for explicit-versus-automatic entity mapping."""
 
-from custom_components.home_energy_manager.discovery import resolve_entity_map
+from types import SimpleNamespace
+
+from custom_components.home_energy_manager.const import ROLE_PV_POWER
+from custom_components.home_energy_manager.discovery import (
+    discover_entities,
+    pv_power_source_issue,
+    resolve_entity_map,
+)
 
 
 def test_discovery_is_not_used_without_explicit_opt_in() -> None:
@@ -29,3 +36,52 @@ def test_opt_in_discovery_only_fills_unconfigured_roles() -> None:
 
     assert result["grid_power"] == "sensor.confirmed_grid"
     assert result["pv_power"] == "sensor.guessed_pv"
+
+
+def test_fronius_photovoltaics_channel_is_preferred_over_inverter_ac_output() -> None:
+    """Never auto-map total inverter AC power as PV generation on a hybrid system."""
+    photovoltaics = SimpleNamespace(
+        domain="sensor",
+        entity_id="sensor.solarnet_power_photovoltaics",
+        attributes={
+            "unit_of_measurement": "W",
+            "friendly_name": "SolarNet Power photovoltaics",
+        },
+    )
+    inverter_ac = SimpleNamespace(
+        domain="sensor",
+        entity_id="sensor.solarnet_power_ac",
+        attributes={
+            "unit_of_measurement": "W",
+            "friendly_name": "SolarNet Power AC",
+        },
+    )
+    hass = SimpleNamespace(
+        states=SimpleNamespace(async_all=lambda: [inverter_ac, photovoltaics])
+    )
+
+    discovered = discover_entities(hass)
+
+    assert discovered[ROLE_PV_POWER] == photovoltaics.entity_id
+    assert inverter_ac.entity_id != discovered[ROLE_PV_POWER]
+
+
+def test_fronius_total_ac_output_is_rejected_as_pv_generation() -> None:
+    """An inverter AC channel must never be treated as PV with battery discharge."""
+    states = {
+        "sensor.solarnet_power_ac": SimpleNamespace(
+            attributes={"friendly_name": "SolarNet Power AC"}
+        ),
+        "sensor.solarnet_power_photovoltaics": SimpleNamespace(
+            attributes={"friendly_name": "SolarNet Power photovoltaics"}
+        ),
+    }
+    hass = SimpleNamespace(states=SimpleNamespace(get=states.get))
+
+    assert (
+        pv_power_source_issue(hass, "sensor.solarnet_power_ac")
+        == "wrong_measurement_semantics"
+    )
+    assert pv_power_source_issue(
+        hass, "sensor.solarnet_power_photovoltaics"
+    ) is None

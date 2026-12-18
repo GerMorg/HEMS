@@ -24,13 +24,13 @@
       },
       "entities": {
         "title": "Devices and sensors",
-        "description": "Map the sensors HEMS should read. Calculated household load requires inverter AC power, grid import and grid export. Use the legacy bidirectional grid sensor only when separate import/export sensors are not mapped. Detected and already mapped entities (role: display name and entity_id): {discovered_summary}. This list is for review; discovery alone does not activate a mapping.",
+        "description": "Map the sensors HEMS should read. Calculated household load requires actual PV generator production, grid import and grid export. For a Fronius GEN24, use “SolarNet Power photovoltaics”, not “SolarNet Power AC”, which may include battery discharge. When a home battery is mapped, its power measurement must also be available. Detected and mapped entities (role: display name and entity_id): {discovered_summary}. This list is for review; discovery alone does not activate a mapping.",
         "data": {
           "auto_discover_entities": "Enable automatic sensor discovery (use matching suggestions)",
           "grid_import_power_entity": "Grid import power (dedicated import sensor)",
           "grid_export_power_entity": "Grid export power (dedicated export sensor)",
           "grid_power_entity": "Legacy bidirectional grid power sensor (fallback)",
-          "pv_power_entity": "Inverter / PV AC production power",
+          "pv_power_entity": "PV generator production power (GEN24: SolarNet Power photovoltaics)",
           "pv_energy_total_entity": "Cumulative PV energy (kWh)",
           "battery_soc_entity": "Home battery state of charge",
           "battery_power_entity": "Battery power (charging/discharging; direction configurable)",
@@ -44,7 +44,7 @@
           "grid_import_power_entity": "A power sensor that reports power drawn from the grid (W or kW). Set its sign below: positive if import is shown as a positive value, negative if shown as a negative value.",
           "grid_export_power_entity": "A power sensor that reports power fed into the grid (W or kW). Set its sign below: positive if export is shown as a positive value, negative if shown as a negative value.",
           "grid_power_entity": "Use only when separate import and export sensors are not assigned. The value must be signed: import in one direction and export in the opposite direction.",
-          "pv_power_entity": "Inverter AC output power in W or kW. Do not select cumulative energy (kWh). This is one of the three inputs for the calculated household load.",
+          "pv_power_entity": "Actual PV generator production in W or kW. For Fronius GEN24 map “SolarNet Power photovoltaics” (typically sensor.solarnet_power_photovoltaics). Do not use “SolarNet Power AC” or total inverter AC output: on a hybrid system it may include battery discharge. Do not select cumulative energy (kWh).",
           "pv_energy_total_entity": "Optional cumulative PV energy counter in kWh. Used for energy totals and diagnostics, not for the instantaneous household-load calculation.",
           "battery_soc_entity": "Optional battery state of charge (percentage).",
           "battery_power_entity": "Optional battery power in W or kW. Its sign convention is configured only when this sensor is assigned.",
@@ -68,7 +68,7 @@
       },
       "behavior": {
         "title": "Energy flow, data quality and operating mode",
-        "description": "The household load is calculated as inverter AC production + grid import − grid export. Only settings relevant to mapped sensors are shown. Monitor collects measurements; Shadow adds non-binding recommendations; Active also permits mapped device control.",
+        "description": "Household load is calculated as PV generation + grid import − grid export. When a home battery is mapped, HEMS automatically includes its signed power: charging (positive) is subtracted and discharging (negative) is added. If required battery power is missing or stale, household load stays unavailable instead of displaying a misleading value. Monitor collects measurements only; Shadow adds non-binding recommendations; Active additionally permits mapped device control.",
         "data": {
           "grid_import_power_sign": "Grid import sensor direction (positive/negative)",
           "grid_export_power_sign": "Grid export sensor direction (positive/negative)",
@@ -76,7 +76,6 @@
           "battery_power_sign": "Battery power sensor direction (positive = charging)",
           "ev_charging_power_sign": "EV charging power sensor direction",
           "house_load_includes_ev_charger": "Subtract EV charging when learning base household demand (requires go-e sensor)",
-          "house_load_include_battery_flow": "Include battery charging/discharging in household-load calculation",
           "power_sensor_max_age_seconds": "Maximum age for power sensors (seconds)",
           "soc_sensor_max_age_seconds": "Maximum age for state-of-charge sensors (seconds)",
           "forecast_sensor_max_age_seconds": "Maximum age for forecast sensors (seconds)",
@@ -91,7 +90,6 @@
           "battery_power_sign": "Choose positive if battery charging is shown as positive, negative if charging is shown as negative.",
           "ev_charging_power_sign": "Choose positive if charging power is shown as positive, negative if charging power is shown as negative.",
           "house_load_includes_ev_charger": "Subtract the wallbox power only from the learned non-EV household baseline. The displayed total household load is unchanged. Requires a valid wallbox power sensor.",
-          "house_load_include_battery_flow": "Optional correction for PV-generation sensors measured before battery charge/discharge is accounted for. Positive battery power means charging and is subtracted; discharging is added. Leave off unless the inverter sensor has this measurement meaning.",
           "power_sensor_max_age_seconds": "Maximum age of a power reading before HEMS marks it stale. Shorter values react faster to missing updates; use a value slightly longer than the sensor's normal update interval.",
           "soc_sensor_max_age_seconds": "Maximum age of a battery or vehicle state-of-charge reading before HEMS marks it stale. These sensors often update less frequently than power sensors.",
           "forecast_sensor_max_age_seconds": "Maximum age of an external forecast reading before HEMS marks it stale. Forecasts are normally updated less frequently than live power data.",
@@ -172,7 +170,7 @@
       },
       "control": {
         "title": "Device control configuration – ID.4, go-e and Fronius",
-        "description": "This page maps existing go-e and official Fronius entities and configures ID.4 charging-planner parameters. Currently mapped actuator entities (role: display name and entity_id): {control_entity_summary}. Actual device writes are enabled only by choosing Active on the previous operating-mode page; Monitor and Shadow never write to hardware. HEMS uses existing native Home Assistant entities and integrations. The go-e APIv2 integration must provide set_pv_data. HEMS keeps PV/grid/battery input current every four seconds in both ECO and Next Trip. Next Trip uses PV surplus while available, then adds grid energy as late as possible before departure. The planner enters Next Trip only when its scheduled top-up window is due and returns to ECO when the target is met, the departure plan is no longer valid, or safe grid headroom can no longer be verified. Live amp limits, step size, adapter and phase constraints are checked at runtime. Fronius control remains limited to the battery discharge power limit; native AC limit, grid charging, minimum reserve and backup reserve are not changed. Validate next-day Next Trip rollover, wallbox clock/timezone and DST on the installed firmware before active operation.",
+        "description": "This page maps existing go-e and official Fronius entities and configures ID.4 charging planning. Currently mapped actuator entities (role: display name and entity_id): {control_entity_summary}. Device writes are permitted only in Active; Monitor and Shadow remain read-only. HEMS uses existing Home Assistant integrations. The go-e APIv2 set_pv_data service must be available; HEMS resolves the correct go-e configuration from the mapped entities and exposes send/acknowledgement state under “HEMS data quality”. With a connected vehicle, PV/grid/battery input is refreshed every four seconds in both ECO and Next Trip. Next Trip uses PV surplus while available, then adds grid energy as late as possible before departure. Fronius control remains limited to the battery discharge power limit; native AC limit, grid charging, minimum reserve and backup reserve are not changed. Validate Next Trip day rollover, wallbox clock/timezone and DST on the installed charger before Active.",
         "data": {
           "ev_connected_entity": "Vehicle connected to wallbox",
           "goe_pv_surplus_switch_entity": "go-e: PV surplus charging (fup)",
@@ -198,7 +196,7 @@
         },
         "data_description": {
           "ev_connected_entity": "Binary sensor from go-e or Volkswagen that is on when the vehicle is physically connected. Mobility scheduling is unavailable without this sensor.",
-          "goe_pv_surplus_switch_entity": "Maps go-e “Use PV surplus”. HEMS keeps this enabled in both ECO and Next Trip and sends signed grid power, PV power and battery flow through goecharger_api2.set_pv_data every four seconds. The wallbox discards these values after five seconds, so the keepalive must also continue in Next Trip.",
+          "goe_pv_surplus_switch_entity": "Maps go-e “Use PV surplus” (fup). With a connected vehicle HEMS keeps it enabled in ECO and Next Trip and sends grid power, actual PV generation and battery power through goecharger_api2.set_pv_data. The wallbox discards values after five seconds, so the HEMS keepalive runs every four seconds. HEMS explicitly passes the config ID belonging to the mapped go-e entities and exposes the API acknowledgement under the goe_pv_telemetry diagnostic attribute on “HEMS data quality”. In WAN mode, go-e sends the data to the charger only while a vehicle is connected.",
           "goe_charge_pause_switch_entity": "Maps go-e “Allow Charge Pause” so the wallbox may pause when surplus is insufficient.",
           "goe_logic_mode_entity": "Maps the go-e logic mode. ECO (4) is used for PV-surplus charging. Next Trip (5) is selected only when the calculated grid top-up window is due. PV surplus remains enabled and the four-second data feed continues. HEMS returns to ECO when the target is met or scheduled grid top-up is no longer needed or safe.",
           "goe_energy_target_entity": "Maps parameter ate. It receives the remaining AC energy in Wh, including the configured charging-loss allowance.",

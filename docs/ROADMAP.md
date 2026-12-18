@@ -1,3 +1,15 @@
+## v0.6.4 — Correct PV semantics and confirmed go-e data feed
+
+- [x] Make Monitor, Shadow and Active available in the runtime selector and synchronize the actuator lifecycle immediately on mode changes.
+- [x] Define PV power as generator production; prefer and validate Fronius GEN24 SolarNet Power photovoltaics instead of total inverter AC output.
+- [x] Automatically include signed battery power in household load whenever a battery source is configured; withhold load when required battery telemetry is invalid or stale.
+- [x] Isolate historical samples and forecast verification to PV/battery normalization version 4 so previous inverter-AC values do not contaminate learning or forecast metrics.
+- [x] Route go-e set_pv_data to the APIv2 config entry belonging to the mapped charger, validate consistent same-device mappings and retain explicit acknowledgement/error diagnostics.
+- [x] Update guided configuration, source diagnostics, README and architecture documentation; add regression tests for modes, PV mapping, battery balancing and go-e acknowledgement.
+- [ ] Verify on the installed hardware that SolarNet Power photovoltaics represents generator-only production and that battery charge/discharge sign matches the live Fronius values.
+- [ ] Verify go-e pgrid/ppv/pakku values and acknowledgement in ECO and Next Trip with the vehicle connected, then compare them to the go-e diagnostic sensors and physical grid meter.
+- [ ] Hardware-test Active mode transitions, control-baseline restoration, Next Trip rollover, wallbox clock/timezone/DST, phase switching and ID.4 acceptance.
+
 ## v0.6.0 — Guarded EV and Fronius control
 
 - [x] Add an opt-in control adapter that defaults to disabled and uses existing go-e and official Fronius Home Assistant entities.
@@ -140,8 +152,8 @@
 
 - [x] Separate grid import and export sensors with independent sign conventions.
 - [x] Retain the former signed grid sensor as a compatibility fallback.
-- [x] Derive household load from inverter production + grid import - grid export.
-- [x] Optional battery charge/discharge correction for inverter measurements upstream of battery flow.
+- [x] Derive household load from PV-generator production + grid import - grid export; automatically include signed battery power when a battery is configured.
+- [x] Automatically include signed battery power when a home battery is configured; require valid battery power before deriving household load.
 - [x] Move freshness and plausibility controls into the behavior page, removing the separate page that failed during setup.
 - [x] Add regression coverage for household-load balance and missing-input handling.
 

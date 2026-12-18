@@ -75,7 +75,7 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
     ),
     HEMSSensorDescription(
         key="pv_power_w",
-        name="PV power",
+        name="PV generation power",
         icon="mdi:solar-power",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
@@ -447,14 +447,21 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                     "data_status": diagnostic.get("status", "waiting_for_inputs"),
                     "base_load_w": data.get("house_base_load_power_w"),
                 }
-            return {
+            attributes = {
                 "source_entity": diagnostic.get("entity_id"),
                 "data_status": diagnostic.get("status", "unmapped"),
                 "source_unit": diagnostic.get("unit"),
                 "source_age_seconds": diagnostic.get("age_seconds"),
                 "maximum_age_seconds": diagnostic.get("max_age_seconds"),
                 "sign_convention": diagnostic.get("sign_convention"),
+                "diagnostic_reason": diagnostic.get("reason"),
             }
+            if role == ROLE_PV_POWER:
+                attributes["measurement_semantics"] = (
+                    "PV generator production only. For Fronius GEN24 use "
+                    "SolarNet Power photovoltaics, not total inverter AC power."
+                )
+            return attributes
 
         if key == "pv_forecast_status":
             return {
@@ -557,10 +564,14 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                         "entity_id": item.get("entity_id"),
                         "status": item.get("status"),
                         "age_seconds": item.get("age_seconds"),
+                        "reason": item.get("reason"),
                     }
                     for role_name, item in diagnostics.items()
                 },
                 "automatic_control": data.get("control_status", {}),
+                "goe_pv_telemetry": data.get("control_status", {}).get(
+                    "goe_pv_telemetry", {}
+                ),
                 "last_updated": data.get("updated_at"),
             }
 

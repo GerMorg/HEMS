@@ -74,6 +74,7 @@ def build_pv_verification_snapshots(
                 "actual_w": None,
                 "error_w": None,
                 "verified_at": None,
+                "normalization_version": 4,
             }
         )
     return snapshots
@@ -146,6 +147,11 @@ def calculate_pv_forecast_metrics(
     """
     groups: dict[tuple[str, int], list[tuple[float, float]]] = defaultdict(list)
     for snapshot in snapshots:
+        # Legacy scores may have been verified against total hybrid-inverter AC
+        # output rather than PV-generator production. Keep them out of current
+        # source/horizon accuracy metrics.
+        if snapshot.get("normalization_version") != 4:
+            continue
         if snapshot.get("actual_w") is None or snapshot.get("error_w") is None:
             continue
         try:

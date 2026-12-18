@@ -298,3 +298,38 @@ def test_current_quarter_projection_expires_at_quarter_boundary() -> None:
     assert metrics["status"] == "interval_elapsed"
     assert metrics["average_import_kw"] is None
     assert metrics["projected_import_kw"] is None
+
+
+def test_pv_forecast_verification_ignores_legacy_ac_output_samples(monkeypatch) -> None:
+    """Only samples measured under current PV-generator semantics verify forecasts."""
+    from custom_components.home_energy_manager import history as history_module
+
+    history = _history()
+    history.pv_forecasts = [
+        {
+            "issued_at": "2026-12-18T10:00:00+00:00",
+            "normalization_version": 4,
+        }
+    ]
+    history.samples = [
+        {"normalization_version": 3, "pv_power_w": 2500},
+        {"normalization_version": 4, "pv_power_w": 0},
+    ]
+    captured = {}
+
+    def fake_verify(forecasts, samples, *, now):
+        captured["forecasts"] = forecasts
+        captured["samples"] = samples
+        captured["now"] = now
+        return 1
+
+    monkeypatch.setattr(
+        history_module, "verify_pv_forecast_snapshots", fake_verify
+    )
+    now = datetime.now(UTC)
+
+    assert history.verify_pv_forecasts(now) == 1
+    assert captured["samples"] == [
+        {"normalization_version": 4, "pv_power_w": 0}
+    ]
+    assert captured["forecasts"] == history.pv_forecasts

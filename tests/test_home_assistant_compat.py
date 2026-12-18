@@ -14,6 +14,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
+from custom_components.home_energy_manager import actuator as actuator_module
 from custom_components.home_energy_manager.actuator import HEMSControlAdapter
 from custom_components.home_energy_manager.button import HEMSRediscoverButton
 from custom_components.home_energy_manager.config_flow import (
@@ -29,17 +30,21 @@ from custom_components.home_energy_manager.const import (
     CONF_MODE,
     MODE_ACTIVE,
     MODE_SHADOW,
+    MODES,
     ROLE_BATTERY_POWER,
+    ROLE_BATTERY_SOC,
     VERSION,
     migrate_operating_mode_options,
 )
 from custom_components.home_energy_manager.coordinator import (
     HEMSCoordinator,
+    _battery_flow_required,
     _latest_total_load_sample_age_seconds,
     _max_age_for_role,
     _normalise_value,
     _read_numeric_state,
 )
+from custom_components.home_energy_manager.select import HEMSModeSelect
 from custom_components.home_energy_manager.sensor import (
     RETIRED_SENSOR_KEYS,
     SENSORS,
@@ -212,7 +217,8 @@ def test_manifest_and_translations_are_valid_json() -> None:
         assert "grid_import_power_sign" in options["behavior"]["data"]
         assert "grid_export_power_sign" in options["behavior"]["data"]
         assert "house_load_includes_ev_charger" in options["behavior"]["data"]
-        assert "house_load_include_battery_flow" in options["behavior"]["data"]
+        assert "house_load_include_battery_flow" not in options["behavior"]["data"]
+        assert "house_load_include_battery_flow" not in options["behavior"]["data_description"]
         assert "battery_power_sign" in options["behavior"]["data"]
         assert "battery_power_max_age_seconds" in options["behavior"]["data"]
         assert "ev_charging_power_sign" in options["behavior"]["data"]
@@ -445,6 +451,9 @@ def test_legacy_control_toggle_migrates_to_unified_active_mode() -> None:
     assert passive["mode"] == MODE_SHADOW
     assert CONF_AUTOMATIC_CONTROL_ENABLED not in passive
 
+    invalid_mode = migrate_operating_mode_options({"mode": "unknown"})
+    assert invalid_mode["mode"] == "monitor"
+
 
 def test_pv_keepalive_continues_in_eco_and_next_trip_modes() -> None:
     """Keep the go-e dynamic PV feed alive in both supported charging modes."""
@@ -460,6 +469,7 @@ def test_pv_keepalive_continues_in_eco_and_next_trip_modes() -> None:
                 options={
                     "mode": MODE_ACTIVE,
                     "ev_connected_entity": "binary_sensor.ev_connected",
+                    "pv_power_entity": "sensor.pv_generation",
                 },
                 data={
                     "grid_status": "ok",
@@ -476,6 +486,202 @@ def test_pv_keepalive_continues_in_eco_and_next_trip_modes() -> None:
 
     asyncio.run(exercise())
 
+
+
+def test_operating_mode_selector_includes_active_and_displays_saved_value() -> None:
+    """The dashboard selector must be able to represent every persisted mode."""
+    assert {MODE_ACTIVE, MODE_SHADOW, "monitor"} <= set(MODES)
+    entity = SimpleNamespace(
+        coordinator=SimpleNamespace(options={CONF_MODE: MODE_ACTIVE})
+    )
+    assert HEMSModeSelect.current_option.fget(entity) == MODE_ACTIVE
+
+
+def test_operating_mode_selector_falls_back_from_invalid_persisted_value() -> None:
+    entity = SimpleNamespace(
+        coordinator=SimpleNamespace(options={CONF_MODE: "mystery"})
+    )
+    assert HEMSModeSelect.current_option.fget(entity) == "monitor"
+
+
+def test_household_balance_requires_battery_power_when_battery_is_mapped() -> None:
+    assert _battery_flow_required({ROLE_BATTERY_POWER: "sensor.battery_power"})
+    assert _battery_flow_required({ROLE_BATTERY_SOC: "sensor.battery_soc"})
+    assert not _battery_flow_required({})
+
+
+def test_legacy_battery_flow_toggle_is_discarded() -> None:
+    """Battery balancing is derived from the sensor map, not a second toggle."""
+    options = normalise_options({"house_load_include_battery_flow": False})
+    assert "house_load_include_battery_flow" not in options
+
+
+def test_control_adapter_synchronizes_keepalive_with_operating_mode() -> None:
+    async def exercise() -> None:
+        coordinator = SimpleNamespace(
+            options={CONF_MODE: MODE_ACTIVE},
+            history=SimpleNamespace(control_baselines={}),
+        )
+        adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+        adapter.async_start = AsyncMock()
+        adapter.async_stop = AsyncMock()
+        adapter.async_restore_originals = AsyncMock()
+
+        await adapter.async_update_mode()
+        adapter.async_start.assert_awaited_once()
+        adapter.async_stop.assert_not_awaited()
+
+        coordinator.options[CONF_MODE] = MODE_SHADOW
+        await adapter.async_update_mode()
+        adapter.async_stop.assert_awaited_once()
+        adapter.async_restore_originals.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_goe_config_entry_is_resolved_from_all_mapped_controls(monkeypatch) -> None:
+    registry_entries = {
+        entity_id: SimpleNamespace(
+            platform="goecharger_api2",
+            device_id="goe-device",
+            config_entry_id="goe-config-entry",
+        )
+        for entity_id in (
+            "select.goe_logic",
+            "switch.goe_pv",
+            "switch.goe_pause",
+            "select.goe_phase",
+            "number.goe_energy",
+            "number.goe_stop",
+            "number.goe_amp",
+        )
+    }
+
+    class FakeRegistry:
+        def async_get(self, entity_id):
+            return registry_entries.get(entity_id)
+
+    monkeypatch.setattr(actuator_module.er, "async_get", lambda hass: FakeRegistry())
+    options = {
+        "goe_logic_mode_entity": "select.goe_logic",
+        "goe_pv_surplus_switch_entity": "switch.goe_pv",
+        "goe_charge_pause_switch_entity": "switch.goe_pause",
+        "goe_phase_mode_entity": "select.goe_phase",
+        "goe_energy_target_entity": "number.goe_energy",
+        "goe_stop_time_entity": "number.goe_stop",
+        "goe_current_limit_entity": "number.goe_amp",
+    }
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options=options, history=SimpleNamespace()),
+    )
+
+    assert adapter._goe_service_config_id() == ("goe-config-entry", None)
+
+    registry_entries["number.goe_amp"] = SimpleNamespace(
+        platform="goecharger_api2",
+        device_id="another-goe-device",
+        config_entry_id="another-goe-entry",
+    )
+    config_id, error = adapter._goe_service_config_id()
+    assert config_id is None
+    assert "same physical charger" in error
+
+
+def test_goe_pv_payload_contains_all_fresh_signed_measurements() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        async_call = AsyncMock(return_value={"success": "true"})
+        hass = SimpleNamespace(
+            services=SimpleNamespace(async_call=async_call),
+            async_create_task=asyncio.create_task,
+        )
+        options = {
+            "pv_power_entity": "sensor.pv_generation",
+            "battery_soc_entity": "sensor.battery_soc",
+            "battery_power_entity": "sensor.battery_power",
+        }
+        adapter = HEMSControlAdapter(
+            hass,
+            SimpleNamespace(options=options, history=SimpleNamespace()),
+        )
+        adapter._goe_config_entry_id = "goe-config-entry"
+        data = {
+            "grid_power_w": 1000.0,
+            "grid_power_source": "signed_grid_sensor",
+            "sensor_age_seconds": {
+                "grid_power": 1,
+                "pv_power": 1,
+                "battery_power": 1,
+            },
+            "pv_power_w": 2400.0,
+            "battery_power_w": 500.0,
+        }
+
+        adapter._schedule_pv_data(data, now)
+        await adapter._pv_task
+
+        sent = async_call.await_args.args[2]
+        assert sent["configid"] == "goe-config-entry"
+        assert sent["pgrid"] == 1000.0
+        assert sent["ppv"] == 2400.0
+        assert sent["pakku"] == -500.0
+        assert sent["require_ack"] is True
+
+    asyncio.run(exercise())
+
+
+def test_goe_pv_data_is_withheld_when_battery_power_is_stale() -> None:
+    coordinator = SimpleNamespace(
+        options={
+            "pv_power_entity": "sensor.pv_generation",
+            "battery_soc_entity": "sensor.battery_soc",
+            "battery_power_entity": "sensor.battery_power",
+        },
+        history=SimpleNamespace(),
+    )
+    adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+    data = {
+        "pv_power_w": 1000.0,
+        "battery_power_w": 400.0,
+        "sensor_age_seconds": {"pv_power": 1, "battery_power": 61},
+    }
+    assert "battery is configured" in adapter._pv_telemetry_issue(data).lower()
+
+
+def test_goe_pv_feed_requires_and_records_explicit_acknowledgement() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        async_call = AsyncMock(
+            return_value={"success": "true", "response": {"ids": {"pGrid": 1000}}}
+        )
+        hass = SimpleNamespace(services=SimpleNamespace(async_call=async_call))
+        adapter = HEMSControlAdapter(
+            hass,
+            SimpleNamespace(options={}, history=SimpleNamespace()),
+        )
+        payload = {
+            "configid": "goe-config-entry",
+            "pgrid": 1000.0,
+            "ppv": 2500.0,
+            "pakku": -500.0,
+            "require_ack": True,
+        }
+
+        await adapter._async_send_pv_data(payload, now)
+
+        async_call.assert_awaited_once_with(
+            "goecharger_api2",
+            "set_pv_data",
+            payload,
+            blocking=True,
+            return_response=True,
+        )
+        assert adapter._pv_data_diagnostics["status"] == "acknowledged"
+        assert adapter._pv_data_diagnostics["last_acknowledged_at"]
+        assert adapter._pv_data_diagnostics["last_response"] == "success"
+
+    asyncio.run(exercise())
 
 def test_behavior_submission_builds_serializable_forecast_form() -> None:
     """Exercise the HAR-reported transition and serialize it as Home Assistant does."""
@@ -504,7 +710,6 @@ def test_behavior_submission_builds_serializable_forecast_form() -> None:
             "grid_import_power_sign": "positive_import",
             "grid_export_power_sign": "positive_flow",
             "battery_power_sign": "positive_charging",
-            "house_load_include_battery_flow": False,
             "ev_charging_power_sign": "positive_consumption",
             "house_load_includes_ev_charger": True,
             "power_sensor_max_age_seconds": 120,
@@ -607,7 +812,7 @@ def test_behavior_form_only_shows_relevant_grid_and_optional_sensor_settings() -
         )
         assert "battery_power_sign" in optional_sensors
         assert "battery_power_max_age_seconds" in optional_sensors
-        assert "house_load_include_battery_flow" in optional_sensors
+        assert "house_load_include_battery_flow" not in optional_sensors
         assert "ev_charging_power_sign" in optional_sensors
         assert "house_load_includes_ev_charger" in optional_sensors
 
