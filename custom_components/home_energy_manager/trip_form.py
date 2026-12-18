@@ -44,8 +44,17 @@ def trip_draft_distance(history: Any) -> float:
 def trip_draft_is_ready(history: Any) -> bool:
     """Require both inputs to have been explicitly set since the last submission."""
     draft = history.trip_draft if isinstance(history.trip_draft, dict) else {}
+    departure = dt_util.parse_datetime(str(draft.get("departure_at", "")))
+    try:
+        distance = float(draft.get("distance_km"))
+    except (TypeError, ValueError, OverflowError):
+        return False
     return bool(
-        draft.get("departure_confirmed")
+        departure is not None
+        and departure.tzinfo is not None
+        and isfinite(distance)
+        and MIN_TRIP_DISTANCE_KM <= distance <= MAX_TRIP_DISTANCE_KM
+        and draft.get("departure_confirmed")
         and draft.get("distance_confirmed")
         and not draft.get("submitted")
     )
