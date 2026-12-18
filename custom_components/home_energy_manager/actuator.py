@@ -642,16 +642,6 @@ class HEMSControlAdapter:
                     "solar_overflow": overflow,
                 }
 
-        if connected and departure is not None and target_soc is not None and current_limits is None:
-            schedule = {
-                **schedule,
-                "mode": "eco",
-                "reason": (
-                    "The live go-e current min/max/step or 16 A adapter state cannot "
-                    "be verified; scheduled grid charging is blocked."
-                ),
-            }
-
         schedule = plan_ev_charge(
             connected=connected,
             ev_soc_pct=ev_soc,
@@ -711,6 +701,16 @@ class HEMSControlAdapter:
                 )
             ),
         )
+
+        if connected and departure is not None and target_soc is not None and current_limits is None:
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "reason": (
+                    "The live go-e current min/max/step or 16 A adapter state cannot "
+                    "be verified; scheduled grid charging is blocked."
+                ),
+            }
 
         lmo_id = self._option(CONF_GOE_LOGIC_MODE_ENTITY)
         fup_id = self._option(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY)
