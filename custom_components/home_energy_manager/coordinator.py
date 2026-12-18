@@ -333,6 +333,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         # captured baseline before the first active control cycle takes ownership.
         await self.control_adapter.async_restore_originals()
         self.refresh_entity_map()
+        await self.control_adapter.async_start()
 
     def refresh_entity_map(self) -> None:
         """Refresh suggestions and map only explicit or opt-in discovered entities."""
@@ -1192,6 +1193,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             ),
             "pv_forecast_retrieved_at": pv_forecast.get("pv_forecast_retrieved_at"),
             "pv_forecast_age_seconds": pv_forecast_age_seconds,
+            "load_forecast_sample_age_seconds": latest_total_load_age_seconds,
             "pv_forecast_profile_24h": pv_forecast.get("pv_forecast_profile_24h", []),
             "pv_forecast_evaluated_at": now.isoformat(),
             "pv_forecast_verified_count": verified_forecast_count,
