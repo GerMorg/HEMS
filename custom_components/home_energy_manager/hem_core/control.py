@@ -46,6 +46,8 @@ def normalize_number_setpoint(
         steps = floor(step_count + 0.5 + 1e-9)
     normalized = lower + steps * increment
     if normalized > upper + 1e-7:
+        if round_up:
+            return None
         normalized = lower + floor((upper - lower) / increment + 1e-9) * increment
     return round(normalized, 6)
 
