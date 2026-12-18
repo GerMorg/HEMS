@@ -6,7 +6,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import probatio
 from homeassistant.config_entries import OptionsFlowWithReload
@@ -26,6 +26,7 @@ from custom_components.home_energy_manager.const import (
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
     CONF_LATITUDE,
     CONF_LONGITUDE,
+    CONF_MODE,
     MODE_ACTIVE,
     MODE_SHADOW,
     ROLE_BATTERY_POWER,
@@ -453,10 +454,9 @@ def test_pv_keepalive_continues_in_eco_and_next_trip_modes() -> None:
             )
             adapter = HEMSControlAdapter(hass, coordinator)
             adapter._last_ev_action = {"status": status}
-            sent = []
-            adapter._schedule_pv_data = lambda data, stamp: sent.append((data, stamp))
+            adapter._schedule_pv_data = Mock()
             await adapter._async_pv_tick(now)
-            assert sent == [(coordinator.data, now)]
+            adapter._schedule_pv_data.assert_called_once_with(coordinator.data, now)
 
     asyncio.run(exercise())
 
