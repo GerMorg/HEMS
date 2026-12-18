@@ -156,7 +156,8 @@ class HEMSControlAdapter:
                 adapter_state = self.hass.states.get(adapter_entry.entity_id)
                 if adapter_state is None or adapter_state.state not in {"on", "off"}:
                     _LOGGER.warning(
-                        "HEMS cannot verify the go-e 16 A adapter state; scheduled charging is blocked."
+                        "HEMS cannot verify the go-e 16 A adapter state; "
+                        "scheduled charging is blocked."
                     )
                     return None
                 if adapter_state.state == "on":
@@ -702,7 +703,12 @@ class HEMSControlAdapter:
             ),
         )
 
-        if connected and departure is not None and target_soc is not None and current_limits is None:
+        if (
+            connected
+            and departure is not None
+            and target_soc is not None
+            and current_limits is None
+        ):
             schedule = {
                 **schedule,
                 "mode": "eco",
