@@ -29,6 +29,7 @@ from custom_components.home_energy_manager.const import (
     CONF_MODE,
     MODE_ACTIVE,
     MODE_SHADOW,
+    migrate_operating_mode_options,
     ROLE_BATTERY_POWER,
     VERSION,
 )
@@ -416,6 +417,22 @@ def test_entity_mapping_labels_include_friendly_name_and_entity_id() -> None:
 
 
 def test_legacy_control_toggle_migrates_to_unified_active_mode() -> None:
+    """A previously explicit hardware-control opt-in remains explicitly active."""
+    runtime_migrated = migrate_operating_mode_options(
+        {"mode": MODE_SHADOW, CONF_AUTOMATIC_CONTROL_ENABLED: True}
+    )
+    assert runtime_migrated == {"mode": MODE_ACTIVE}
+
+    string_migrated = migrate_operating_mode_options(
+        {"mode": MODE_SHADOW, CONF_AUTOMATIC_CONTROL_ENABLED: "on"}
+    )
+    assert string_migrated == {"mode": MODE_ACTIVE}
+
+    runtime_passive = migrate_operating_mode_options(
+        {"mode": MODE_SHADOW, CONF_AUTOMATIC_CONTROL_ENABLED: False}
+    )
+    assert runtime_passive == {"mode": MODE_SHADOW}
+
     """A previously explicit hardware-control opt-in remains explicitly active."""
     migrated = normalise_options(
         {CONF_MODE: MODE_SHADOW, CONF_AUTOMATIC_CONTROL_ENABLED: True}
