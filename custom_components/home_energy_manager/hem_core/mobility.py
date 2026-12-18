@@ -132,6 +132,12 @@ def infer_next_trip_plan(
             "target_soc_pct": None,
             "departure_support": len(departures),
             "completed_trip_support": len(trip_drops),
+            "minimum_support": minimum_support,
+            "reason": (
+                "HEMS is still collecting repeated plug/unplug transitions. "
+                "A stable departure pattern needs at least "
+                f"{minimum_support} matching departures."
+            ),
         }
 
     matching_drops = [
@@ -149,6 +155,12 @@ def infer_next_trip_plan(
             "target_soc_pct": None,
             "departure_support": departure_support,
             "completed_trip_support": len(trip_drops),
+            "minimum_support": minimum_support,
+            "reason": (
+                "HEMS has seen a departure pattern but needs at least "
+                f"{minimum_support} completed trips with valid SoC changes "
+                "before estimating trip energy."
+            ),
         }
 
     typical_trip_soc = float(median(matching_drops[-12:]))
@@ -160,6 +172,7 @@ def infer_next_trip_plan(
         "target_soc_buffer_pct": round(max(0.0, min(20.0, buffer_pct)), 1),
         "departure_support": departure_support,
         "completed_trip_support": len(matching_drops),
+        "minimum_support": minimum_support,
         "day_group": departure_group,
     }
 
@@ -195,7 +208,16 @@ def manual_trip_target_soc(
 
     energy_kwh = distance_km * consumption_kwh_per_100km / 100
     required_pct = energy_kwh / battery_capacity_kwh * 100
-    return round(min(100.0, current_soc_pct + required_pct + buffer_pct), 1)
+    target_pct = required_pct + buffer_pct
+    if target_pct > 100:
+        raise ValueError(
+            "The planned distance exceeds the estimated full-battery range "
+            "including the configured safety buffer. Reduce the distance or "
+            "split the journey into multiple legs."
+        )
+    # The target is the SoC needed at departure, not current SoC plus trip
+    # energy. Never silently clamp an impossible trip to 100 percent.
+    return round(max(current_soc_pct, target_pct), 1)
 
 
 def required_charge_energy_wh(
