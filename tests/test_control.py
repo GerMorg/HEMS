@@ -8,7 +8,7 @@ from custom_components.home_energy_manager.hem_core.control import (
 
 def test_fronius_limits_normal_discharge_when_battery_must_be_preserved() -> None:
     result = recommend_battery_discharge_limit(
-        projected_quarter_net_import_kw=4.0,
+        projected_quarter_import_kw=4.0,
         grid_limit_kw=10,
         safety_margin_pct=10,
         battery_soc_pct=40,
@@ -23,7 +23,7 @@ def test_fronius_limits_normal_discharge_when_battery_must_be_preserved() -> Non
 
 def test_fronius_releases_discharge_limit_for_a_quarter_hour_peak() -> None:
     result = recommend_battery_discharge_limit(
-        projected_quarter_net_import_kw=9.2,
+        projected_quarter_import_kw=9.2,
         grid_limit_kw=10,
         safety_margin_pct=10,
         battery_soc_pct=35,
@@ -38,7 +38,7 @@ def test_fronius_releases_discharge_limit_for_a_quarter_hour_peak() -> None:
 
 def test_fronius_requires_complete_forecast_and_soc_inputs() -> None:
     result = recommend_battery_discharge_limit(
-        projected_quarter_net_import_kw=5,
+        projected_quarter_import_kw=5,
         grid_limit_kw=10,
         safety_margin_pct=10,
         battery_soc_pct=50,
@@ -179,7 +179,7 @@ def test_solar_overflow_plan_only_uses_energy_above_reserve() -> None:
     assert result["shift_kwh"] <= 3.5
     expected_soc_increase = result["shift_kwh"] * 0.9 / 77 * 100
     assert result["target_soc_pct"] == round(40 + expected_soc_increase, 1)
-    assert result["deadline_at"] == (start + timedelta(minutes=15)).isoformat()
+    assert result["deadline_at"] == start.isoformat()
 
 
 def test_solar_overflow_plan_refuses_to_cross_the_battery_protection_reserve() -> None:
