@@ -171,6 +171,35 @@ class HEMSControlAdapter:
                 )
         return reference_entry.config_entry_id, None
 
+    def _pv_telemetry_issue(self, data: dict) -> str | None:
+        """Require complete, fresh PV/battery inputs before feeding the EVSE."""
+        if not self._option("pv_power_entity"):
+            return "Map the PV-generator production sensor before enabling go-e PV control."
+        ages = data.get("sensor_age_seconds", {})
+        pv_age = ages.get("pv_power")
+        if (
+            data.get("pv_power_w") is None
+            or pv_age is None
+            or pv_age > 30
+        ):
+            return "PV generation is missing, invalid or older than 30 seconds."
+        battery_configured = bool(
+            self._option("battery_soc_entity") or self._option("battery_power_entity")
+        )
+        if battery_configured:
+            battery_age = ages.get("battery_power")
+            if (
+                not self._option("battery_power_entity")
+                or data.get("battery_power_w") is None
+                or battery_age is None
+                or battery_age > 60
+            ):
+                return (
+                    "A battery is configured but its live power measurement is missing "
+                    "or older than 60 seconds."
+                )
+        return None
+
     def _number_limits(self, entity_id: str | None) -> tuple[float, float, float] | None:
         """Read a number entity's current native min/max/step from HA state."""
         if not entity_id or entity_id.split(".", 1)[0] != "number":
@@ -573,9 +602,13 @@ class HEMSControlAdapter:
             self._option(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY),
             self._option(CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY),
             self._option(CONF_GOE_LOGIC_MODE_ENTITY),
+            self._option("pv_power_entity"),
         )
         if not all(required_entities):
-            reason = "Map the go-e connection, PV-surplus, pause and logic-mode entities."
+            reason = (
+                "Map the go-e connection, PV-surplus, pause, logic-mode and PV-generation "
+                "entities before enabling go-e control."
+            )
             self._set_pv_data_status("not_configured", reason, now=now)
             return {"status": "not_configured", "reason": reason}
 
@@ -842,6 +875,17 @@ class HEMSControlAdapter:
             ),
         )
 
+        pv_telemetry_issue = self._pv_telemetry_issue(data)
+        if schedule.get("mode") == "automatic_stop" and pv_telemetry_issue:
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "reason": (
+                    "Scheduled grid top-up is blocked because PV/battery telemetry "
+                    f"is not ready: {pv_telemetry_issue}"
+                ),
+            }
+
         if (
             connected
             and departure is not None
@@ -1055,14 +1099,14 @@ class HEMSControlAdapter:
                 now=now,
             )
             return
-        if data.get("pv_power_w") is not None and (
-            ages.get("pv_power") is None or ages["pv_power"] > 30
-        ):
-            self._set_pv_data_status(
-                "waiting_for_fresh_pv",
-                "PV power is stale; no potentially misleading PV value is sent.",
-                now=now,
+        telemetry_issue = self._pv_telemetry_issue(data)
+        if telemetry_issue:
+            status = (
+                "waiting_for_fresh_pv"
+                if "PV generation" in telemetry_issue or "PV-generator" in telemetry_issue
+                else "waiting_for_fresh_battery"
             )
+            self._set_pv_data_status(status, telemetry_issue, now=now)
             return
         connected, _ = _boolean_state(
             self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
@@ -1114,6 +1158,15 @@ class HEMSControlAdapter:
             self._pv_last_error = reason
             self._set_pv_data_status("waiting_for_fresh_grid", reason, now=now)
             return
+        telemetry_issue = self._pv_telemetry_issue(data)
+        if telemetry_issue:
+            status = (
+                "waiting_for_fresh_pv"
+                if "PV generation" in telemetry_issue or "PV-generator" in telemetry_issue
+                else "waiting_for_fresh_battery"
+            )
+            self._set_pv_data_status(status, telemetry_issue, now=now)
+            return
         if not self._goe_config_entry_id:
             reason = "The target go-e config entry could not be resolved."
             self._set_pv_data_status("configuration_error", reason, now=now)
@@ -1121,15 +1174,10 @@ class HEMSControlAdapter:
         payload = {
             "configid": self._goe_config_entry_id,
             "pgrid": round(float(grid_power), 1),
+            "ppv": round(float(data["pv_power_w"]), 1),
             "require_ack": True,
         }
-        if data.get("pv_power_w") is not None and (
-            ages.get("pv_power") is not None and ages["pv_power"] <= 30
-        ):
-            payload["ppv"] = round(float(data["pv_power_w"]), 1)
-        if data.get("battery_power_w") is not None and (
-            ages.get("battery_power") is not None and ages["battery_power"] <= 60
-        ):
+        if self._option("battery_soc_entity") or self._option("battery_power_entity"):
             # go-e uses positive battery discharge and negative battery charge;
             # HEMS normalizes the sign the other way around.
             payload["pakku"] = round(-float(data["battery_power_w"]), 1)
