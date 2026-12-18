@@ -565,8 +565,22 @@ class HEMSControlAdapter:
                 if phase_state is not None
                 else None
             )
+            registry = er.async_get(self.hass)
+            amp_entry = registry.async_get(
+                self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
+            )
+            phase_entry = registry.async_get(phase_mode_id)
+            same_goe_device = bool(
+                amp_entry
+                and phase_entry
+                and amp_entry.platform == GOE_DOMAIN
+                and phase_entry.platform == GOE_DOMAIN
+                and amp_entry.device_id
+                and amp_entry.device_id == phase_entry.device_id
+            )
             if (
-                phase_state is None
+                not same_goe_device
+                or phase_state is None
                 or phase_state.state in {"unknown", "unavailable", "none", ""}
                 or not isinstance(phase_options, (list, tuple))
                 or not {"0", "1", "2"}.issubset({str(option) for option in phase_options})
@@ -828,6 +842,7 @@ class HEMSControlAdapter:
                             "goe_energy_target",
                             "goe_stop_time",
                             "goe_current_limit",
+                            "goe_phase_mode",
                         }
                     )
                     return {
@@ -849,7 +864,12 @@ class HEMSControlAdapter:
             for entity_id, value in commands:
                 if not await self._write_entity(entity_id, value):
                     await self.async_restore_originals(
-                        roles={"goe_logic_mode", "goe_pv_surplus", "goe_allow_pause"}
+                        roles={
+                            "goe_logic_mode",
+                            "goe_pv_surplus",
+                            "goe_allow_pause",
+                            "goe_phase_mode",
+                        }
                     )
                     return {
                         "status": "write_failed",
