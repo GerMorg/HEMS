@@ -215,6 +215,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
         assert "grid_export_power_entity" in options["entities"]["data"]
         assert "grid_power_entity" in options["entities"]["data"]
         assert "pv_power_entity" in options["entities"]["data"]
+        assert "battery_standby_entity" in options["entities"]["data"]
         assert "house_load_power_entity" not in options["entities"]["data"]
         assert "grid_import_power_sign" in options["behavior"]["data"]
         assert "grid_export_power_sign" in options["behavior"]["data"]
@@ -229,7 +230,6 @@ def test_manifest_and_translations_are_valid_json() -> None:
         assert {
             "power_sensor_max_age_seconds",
             "battery_power_max_age_seconds",
-            "battery_standby_entity",
             "soc_sensor_max_age_seconds",
             "forecast_sensor_max_age_seconds",
             "max_power_sanity_kw",
