@@ -25,6 +25,7 @@ from custom_components.home_energy_manager.config_flow import (
 from custom_components.home_energy_manager.const import (
     CONF_AUTOMATIC_CONTROL_ENABLED,
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
+    CONF_BATTERY_STANDBY_ENTITY,
     CONF_LATITUDE,
     CONF_LONGITUDE,
     CONF_MODE,
@@ -39,6 +40,7 @@ from custom_components.home_energy_manager.const import (
 from custom_components.home_energy_manager.coordinator import (
     HEMSCoordinator,
     _battery_flow_required,
+    _resolve_battery_power,
     _latest_total_load_sample_age_seconds,
     _max_age_for_role,
     _normalise_value,
@@ -507,7 +509,44 @@ def test_operating_mode_selector_falls_back_from_invalid_persisted_value() -> No
 def test_household_balance_requires_battery_power_when_battery_is_mapped() -> None:
     assert _battery_flow_required({ROLE_BATTERY_POWER: "sensor.battery_power"})
     assert _battery_flow_required({ROLE_BATTERY_SOC: "sensor.battery_soc"})
+    assert _battery_flow_required({}, "binary_sensor.battery_standby")
     assert not _battery_flow_required({})
+
+
+def test_battery_power_zero_requires_fresh_fronius_standby_signal() -> None:
+    assert _resolve_battery_power(
+        800.0,
+        measured_age_seconds=869.0,
+        battery_standby=True,
+        battery_standby_status="ok",
+    ) == (0.0, "verified_standby_zero")
+    assert _resolve_battery_power(
+        800.0,
+        measured_age_seconds=20.0,
+        battery_standby=True,
+        battery_standby_status="ok",
+    ) == (800.0, "measured")
+    assert _resolve_battery_power(
+        800.0,
+        measured_age_seconds=869.0,
+        battery_standby=False,
+        battery_standby_status="ok",
+    ) == (800.0, "measured_stale")
+    assert _resolve_battery_power(
+        None,
+        measured_age_seconds=None,
+        battery_standby=True,
+        battery_standby_status="stale",
+    ) == (None, "unavailable")
+
+
+def test_battery_standby_mapping_is_preserved_in_normalized_options() -> None:
+    options = normalise_options(
+        {CONF_BATTERY_STANDBY_ENTITY: "binary_sensor.fronius_battery_standby"}
+    )
+    assert options[CONF_BATTERY_STANDBY_ENTITY] == (
+        "binary_sensor.fronius_battery_standby"
+    )
 
 
 def test_legacy_battery_flow_toggle_is_discarded() -> None:
@@ -647,6 +686,67 @@ def test_goe_pv_data_is_withheld_when_battery_power_is_stale() -> None:
         "sensor_age_seconds": {"pv_power": 1, "battery_power": 61},
     }
     assert "battery is configured" in adapter._pv_telemetry_issue(data).lower()
+
+
+def test_goe_allows_verified_standby_zero_when_battery_power_is_stale() -> None:
+    coordinator = SimpleNamespace(
+        options={
+            "pv_power_entity": "sensor.pv_generation",
+            "battery_soc_entity": "sensor.battery_soc",
+            "battery_power_entity": "sensor.battery_power_helper",
+            CONF_BATTERY_STANDBY_ENTITY: "binary_sensor.fronius_battery_standby",
+        },
+        history=SimpleNamespace(),
+    )
+    adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+    data = {
+        "pv_power_w": 1000.0,
+        "battery_power_w": 0.0,
+        "battery_power_mode": "verified_standby_zero",
+        "battery_standby": True,
+        "battery_standby_age_seconds": 10.0,
+        "sensor_age_seconds": {"pv_power": 1.0, "battery_power": 869.0},
+    }
+
+    assert adapter._pv_telemetry_issue(data) is None
+
+    data["battery_standby_age_seconds"] = 61.0
+    assert "standby signal" in adapter._pv_telemetry_issue(data).lower()
+
+
+def test_goe_standby_zero_payload_sends_zero_battery_power() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        async_call = AsyncMock(return_value={"success": "true"})
+        hass = SimpleNamespace(
+            services=SimpleNamespace(async_call=async_call),
+            async_create_task=asyncio.create_task,
+        )
+        options = {
+            "pv_power_entity": "sensor.pv_generation",
+            CONF_BATTERY_STANDBY_ENTITY: "binary_sensor.fronius_battery_standby",
+        }
+        adapter = HEMSControlAdapter(
+            hass, SimpleNamespace(options=options, history=SimpleNamespace())
+        )
+        adapter._goe_config_entry_id = "goe-config-entry"
+        data = {
+            "grid_power_w": 1000.0,
+            "grid_power_source": "signed_grid_sensor",
+            "sensor_age_seconds": {"grid_power": 1.0, "pv_power": 1.0, "battery_power": 869.0},
+            "pv_power_w": 2400.0,
+            "battery_power_w": 0.0,
+            "battery_power_mode": "verified_standby_zero",
+            "battery_standby": True,
+            "battery_standby_age_seconds": 10.0,
+        }
+
+        adapter._schedule_pv_data(data, now)
+        await adapter._pv_task
+        sent = async_call.await_args.args[2]
+        assert sent["pakku"] == 0.0
+
+    asyncio.run(exercise())
 
 
 def test_goe_pv_feed_requires_and_records_explicit_acknowledgement() -> None:
