@@ -102,6 +102,7 @@ from .const import (
     MODE_ACTIVE,
     MODE_MONITOR,
     MODE_SHADOW,
+    migrate_operating_mode_options,
     ROLE_BATTERY_POWER,
     ROLE_EV_CHARGING_POWER,
     ROLE_GRID_EXPORT_POWER,
@@ -138,19 +139,11 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     # PV coordinates are optional persisted values: before the forecast step,
     # keep them absent so the form can fall back to Home Assistant's location.
     allowed_keys = set(DEFAULTS) | entity_keys | {CONF_LATITUDE, CONF_LONGITUDE}
-    legacy_control_enabled = options.get(CONF_AUTOMATIC_CONTROL_ENABLED, False)
-    if isinstance(legacy_control_enabled, str):
-        legacy_control_enabled = legacy_control_enabled.strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }
-
-    cleaned = {key: value for key, value in options.items() if key in allowed_keys}
+    migrated_options = migrate_operating_mode_options(options)
+    cleaned = {
+        key: value for key, value in migrated_options.items() if key in allowed_keys
+    }
     cleaned = {**DEFAULTS, **cleaned}
-    if legacy_control_enabled:
-        cleaned[CONF_MODE] = MODE_ACTIVE
     cleaned.pop(CONF_AUTOMATIC_CONTROL_ENABLED, None)
 
     numeric_specs = {
