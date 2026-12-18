@@ -59,7 +59,6 @@ from .const import (
     CONF_GRID_IMPORT_POWER_SIGN,
     CONF_GRID_LIMIT_KW,
     CONF_GRID_POWER_SIGN,
-    CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
     CONF_HOUSE_LOAD_INCLUDES_EV,
     CONF_IMPORT_ENERGY_PRICE,
     CONF_LATITUDE,
@@ -218,7 +217,6 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     for key in (
         CONF_AUTO_DISCOVERY,
         CONF_HOUSE_LOAD_INCLUDES_EV,
-        CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
         CONF_SHADOW_ECONOMICS_ENABLED,
         CONF_EV_SOLAR_OVERFLOW_ENABLED,
     ):
@@ -491,8 +489,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         if user_input is not None:
             self._options.update(user_input)
             mapped_roles = self._mapped_roles()
-            if ROLE_BATTERY_POWER not in mapped_roles:
-                self._options[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW] = False
             if ROLE_EV_CHARGING_POWER not in mapped_roles:
                 self._options[CONF_HOUSE_LOAD_INCLUDES_EV] = False
             self._options = normalise_options(self._options)
@@ -573,13 +569,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                             mode=selector.SelectSelectorMode.DROPDOWN,
                         )
                     ),
-                    probatio.Required(
-                        CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
-                        default=self._options.get(
-                            CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
-                            DEFAULTS[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW],
-                        ),
-                    ): selector.BooleanSelector(),
                     probatio.Required(
                         CONF_BATTERY_POWER_MAX_AGE_SECONDS,
                         default=self._options.get(
