@@ -383,23 +383,23 @@ def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
     """Summarise manual-trip readiness without implying device control."""
     data = coordinator.data or {}
     if not coordinator.entity_map.get(ROLE_EV_SOC):
-        return "vehicle_soc_not_mapped"
+        return "ID.4-Ladestand nicht zugeordnet"
 
     plan = coordinator.history.trip_plan
     now = dt_util.now()
     if isinstance(plan, dict):
         departure = dt_util.parse_datetime(str(plan.get("departure_at", "")))
         if departure is None:
-            return "invalid_manual_plan"
+            return "Ungültiger Fahrtplan"
         if dt_util.as_local(departure) <= now:
-            return "departure_passed"
+            return "Abfahrt bereits vorbei"
 
         sensor_ages = data.get("sensor_age_seconds") or {}
         soc_age = sensor_ages.get("ev_soc")
         if data.get("ev_soc_pct") is None or soc_age is None or soc_age > 1800:
-            return "waiting_for_vehicle_soc"
+            return "Warte auf aktuellen ID.4-Ladestand"
         if data.get("mode") != "active":
-            return "saved_active_mode_required"
+            return "Plan gespeichert – Active für Ladesteuerung erforderlich"
 
         ev_control = (data.get("control_status") or {}).get("ev") or {}
         planning_status = ev_control.get("planning_status")
@@ -408,25 +408,28 @@ def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
         if planning_status == "waiting_for_vehicle_soc":
             return planning_status
         if planning_status == "manual":
-            return "scheduled"
-        return "controller_waiting"
+            return "Fahrt geplant"
+        return "Ladesteuerung prüft Fahrplan"
+
+    if coordinator.history.trip_draft is None:
+        return "Keine manuelle Sonderfahrt geplant"
 
     if trip_draft_is_ready(coordinator.history):
         departure = trip_draft_departure(coordinator.history, now)
         if departure <= now:
-            return "departure_not_future"
+            return "Abfahrt muss in der Zukunft liegen"
         sensor_ages = data.get("sensor_age_seconds") or {}
         soc_age = sensor_ages.get("ev_soc")
         if data.get("ev_soc_pct") is None or soc_age is None or soc_age > 1800:
-            return "waiting_for_vehicle_soc"
+            return "Warte auf aktuellen ID.4-Ladestand"
         capacity = float(coordinator.options.get("ev_battery_capacity_kwh", 0) or 0)
         consumption = float(
             coordinator.options.get("ev_consumption_kwh_per_100km", 0) or 0
         )
         if capacity <= 0 or consumption <= 0:
-            return "configuration_error"
-        return "ready_to_schedule"
-    return "draft_incomplete"
+            return "Fahrzeugkonfiguration unvollständig"
+        return "Eingabe vollständig – bereit zum Planen"
+    return "Eingabe unvollständig"
 
 
 async def async_setup_entry(
