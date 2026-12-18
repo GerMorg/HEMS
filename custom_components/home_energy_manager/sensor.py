@@ -563,7 +563,12 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                     role_name: {
                         "entity_id": item.get("entity_id"),
                         "status": item.get("status"),
+                        "state": item.get("state"),
                         "age_seconds": item.get("age_seconds"),
+                        "max_age_seconds": item.get("max_age_seconds"),
+                        "measurement_status": item.get("measurement_status"),
+                        "effective_source": item.get("effective_source"),
+                        "effective_value_w": item.get("effective_value_w"),
                         "reason": item.get("reason"),
                     }
                     for role_name, item in diagnostics.items()
@@ -572,6 +577,12 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "goe_pv_telemetry": data.get("control_status", {}).get(
                     "goe_pv_telemetry", {}
                 ),
+                "battery_power_resolution": {
+                    "mode": data.get("battery_power_mode"),
+                    "effective_power_w": data.get("battery_power_w"),
+                    "standby_state": data.get("battery_standby"),
+                    "standby_age_seconds": data.get("battery_standby_age_seconds"),
+                },
                 "last_updated": data.get("updated_at"),
             }
 
