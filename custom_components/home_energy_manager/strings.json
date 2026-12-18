@@ -172,7 +172,7 @@
       },
       "control": {
         "title": "Automatische Steuerung – ID.4, go-e und Fronius",
-        "description": "Optionaler aktiver Betrieb. Standardmäßig deaktiviert. HEMS nutzt die vorhandenen go-e- und Fronius-Entitäten; es baut keine eigene Gerätekommunikation auf. go-e: Die Integration „go-eCharger APIv2“ muss den Dienst set_pv_data bereitstellen. Die EV-Verbindung muss als Binary-Sensor verfügbar sein. Fronius: Nur die Batterieleistungsgrenze wird verwendet – niemals die AC-Leistungsbegrenzung, Netzladung oder Mindestreserve. Für Fronius muss „Leistungsgrenzen zurücksetzen, wenn Home Assistant stoppt“ in der offiziellen Integration aktiviert sein. Die native Backupreserve bleibt unangetastet.",
+        "description": "Optionaler aktiver Betrieb, standardmäßig deaktiviert. HEMS nutzt die vorhandenen go-e- und offiziellen Fronius-Entitäten; es baut keine eigene Gerätekommunikation auf. go-e: Die Integration „go-eCharger APIv2“ muss set_pv_data bereitstellen; HEMS sendet die PV-/Netzdaten separat alle vier Sekunden, solange das Auto im ECO-Modus angeschlossen ist. Fronius: Nur die Batterie-Entladeleistungsgrenze wird verwendet. Die offizielle Fronius-Integration muss „Leistungsgrenzen zurücksetzen, wenn Home Assistant stoppt“ aktiviert haben; sie hält aktive Batteriegrenzen selbständig durch einen 15-Minuten-Heartbeat aktiv. HEMS verändert weder AC-Leistungsgrenze, Netzladung, native Mindestreserve noch Backupreserve.",
         "data": {
           "automatic_control_enabled": "Automatische Steuerung aktivieren",
           "ev_connected_entity": "Fahrzeug an Wallbox angeschlossen",
@@ -190,30 +190,34 @@
           "ev_max_charging_current_a": "Maximaler Ladestrom (A)",
           "ev_charging_phases": "Phasen für die sichere Leistungsberechnung",
           "ev_schedule_lead_hours": "Spätester Planungsvorlauf für Abfahrtsladung (Stunden)",
+          "ev_charging_efficiency_pct": "Ladewirkungsgrad Wallbox → Fahrzeug (%)",
+          "ev_solar_overflow_enabled": "Speicher vor erwartetem PV-Überschuss ins Auto entladen",
+          "ev_solar_overflow_max_soc_pct": "Maximaler Fahrzeug-Ladezustand für PV-Überschussaufnahme (%)",
           "battery_protect_soc_pct": "Batterie-Schutz-Ziel bei geringer PV-Prognose (SoC %)",
-          "battery_saver_discharge_pct": "Normale Entladeleistungsgrenze bei Energiemangel (%)",
-          "fronius_fallback_confirmed": "Ich habe den automatischen Fronius-Rückfall aktiviert"
+          "battery_saver_discharge_pct": "Normale Entladeleistungsgrenze bei Energiemangel (%)"
         },
         "data_description": {
-          "automatic_control_enabled": "Aktiviert die Stellgrößensteuerung. Ohne vollständige Zuordnung, frische Messwerte oder bestätigten Fronius-Rückfall bleibt der jeweilige Regelkreis gesperrt.",
-          "ev_connected_entity": "Binary-Sensor aus der go-e- oder Volkswagen-Integration, der EIN ist, sobald das Fahrzeug physisch angeschlossen ist. Ohne diesen Sensor ist keine automatische Abfahrtsplanung möglich.",
-          "goe_pv_surplus_switch_entity": "Ordnet den go-e-Schalter „Use PV surplus“ zu. HEMS aktiviert ihn im ECO-Betrieb und liefert die aktuellen Netz-, PV- und Batteriewerte über goecharger_api2.set_pv_data im 4-Sekunden-Takt.",
+          "automatic_control_enabled": "Aktiviert die Stellgrößensteuerung. Standardmäßig aus. Ohne vollständige Zuordnung, frische Messwerte oder aktivierte Fronius-Rückfallfunktion bleibt der jeweilige Regelkreis gesperrt.",
+          "ev_connected_entity": "Binary-Sensor aus go-e oder Volkswagen, der EIN ist, sobald das Fahrzeug physisch angeschlossen ist. Ohne diesen Sensor ist keine automatische Mobilitätsplanung möglich.",
+          "goe_pv_surplus_switch_entity": "Ordnet den go-e-Schalter „Use PV surplus“ zu. HEMS aktiviert ihn im ECO-Betrieb und sendet aktuelle signierte Netzleistung, PV-Leistung und Batteriefluss über goecharger_api2.set_pv_data alle vier Sekunden. Die Wallbox verwirft diese Daten nach fünf Sekunden.",
           "goe_charge_pause_switch_entity": "Ordnet den go-e-Schalter „Allow Charge Pause“ zu. Er wird aktiviert, damit die Wallbox bei fehlendem Überschuss pausieren darf.",
-          "goe_logic_mode_entity": "Ordnet den go-e-Logikmodus zu. HEMS verwendet ECO (4) für Überschussladen und Automatic Stop (5) nur bei einer erkannten oder manuell geplanten Abfahrt.",
-          "goe_energy_target_entity": "Ordnet den go-e-Parameter ate zu. Er erhält die noch benötigte Energie in Wh für den Automatic-Stop-Modus.",
-          "goe_stop_time_entity": "Ordnet den go-e-Parameter att zu. Er erhält die geplante Abfahrtszeit als Sekunden seit lokaler Mitternacht.",
-          "goe_current_limit_entity": "Ordnet den go-e-Ladestrom amp zu. Im zeitgesteuerten Nachladen begrenzt HEMS den Strom anhand des verbleibenden 15-Minuten-Netzleistungsspielraums. Die konfigurierte Phasenzahl wird konservativ berücksichtigt.",
-          "fronius_discharge_limit_entity": "Ordnet ausschließlich „Battery discharge power limit“ zu. HEMS begrenzt die normale Entladung bei schwacher PV-Prognose, gibt die Entladeleistung bei drohender Netzspitze aber wieder frei. AC power limit ist ausdrücklich nicht geeignet.",
-          "fronius_discharge_limit_switch_entity": "Ordnet „Battery discharge power limiting“ zu. HEMS speichert den ursprünglichen Wert und Zustand und stellt beides beim Beenden der Steuerung wieder her.",
-          "ev_battery_capacity_kwh": "Bitte den nutzbaren Wert passend zur konkreten ID.4-Batterie eintragen. 0 deaktiviert die kWh-basierte Abfahrtsplanung; PV-Überschussladen bleibt verfügbar.",
-          "ev_consumption_kwh_per_100km": "Wird für manuell eingetragene Fahrten und als Startwert für die Lernfunktion verwendet. Der Wert kann später anhand der realen SoC-Verläufe verbessert werden.",
-          "ev_target_soc_buffer_pct": "Zusätzlicher Puffer über dem aus den üblichen Fahrten oder einer manuell geplanten Strecke berechneten Bedarf.",
-          "ev_max_charging_current_a": "Absolute HEMS-Obergrenze. Sie darf die hardwareseitige go-e-Konfiguration und die Fahrzeuggrenzen nicht überschreiten.",
-          "ev_charging_phases": "Für die Netzleistungsberechnung. 3 Phasen ist konservativ, wenn die Wallbox automatisch zwischen ein- und dreiphasigem Laden wechselt.",
-          "ev_schedule_lead_hours": "Innerhalb dieses Zeitfensters wechselt HEMS bei Bedarf von reinem PV-Überschussladen in den go-e Automatic-Stop-Modus, damit das Fahrzeug rechtzeitig ausreichend geladen ist.",
-          "battery_protect_soc_pct": "Wenn die PV-Prognose den erwarteten Haushaltsbedarf nicht deckt, schont HEMS die Batterie unterhalb dieses SoC-Ziels durch eine niedrigere Entladeleistungsgrenze. Die native Mindestreserve bleibt unangetastet.",
-          "battery_saver_discharge_pct": "Maximal erlaubte normale Entladeleistung bei erwarteter Energieknappheit. Bei drohender 15-Minuten-Netzspitze wird die Begrenzung aufgehoben, sofern die Messwerte gültig sind.",
-          "fronius_fallback_confirmed": "Die offizielle Fronius-Integration muss unter ihrer Konfiguration „Leistungsgrenzen zurücksetzen, wenn Home Assistant stoppt“ aktiviert haben. HEMS prüft diese Einstellung zusätzlich anhand des Fronius-Konfigurationseintrags und steuert andernfalls nicht."
+          "goe_logic_mode_entity": "Ordnet den go-e-Logikmodus zu. ECO (4) ist der Standard für PV-Überschuss. Automatic Stop (5) wird nur für eine ausreichend belegte Abfahrts- oder PV-Überschussplanung verwendet.",
+          "goe_energy_target_entity": "Ordnet den go-e-Parameter ate zu. Er erhält die noch erforderliche AC-Ladeenergie in Wh einschließlich des konfigurierten Ladeverlusts.",
+          "goe_stop_time_entity": "Ordnet den go-e-Parameter att zu. Er erhält die lokale Deadline als Sekunden seit Mitternacht.",
+          "goe_current_limit_entity": "Ordnet den go-e-Ladestrom amp zu. HEMS begrenzt zeitgesteuertes Laden anhand des signierten, zeitgewichteten 15-Minuten-Netzmittels, der aktuellen EV-Leistung und der Sicherheitsmarge.",
+          "fronius_discharge_limit_entity": "Ordnet ausschließlich „Battery discharge power limit“ zu. HEMS reduziert normale Entladung, wenn die PV-Prognose schwach und der Speicher unter dem Schutz-Ziel ist. Bei einer drohenden Netzspitze oder geplanter Speicher-zu-Auto-Verschiebung wird die Entladung freigegeben. Die AC-Leistungsbegrenzung ist ausdrücklich ungeeignet.",
+          "fronius_discharge_limit_switch_entity": "Ordnet „Battery discharge power limiting“ zu. HEMS speichert ursprünglichen Wert und Zustand und stellt beides beim Deaktivieren oder Entladen der Integration wieder her. Die offizielle Fronius-Integration muss ihren 15-Minuten-Heartbeat mit automatischem Rückfall aktiviert haben.",
+          "ev_battery_capacity_kwh": "Nutzbare Kapazität der konkreten ID.4-Batterie eintragen. 0 deaktiviert kWh-basierte Ladeplanung. Die tatsächliche Variante muss bestätigt werden.",
+          "ev_consumption_kwh_per_100km": "Startwert für manuelle Streckenplanung. Der Lernalgorithmus verbessert die Schätzung später anhand der realen SoC-Abnahme zwischen Abstecken und erneutem Anstecken.",
+          "ev_target_soc_buffer_pct": "Zusätzlicher SoC-Puffer über den aus üblichen Fahrten oder einer manuell geplanten Strecke berechneten Bedarf.",
+          "ev_max_charging_current_a": "Absolute HEMS-Obergrenze. Sie darf weder die go-e-Hardwarekonfiguration noch die Fahrzeuggrenzen überschreiten.",
+          "ev_charging_phases": "Für die Umrechnung von Netzspielraum in Ladestrom. Bei automatischer Phasenumschaltung ist 3-phasig die konservativere Berechnungsannahme.",
+          "ev_schedule_lead_hours": "Innerhalb dieses Fensters wechselt HEMS bei Bedarf vom reinen PV-Überschussladen in go-e Automatic Stop, damit das Auto rechtzeitig fertig wird.",
+          "ev_charging_efficiency_pct": "Wandelt benötigte Batterieenergie in die AC-Energiemenge um, die der go-e-Zähler für Automatic Stop benötigt. 90 % ist ein Startwert, kein Messwert.",
+          "ev_solar_overflow_enabled": "Wenn der konservative PV-Forecast einen Speicher-Voll-Lauf und anschließende Einspeisung vorhersagt, nutzt HEMS bei angestecktem Auto einen Teil der vorhandenen Speicherenergie vorab zum Laden des Fahrzeugs. Es wird nur oberhalb der konfigurierten Batterie-Schutzreserve geplant; Netzladung wird nicht erzwungen. Die Umsetzung muss im laufenden Betrieb anhand Batteriefluss und Netzbezug validiert werden.",
+          "ev_solar_overflow_max_soc_pct": "Begrenzt die zusätzliche Ladung zur Aufnahme erwarteten PV-Überschusses. Manuell geplante Fahrten haben Vorrang. Ein niedrigerer Wert schont die Fahrzeugbatterie.",
+          "battery_protect_soc_pct": "Wenn die konservative PV-Prognose den erwarteten Haushaltsbedarf nicht deckt, reduziert HEMS unterhalb dieses SoC-Ziels die normale Batterieentladung. Die native Mindestreserve und Backupreserve bleiben unangetastet.",
+          "battery_saver_discharge_pct": "Maximal erlaubte normale Entladeleistung bei prognostizierter Energieknappheit. Bei drohender Netzspitze wird die Begrenzung aufgehoben, sofern die Messwerte gültig sind."
         }
       }
     }
