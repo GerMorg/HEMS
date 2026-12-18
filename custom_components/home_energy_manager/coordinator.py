@@ -32,7 +32,6 @@ from .const import (
     CONF_GRID_IMPORT_POWER_SIGN,
     CONF_GRID_LIMIT_KW,
     CONF_GRID_POWER_SIGN,
-    CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
     CONF_HOUSE_LOAD_INCLUDES_EV,
     CONF_IMPORT_ENERGY_PRICE,
     CONF_MAX_POWER_SANITY_KW,
@@ -641,12 +640,14 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         )
         pv_power_w = normalized.get(ROLE_PV_POWER)
 
+        # A Fronius hybrid-system PV channel is generator production, not
+        # total inverter AC output. When a battery is configured, its signed
+        # power must always be included in the balance; an optional checkbox
+        # here would permit a silently wrong household-load measurement.
         include_battery_flow = bool(
-            self.options.get(
-                CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW,
-                DEFAULTS[CONF_HOUSE_LOAD_INCLUDE_BATTERY_FLOW],
-            )
-        ) and bool(self.entity_map.get(ROLE_BATTERY_POWER))
+            self.entity_map.get(ROLE_BATTERY_SOC)
+            or self.entity_map.get(ROLE_BATTERY_POWER)
+        )
         house_load_w = derive_house_load_power_w(
             inverter_power_w=pv_power_w,
             grid_import_power_w=grid_import_w,
@@ -666,12 +667,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "entity_id": None,
             "status": house_load_status,
             "calculation": (
-                "inverter_power + grid_import - grid_export - signed_battery_power"
+                "pv_generation + grid_import - grid_export - signed_battery_power"
                 if include_battery_flow
-                else "inverter_power + grid_import - grid_export"
+                else "pv_generation + grid_import - grid_export"
             ),
             "inputs": {
-                "inverter_power_entity": self.entity_map.get(ROLE_PV_POWER),
+                "pv_generation_entity": self.entity_map.get(ROLE_PV_POWER),
                 "grid_import_entity": (
                     self.entity_map.get(ROLE_GRID_IMPORT_POWER)
                     or self.entity_map.get(ROLE_GRID_POWER)
@@ -710,7 +711,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "ev_soc_pct": ev_soc,
                     "ev_connected": ev_connected,
                     "battery_soc_pct": battery_soc,
-                    "normalization_version": 3,
+                    "normalization_version": 4,
                 }
             )
             self._last_learning_sample = now.timestamp()
@@ -771,12 +772,13 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 intervals_for_month.append({**interval, "month_key": month_key})
         peak = monthly_peak_kw(intervals_for_month, month_key)
 
-        # Earlier releases stored samples with a mapped/signed household-load
-        # source. Do not mix those observations with the new energy-balance model.
+        # Earlier releases allowed total inverter AC output and an optional
+        # battery-flow correction. Do not mix those samples with the PV-generator
+        # balance used from normalization version 4 onward.
         clean_samples = [
             sample
             for sample in self.history.samples
-            if sample.get("normalization_version") == 3
+            if sample.get("normalization_version") == 4
         ]
         latest_total_load_age_seconds = _latest_total_load_sample_age_seconds(
             clean_samples,
