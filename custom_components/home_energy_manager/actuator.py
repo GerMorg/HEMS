@@ -44,7 +44,6 @@ from .const import (
 )
 from .hem_core.control import (
     normalize_number_setpoint,
-    plan_ev_charge,
     plan_ev_charge_with_phase_control,
     plan_solar_overflow_absorption,
     recommend_battery_discharge_limit,
@@ -812,9 +811,11 @@ class HEMSControlAdapter:
                 ),
                 (fup_id, False),
                 (acp_id, True),
-                *((phase_mode_id, schedule["phase_mode"]),)
-                if phase_mode_id and schedule.get("phase_mode") is not None
-                else (),
+                *(
+                    ((phase_mode_id, schedule["phase_mode"]),)
+                    if phase_mode_id and schedule.get("phase_mode") is not None
+                    else ()
+                ),
                 (lmo_id, "5"),
             )
             for entity_id, value in commands:
@@ -840,7 +841,7 @@ class HEMSControlAdapter:
                 roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
             )
             commands = (
-                *((phase_mode_id, "0"),) if phase_mode_id else (),
+                *(((phase_mode_id, "0"),) if phase_mode_id else ()),
                 (lmo_id, "4"),
                 (fup_id, True),
                 (acp_id, True),
