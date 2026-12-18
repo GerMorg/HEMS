@@ -99,7 +99,6 @@ from .const import (
     GRID_SIGN_POSITIVE_IMPORT,
     HOUSE_LOAD_SIGN_NEGATIVE,
     HOUSE_LOAD_SIGN_POSITIVE,
-    migrate_operating_mode_options,
     MODE_ACTIVE,
     MODE_MONITOR,
     MODE_SHADOW,
@@ -108,6 +107,7 @@ from .const import (
     ROLE_GRID_EXPORT_POWER,
     ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
+    migrate_operating_mode_options,
 )
 from .discovery import discover_entities
 from .hem_core.calendar_features import AUSTRIAN_STATES
