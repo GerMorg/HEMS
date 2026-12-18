@@ -118,8 +118,14 @@ _LOGGER = logging.getLogger(__name__)
 def _entity_option_label(hass, entity_id: str) -> str:
     """Return a readable entity name together with its exact entity_id."""
     state = hass.states.get(entity_id)
-    friendly_name = state.attributes.get("friendly_name") if state is not None else None
-    if isinstance(friendly_name, str) and friendly_name.strip() and friendly_name != entity_id:
+    friendly_name = (
+        state.attributes.get("friendly_name") if state is not None else None
+    )
+    if (
+        isinstance(friendly_name, str)
+        and friendly_name.strip()
+        and friendly_name != entity_id
+    ):
         return f"{friendly_name.strip()} ({entity_id})"
     return entity_id
 
@@ -134,7 +140,12 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     allowed_keys = set(DEFAULTS) | entity_keys | {CONF_LATITUDE, CONF_LONGITUDE}
     legacy_control_enabled = options.get(CONF_AUTOMATIC_CONTROL_ENABLED, False)
     if isinstance(legacy_control_enabled, str):
-        legacy_control_enabled = legacy_control_enabled.strip().lower() in {"1", "true", "yes", "on"}
+        legacy_control_enabled = legacy_control_enabled.strip().lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
 
     cleaned = {key: value for key, value in options.items() if key in allowed_keys}
     cleaned = {**DEFAULTS, **cleaned}
@@ -1089,7 +1100,8 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             }
         )
         control_entity_summary = "; ".join(
-            f"{key.removesuffix('_entity')}: {_entity_option_label(self.hass, self._options[key])}"
+            f"{key.removesuffix('_entity')}: "
+            f"{_entity_option_label(self.hass, self._options[key])}"
             for key in CONTROL_ENTITY_KEYS
             if self._options.get(key)
         ) or "none"
