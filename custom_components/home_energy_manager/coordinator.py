@@ -17,6 +17,7 @@ from .const import (
     BATTERY_SIGN_NEGATIVE_CHARGING,
     CONF_AUSTRIAN_STATE,
     CONF_AUTO_DISCOVERY,
+    CONF_AUTOMATIC_CONTROL_ENABLED,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_CHARGE,
     CONF_BATTERY_MAX_DISCHARGE,
@@ -53,6 +54,7 @@ from .const import (
     MAX_STALE_ENERGY_SECONDS,
     MODE_ACTIVE,
     MODE_SHADOW,
+    migrate_operating_mode_options,
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
@@ -297,7 +299,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             update_interval=timedelta(seconds=UPDATE_INTERVAL_SECONDS),
         )
         self.entry = entry
-        self.options = {**DEFAULTS, **dict(entry.options)}
+        migrated_options = migrate_operating_mode_options(dict(entry.options))
+        self.options = {**DEFAULTS, **migrated_options}
         if self.options.get(CONF_AUSTRIAN_STATE) == "unknown":
             self.options[CONF_AUSTRIAN_STATE] = DEFAULTS[CONF_AUSTRIAN_STATE]
         self.history = EnergyHistory(hass, entry.entry_id)
