@@ -805,7 +805,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         learning_profiles = [
             profile
             for profile in self.history.load_profiles
-            if profile.get("normalization_version") == 3
+            if profile.get("normalization_version") == 4
         ]
         if not learning_profiles:
             # Upgrade fallback: use retained raw observations until compact
