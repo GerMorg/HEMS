@@ -7,7 +7,13 @@ from homeassistant.const import Platform
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
 VERSION = "0.6.7"
-PLATFORMS = (\n    Platform.SENSOR,\n    Platform.SELECT,\n    Platform.BUTTON,\n    Platform.DATETIME,\n    Platform.NUMBER,\n)
+PLATFORMS = (
+    Platform.SENSOR,
+    Platform.SELECT,
+    Platform.BUTTON,
+    Platform.DATETIME,
+    Platform.NUMBER,
+)
 
 CONF_NAME = "name"
 CONF_MODE = "mode"
