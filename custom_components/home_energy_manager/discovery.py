@@ -140,6 +140,37 @@ def _score(role: str, state: State) -> int:
     return 0
 
 
+def pv_power_source_issue(hass: HomeAssistant, entity_id: str | None) -> str | None:
+    """Reject known hybrid-inverter total-AC channels as PV generation."""
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    friendly_name = (
+        str(state.attributes.get("friendly_name", ""))
+        if state is not None
+        else ""
+    )
+    haystack = f"{entity_id} {friendly_name}".lower().replace("-", "_")
+    is_ac_output = bool(
+        re.search(
+            r"(?:power[_\s]*ac|ac[_\s]*(?:output[_\s]*)?power|inverter[_\s]*output)",
+            haystack,
+        )
+    )
+    is_explicit_pv_generation = bool(
+        re.search(
+            r"(?:photovoltaics?|pv[_\s]*(?:ac[_\s]*)?(?:power|production|generation)|solar[_\s]*(?:power|production|generation)|generator)",
+            haystack,
+        )
+    )
+    is_hybrid_inverter = bool(
+        re.search(r"(?:fronius|solarnet|inverter|wechselrichter)", haystack)
+    )
+    if is_hybrid_inverter and is_ac_output and not is_explicit_pv_generation:
+        return "wrong_measurement_semantics"
+    return None
+
+
 def discover_entities(hass: HomeAssistant) -> dict[str, str]:
     """Return one highest-confidence candidate for each supported role."""
     states: Iterable[State] = hass.states.async_all()
