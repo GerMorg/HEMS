@@ -162,17 +162,17 @@
           "import_energy_price_eur_kwh": "Enter the supplier's variable energy price in €/kWh. Include variable supplier components; do not include fixed monthly charges. This release holds the price constant across the 24-hour horizon.",
           "export_compensation_eur_kwh": "Enter the net remuneration for each exported kWh. This release holds the rate constant across the 24-hour horizon.",
           "variable_grid_fee_eur_kwh": "Optional variable network charges and taxes per imported kWh not already included in the import price. Leave at 0 if the import price already includes all variable components.",
-          "battery_capacity_kwh": "Usable energy capacity, not nominal nameplate capacity. Keep at 0 until confirmed from the installed battery data.",
+          "battery_capacity_kwh": "Usable battery capacity. Also used for forecast-based battery-to-EV shifting; not nominal nameplate capacity.",
           "battery_max_charge_kw": "Maximum AC-side charging power HEMS may assume for planning. Use the lower of the inverter and battery limits. This is not a control limit.",
-          "battery_max_discharge_kw": "Maximum AC-side discharging power HEMS may assume for planning. Use the lower of the inverter and battery limits. This is not a control limit.",
-          "battery_reserve_soc_pct": "HEMS soft planning reserve only. It does not read or change the native Fronius backup reserve. Set at or below the actual reserve you want to protect.",
+          "battery_max_discharge_kw": "Maximum permitted AC-side discharge power. Used as a conservative cap for battery-to-EV shifting. Enter only the actual permitted limit for the Fronius/Reserva system. This is not a direct Fronius control setpoint.",
+          "battery_reserve_soc_pct": "HEMS planning reserve. Battery-to-EV shifting uses the higher of this reserve and the battery protection target. The native Fronius minimum and backup reserves are not changed.",
           "battery_round_trip_efficiency_pct": "Round-trip energy efficiency. HEMS splits this evenly between charging and discharging. Check the actual system specification if available.",
           "battery_wear_cost_eur_kwh": "Estimated battery degradation cost per kWh of battery-side throughput. The default 0.05 €/kWh is only a placeholder; replace it with an estimate based on battery purchase/replacement cost and warranted throughput."
         }
       },
       "control": {
         "title": "Automatic control – ID.4, go-e and Fronius",
-        "description": "Optional active operation, disabled by default. HEMS uses existing go-e and official Fronius entities; it does not implement a separate device protocol. go-e: the “go-eCharger APIv2” integration must provide set_pv_data; HEMS sends PV/grid data separately every four seconds while the connected vehicle is in ECO mode. Fronius: only the battery discharge power limit is used. Enable “Revert power and battery limits if Home Assistant stops” in the official Fronius integration; it maintains active battery limits itself with a 15-minute heartbeat. HEMS does not change the AC power limit, grid charging, native minimum SoC reserve or backup reserve.",
+        "description": "Optional active operation, disabled by default. HEMS uses existing go-e and official Fronius entities; it does not implement a separate device protocol. go-e: the “go-eCharger APIv2” integration must provide set_pv_data; HEMS sends PV/grid data separately every four seconds while the connected vehicle is in ECO mode. Fronius: only the battery discharge power limit is used. Enable “Revert power and battery limits if Home Assistant stops” in the official Fronius integration; it maintains active battery limits itself with a 15-minute heartbeat. HEMS does not change the AC power limit, grid charging, native minimum SoC reserve or backup reserve. Battery-to-EV shifting also requires the usable Reserva capacity and actual maximum discharge power to be configured in the battery model. The economic planner itself may remain disabled.",
         "data": {
           "automatic_control_enabled": "Enable automatic control",
           "ev_connected_entity": "Vehicle connected to wallbox",
