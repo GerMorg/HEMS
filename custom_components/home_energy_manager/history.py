@@ -226,6 +226,11 @@ class EnergyHistory:
         """Forget restored setpoints after the controller is disabled."""
         self.control_baselines.clear()
 
+    def remove_control_baselines(self, roles: set[str]) -> None:
+        """Forget only the baselines that were successfully restored."""
+        for role in roles:
+            self.control_baselines.pop(role, None)
+
     def set_trip_plan(self, plan: dict[str, Any]) -> None:
         """Persist the next exceptional journey plan."""
         self.trip_plan = dict(plan)
