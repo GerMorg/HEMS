@@ -138,3 +138,80 @@ def test_ev_requires_fresh_quarter_hour_projection_for_scheduled_charge() -> Non
     )
     assert result["mode"] == "eco"
     assert "Fresh" in result["reason"]
+
+
+def test_solar_overflow_plan_only_uses_energy_above_reserve() -> None:
+    from custom_components.home_energy_manager.hem_core.control import (
+        plan_solar_overflow_absorption,
+    )
+
+    start = datetime(2026, 12, 18, 8, 0, tzinfo=UTC)
+    pv_profile = [
+        {
+            "datetime": (start + timedelta(minutes=15 * index)).isoformat(),
+            "watts": 5000,
+            "p10": 4000,
+        }
+        for index in range(96)
+    ]
+    load_profile = [
+        {
+            "datetime": (start + timedelta(minutes=15 * index)).isoformat(),
+            "watts": 500,
+            "p90_w": 600,
+        }
+        for index in range(96)
+    ]
+
+    result = plan_solar_overflow_absorption(
+        pv_profile=pv_profile,
+        load_profile=load_profile,
+        battery_soc_pct=90,
+        battery_capacity_kwh=10,
+        battery_reserve_soc_pct=55,
+        ev_soc_pct=40,
+        ev_battery_capacity_kwh=77,
+        ev_charging_efficiency_pct=90,
+        ev_max_target_soc_pct=90,
+    )
+
+    assert result["status"] == "shift_available"
+    assert result["shift_kwh"] <= 3.5
+    expected_soc_increase = result["shift_kwh"] * 0.9 / 77 * 100
+    assert result["target_soc_pct"] == round(40 + expected_soc_increase, 1)
+    assert result["deadline_at"] == (start + timedelta(minutes=15)).isoformat()
+
+
+def test_solar_overflow_plan_refuses_to_cross_the_battery_protection_reserve() -> None:
+    from custom_components.home_energy_manager.hem_core.control import (
+        plan_solar_overflow_absorption,
+    )
+
+    start = datetime(2026, 12, 18, 8, 0, tzinfo=UTC)
+    pv_profile = [
+        {
+            "datetime": (start + timedelta(minutes=15 * index)).isoformat(),
+            "watts": 5000,
+            "p10": 4000,
+        }
+        for index in range(96)
+    ]
+    load_profile = [
+        {
+            "datetime": (start + timedelta(minutes=15 * index)).isoformat(),
+            "watts": 500,
+            "p90_w": 600,
+        }
+        for index in range(96)
+    ]
+    result = plan_solar_overflow_absorption(
+        pv_profile=pv_profile,
+        load_profile=load_profile,
+        battery_soc_pct=50,
+        battery_capacity_kwh=10,
+        battery_reserve_soc_pct=55,
+        ev_soc_pct=40,
+        ev_battery_capacity_kwh=77,
+    )
+    assert result["status"] == "no_flexible_capacity"
+    assert result["shift_kwh"] == 0
