@@ -1,5 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from custom_components.home_energy_manager.hem_core.mobility import (
     infer_next_trip_plan,
     manual_trip_target_soc,
@@ -77,14 +79,32 @@ def test_manual_distance_converts_to_bounded_target_soc() -> None:
         consumption_kwh_per_100km=20,
         buffer_pct=5,
     )
-    assert target == 92.9
+    assert target == 82.9
     assert manual_trip_target_soc(
         current_soc_pct=60,
         distance_km=300,
         battery_capacity_kwh=77,
         consumption_kwh_per_100km=20,
         buffer_pct=5,
-    ) == 100
+    ) == 82.9
+    assert manual_trip_target_soc(
+        current_soc_pct=90,
+        distance_km=100,
+        battery_capacity_kwh=77,
+        consumption_kwh_per_100km=20,
+        buffer_pct=5,
+    ) == 90
+
+
+def test_manual_distance_rejects_journey_beyond_full_battery_range() -> None:
+    with pytest.raises(ValueError, match="full-battery range"):
+        manual_trip_target_soc(
+            current_soc_pct=20,
+            distance_km=2000,
+            battery_capacity_kwh=52,
+            consumption_kwh_per_100km=40,
+            buffer_pct=5,
+        )
 
 
 def test_charge_energy_requires_a_valid_capacity_and_bounds_target() -> None:

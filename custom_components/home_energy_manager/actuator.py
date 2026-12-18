@@ -569,14 +569,72 @@ class HEMSControlAdapter:
                 departure = datetime.fromisoformat(
                     str(manual["departure_at"]).replace("Z", "+00:00")
                 )
-                target = float(manual["target_soc_pct"])
+                distance_km = float(manual["distance_km"])
             except (KeyError, TypeError, ValueError, OverflowError):
                 self.history.clear_trip_plan()
             else:
-                if departure.tzinfo is not None and departure > now and 0 <= target <= 100:
+                if departure.tzinfo is not None and departure > now:
+                    if ev_soc is None:
+                        return {
+                            "status": "waiting_for_vehicle_soc",
+                            "departure_at": departure,
+                            "distance_km": distance_km,
+                            "target_soc_pct": None,
+                            "source": "manual_trip",
+                            "reason": (
+                                "The planned trip is saved, but the ID.4 SoC "
+                                "measurement is missing or older than 30 minutes."
+                            ),
+                        }
+                    try:
+                        target = manual_trip_target_soc(
+                            current_soc_pct=float(ev_soc),
+                            distance_km=distance_km,
+                            battery_capacity_kwh=float(
+                                self._option(
+                                    CONF_EV_BATTERY_CAPACITY_KWH,
+                                    DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
+                                )
+                            ),
+                            consumption_kwh_per_100km=float(
+                                self._option(
+                                    CONF_EV_CONSUMPTION_KWH_PER_100KM,
+                                    DEFAULTS[CONF_EV_CONSUMPTION_KWH_PER_100KM],
+                                )
+                            ),
+                            buffer_pct=float(
+                                self._option(
+                                    CONF_EV_TARGET_SOC_BUFFER_PCT,
+                                    DEFAULTS[CONF_EV_TARGET_SOC_BUFFER_PCT],
+                                )
+                            ),
+                        )
+                    except (ValueError, TypeError, OverflowError) as err:
+                        reason = str(err)
+                        status = (
+                            "configuration_error"
+                            if "capacity" in reason.lower()
+                            or "consumption" in reason.lower()
+                            else "range_insufficient"
+                        )
+                        return {
+                            "status": status,
+                            "departure_at": departure,
+                            "distance_km": distance_km,
+                            # A journey beyond estimated full-charge range must
+                            # not be treated as ready. Still prepare 100% where
+                            # the configuration is valid, while surfacing the
+                            # explicit range warning to the user.
+                            "target_soc_pct": (
+                                100.0 if status == "range_insufficient" else None
+                            ),
+                            "source": "manual_trip",
+                            "reason": reason,
+                        }
                     return {
                         "status": "manual",
                         "departure_at": departure,
+                        "distance_km": distance_km,
                         "target_soc_pct": target,
                         "source": "manual_trip",
                     }
@@ -606,10 +664,24 @@ class HEMSControlAdapter:
             return {"status": "warming_up"}
         if departure.tzinfo is None:
             return {"status": "warming_up"}
+        required_target = ev_soc + delta + buffer
+        if required_target > 100:
+            return {
+                **learned,
+                "status": "range_insufficient",
+                "departure_at": departure,
+                "target_soc_pct": 100.0,
+                "source": "mobility_history",
+                "reason": (
+                    "The learned trip plus its safety buffer exceeds the "
+                    "available battery even at 100 percent SoC. HEMS will "
+                    "prepare the maximum charge but cannot mark the vehicle ready."
+                ),
+            }
         return {
             **learned,
             "departure_at": departure,
-            "target_soc_pct": round(min(100.0, ev_soc + delta + buffer), 1),
+            "target_soc_pct": round(max(ev_soc, required_target), 1),
             "source": "mobility_history",
         }
 
@@ -1043,7 +1115,12 @@ class HEMSControlAdapter:
                 departure.isoformat() if departure is not None else trip.get("departure_at")
             ),
             "target_soc_pct": target_soc,
-            "reason": schedule.get("reason"),
+            "reason": trip.get("reason") or schedule.get("reason"),
+            "planning_status": trip.get("status"),
+            "departure_support": trip.get("departure_support", 0),
+            "completed_trip_support": trip.get("completed_trip_support", 0),
+            "minimum_trip_support": trip.get("minimum_support", 3),
+            "distance_km": trip.get("distance_km"),
             "required_energy_wh": schedule.get("energy_wh"),
             "scheduled_current_a": schedule.get("current_a"),
             "charging_phases": schedule.get("phases"),
