@@ -454,6 +454,7 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "source_age_seconds": diagnostic.get("age_seconds"),
                 "maximum_age_seconds": diagnostic.get("max_age_seconds"),
                 "sign_convention": diagnostic.get("sign_convention"),
+                "diagnostic_reason": diagnostic.get("reason"),
             }
             if role == ROLE_PV_POWER:
                 attributes["measurement_semantics"] = (
@@ -563,6 +564,7 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                         "entity_id": item.get("entity_id"),
                         "status": item.get("status"),
                         "age_seconds": item.get("age_seconds"),
+                        "reason": item.get("reason"),
                     }
                     for role_name, item in diagnostics.items()
                 },
