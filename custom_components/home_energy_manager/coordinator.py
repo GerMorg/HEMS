@@ -51,6 +51,7 @@ from .const import (
     HOUSE_LOAD_SIGN_NEGATIVE,
     LEARNING_SAMPLE_SECONDS,
     MAX_STALE_ENERGY_SECONDS,
+    MODE_ACTIVE,
     MODE_SHADOW,
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
@@ -960,7 +961,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 "status": "disabled",
                 "reason": "Enable 24-hour Shadow economics in the HEMS options.",
             }
-        elif mode != MODE_SHADOW:
+        elif mode not in {MODE_SHADOW, MODE_ACTIVE}:
             self._shadow_dispatch_plan = {
                 "status": "monitor_only",
                 "reason": (
@@ -1074,7 +1075,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 battery_soc_pct=battery_soc,
                 projected_quarter_import_kw=projected_quarter_import_kw,
             )
-            if mode == MODE_SHADOW
+            if mode in {MODE_SHADOW, MODE_ACTIVE}
             else {
                 "action": "monitor_only",
                 "reason": "Monitor mode collects data without calculating recommendations.",
@@ -1111,7 +1112,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
 
         optimizer_status = (
             "monitor_only"
-            if mode != MODE_SHADOW
+            if mode not in {MODE_SHADOW, MODE_ACTIVE}
             else (
                 "waiting_for_valid_grid_sensor"
                 if grid_import_w is None
