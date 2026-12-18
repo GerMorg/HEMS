@@ -109,7 +109,7 @@ def infer_next_trip_plan(
         matching = [
             stamp.astimezone(zone)
             for stamp, _ in departures
-            if ("weekday" if _is_weekday(stamp.astimezone(zone).date()) == "weekday" else "weekend") == group
+            if ("weekday" if _is_weekday(stamp.astimezone(zone).date()) else "weekend") == group
         ]
         if len(matching) < minimum_support:
             continue
