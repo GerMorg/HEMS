@@ -229,6 +229,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
         assert {
             "power_sensor_max_age_seconds",
             "battery_power_max_age_seconds",
+            "battery_standby_entity",
             "soc_sensor_max_age_seconds",
             "forecast_sensor_max_age_seconds",
             "max_power_sanity_kw",
