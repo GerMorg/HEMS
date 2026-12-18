@@ -447,7 +447,7 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                     "data_status": diagnostic.get("status", "waiting_for_inputs"),
                     "base_load_w": data.get("house_base_load_power_w"),
                 }
-            return {
+            attributes = {
                 "source_entity": diagnostic.get("entity_id"),
                 "data_status": diagnostic.get("status", "unmapped"),
                 "source_unit": diagnostic.get("unit"),
@@ -455,6 +455,12 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "maximum_age_seconds": diagnostic.get("max_age_seconds"),
                 "sign_convention": diagnostic.get("sign_convention"),
             }
+            if role == ROLE_PV_POWER:
+                attributes["measurement_semantics"] = (
+                    "PV generator production only. For Fronius GEN24 use "
+                    "SolarNet Power photovoltaics, not total inverter AC power."
+                )
+            return attributes
 
         if key == "pv_forecast_status":
             return {
@@ -561,6 +567,9 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                     for role_name, item in diagnostics.items()
                 },
                 "automatic_control": data.get("control_status", {}),
+                "goe_pv_telemetry": data.get("control_status", {}).get(
+                    "goe_pv_telemetry", {}
+                ),
                 "last_updated": data.get("updated_at"),
             }
 
