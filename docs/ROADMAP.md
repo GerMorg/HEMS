@@ -56,7 +56,7 @@
 - [x] Validate every numeric setpoint against the current Home Assistant min/max/step and every select option against the entity's advertised options.
 - [x] Restore captured setpoints through the same live capability validation used for normal writes.
 - [x] Add regression coverage for overnight deadlines, longer charge duration, minimum current, stepped current values and invalid number ranges.
-- [ ] Verify on the installed go-e firmware that Automatic Stop interprets an earlier time-of-day as the next local-day departure; confirm the target energy and stop-time read-back.
+- [ ] Verify on the installed go-e firmware that Automatic Stop interprets an earlier time-of-day as the next local-day departure; confirm target energy, stop-time read-back and wallbox clock/timezone/DST alignment with Home Assistant.
 - [ ] Hardware-test current changes when mca/ama, a 16 A adapter, cable limit, charger derating and household load headroom change while the car is charging.
 
 # Development roadmap
