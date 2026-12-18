@@ -14,15 +14,19 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
+from custom_components.home_energy_manager.actuator import HEMSControlAdapter
 from custom_components.home_energy_manager.button import HEMSRediscoverButton
 from custom_components.home_energy_manager.config_flow import (
     HEMSOptionsFlow,
     normalise_options,
 )
 from custom_components.home_energy_manager.const import (
+    CONF_AUTOMATIC_CONTROL_ENABLED,
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
     CONF_LATITUDE,
     CONF_LONGITUDE,
+    MODE_ACTIVE,
+    MODE_SHADOW,
     ROLE_BATTERY_POWER,
     VERSION,
 )
@@ -157,7 +161,6 @@ def test_manifest_and_translations_are_valid_json() -> None:
             "battery_wear_cost_eur_kwh",
         } <= options["economics"]["data"].keys()
         assert {
-            "automatic_control_enabled",
             "ev_connected_entity",
             "goe_pv_surplus_switch_entity",
             "goe_charge_pause_switch_entity",
@@ -188,6 +191,9 @@ def test_manifest_and_translations_are_valid_json() -> None:
             "austrian_state",
         }
         assert selector_keys <= translations["selector"].keys()
+        assert "active" in translations["selector"]["operating_mode"]
+        assert "mode" in options["behavior"]["data"]
+        assert "automatic_control_enabled" not in options["control"]["data"]
         assert {"grid_limit_kw", "safety_margin_pct"} <= options["grid"]["data"].keys()
         assert not {
             "import_price_eur_kwh",
@@ -391,6 +397,53 @@ def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> 
     assert options["max_power_sanity_kw"] == 100.0
     assert options["pv_array_1_kwp"] == 0.0
     assert options["mode"] == "monitor"
+
+
+def test_legacy_control_toggle_migrates_to_unified_active_mode() -> None:
+    """A previously explicit hardware-control opt-in remains explicitly active."""
+    migrated = normalise_options(
+        {CONF_MODE: MODE_SHADOW, CONF_AUTOMATIC_CONTROL_ENABLED: True}
+    )
+    assert migrated["mode"] == MODE_ACTIVE
+    assert CONF_AUTOMATIC_CONTROL_ENABLED not in migrated
+
+    passive = normalise_options(
+        {CONF_MODE: MODE_SHADOW, CONF_AUTOMATIC_CONTROL_ENABLED: False}
+    )
+    assert passive["mode"] == MODE_SHADOW
+    assert CONF_AUTOMATIC_CONTROL_ENABLED not in passive
+
+
+def test_pv_keepalive_continues_in_eco_and_next_trip_modes() -> None:
+    """Keep the go-e dynamic PV feed alive in both supported charging modes."""
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        ev_state = SimpleNamespace(
+            state="on", last_reported=now, last_updated=now, last_changed=now
+        )
+        hass = SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: ev_state))
+        for status in ("eco", "automatic_stop"):
+            coordinator = SimpleNamespace(
+                history=SimpleNamespace(),
+                options={
+                    "mode": MODE_ACTIVE,
+                    "ev_connected_entity": "binary_sensor.ev_connected",
+                },
+                data={
+                    "grid_status": "ok",
+                    "grid_power_source": "signed_grid_sensor",
+                    "sensor_age_seconds": {"grid_power": 1, "pv_power": 1},
+                    "pv_power_w": 2400,
+                },
+            )
+            adapter = HEMSControlAdapter(hass, coordinator)
+            adapter._last_ev_action = {"status": status}
+            sent = []
+            adapter._schedule_pv_data = lambda data, stamp: sent.append((data, stamp))
+            await adapter._async_pv_tick(now)
+            assert sent == [(coordinator.data, now)]
+
+    asyncio.run(exercise())
 
 
 def test_behavior_submission_builds_serializable_forecast_form() -> None:
