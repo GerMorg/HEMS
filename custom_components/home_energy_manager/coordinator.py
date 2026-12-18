@@ -51,7 +51,6 @@ from .const import (
     HOUSE_LOAD_SIGN_NEGATIVE,
     LEARNING_SAMPLE_SECONDS,
     MAX_STALE_ENERGY_SECONDS,
-    migrate_operating_mode_options,
     MODE_ACTIVE,
     MODE_SHADOW,
     ROLE_BATTERY_POWER,
@@ -67,6 +66,7 @@ from .const import (
     ROLE_PV_FORECAST_TOMORROW,
     ROLE_PV_POWER,
     UPDATE_INTERVAL_SECONDS,
+    migrate_operating_mode_options,
 )
 from .discovery import discover_entities, resolve_entity_map
 from .forecast_provider import PVForecastProvider
