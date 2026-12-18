@@ -20,7 +20,9 @@ from .const import (
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_CHARGE,
     CONF_BATTERY_MAX_DISCHARGE,
+    BATTERY_STANDBY_MAX_AGE_SECONDS,
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
+    CONF_BATTERY_STANDBY_ENTITY,
     CONF_BATTERY_POWER_SIGN,
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
@@ -253,11 +255,30 @@ def _normalise_value(
     return None, "unsupported_role"
 
 
-def _battery_flow_required(entity_map: dict[str, str | None]) -> bool:
-    """Require signed battery power whenever any battery role is configured."""
+def _battery_flow_required(
+    entity_map: dict[str, str | None],
+    battery_standby_entity: str | None = None,
+) -> bool:
+    """Require battery flow when a battery or its standby state is configured."""
     return bool(
-        entity_map.get(ROLE_BATTERY_SOC) or entity_map.get(ROLE_BATTERY_POWER)
+        entity_map.get(ROLE_BATTERY_SOC)
+        or entity_map.get(ROLE_BATTERY_POWER)
+        or battery_standby_entity
     )
+
+
+def _resolve_battery_power(
+    measured_power_w: float | None,
+    *,
+    battery_standby: bool | None,
+    battery_standby_status: str,
+) -> tuple[float | None, str]:
+    """Use 0 W only when a fresh, explicit standby signal confirms no flow."""
+    if measured_power_w is not None:
+        return measured_power_w, "measured"
+    if battery_standby is True and battery_standby_status == "ok":
+        return 0.0, "verified_standby_zero"
+    return None, "unavailable"
 
 
 def _latest_total_load_sample_age_seconds(
@@ -564,6 +585,55 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 **state_details,
             }
 
+        battery_standby_entity = self.options.get(CONF_BATTERY_STANDBY_ENTITY)
+        battery_standby_state, battery_standby_age_seconds = _read_binary_state(
+            self.hass,
+            battery_standby_entity,
+            now,
+            max_age_seconds=BATTERY_STANDBY_MAX_AGE_SECONDS,
+        )
+        standby_state = (
+            self.hass.states.get(battery_standby_entity)
+            if battery_standby_entity
+            else None
+        )
+        if not battery_standby_entity:
+            battery_standby_status = "not_configured"
+        elif standby_state is None:
+            battery_standby_status = "missing_entity"
+        elif standby_state.state not in {"on", "off"}:
+            battery_standby_status = "unavailable"
+        elif battery_standby_state is None:
+            battery_standby_status = "stale"
+        else:
+            battery_standby_status = "ok"
+
+        if battery_standby_entity:
+            diagnostics["battery_standby"] = {
+                "entity_id": battery_standby_entity,
+                "status": battery_standby_status,
+                "state": (
+                    "standby"
+                    if battery_standby_state is True
+                    else "active"
+                    if battery_standby_state is False
+                    else None
+                ),
+                "age_seconds": (
+                    round(battery_standby_age_seconds, 1)
+                    if battery_standby_age_seconds is not None
+                    else None
+                ),
+                "max_age_seconds": BATTERY_STANDBY_MAX_AGE_SECONDS,
+                "reason": (
+                    "Fronius confirms battery standby."
+                    if battery_standby_state is True
+                    else "Fronius confirms the battery is not in standby."
+                    if battery_standby_state is False
+                    else "Battery standby is not currently confirmed."
+                ),
+            }
+
         pv_entity_id = self.entity_map.get(ROLE_PV_POWER)
         pv_semantics_issue = pv_power_source_issue(self.hass, pv_entity_id)
         if pv_semantics_issue:
@@ -642,11 +712,33 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             else 1
         )
 
-        battery_power_w = (
+        measured_battery_power_w = (
             normalized.get(ROLE_BATTERY_POWER) * battery_sign
             if normalized.get(ROLE_BATTERY_POWER) is not None
             else None
         )
+        include_battery_flow = _battery_flow_required(
+            self.entity_map, battery_standby_entity
+        )
+        battery_power_w, battery_power_mode = _resolve_battery_power(
+            measured_battery_power_w,
+            battery_standby=battery_standby_state,
+            battery_standby_status=battery_standby_status,
+        )
+        if battery_power_mode == "verified_standby_zero":
+            battery_diagnostic = diagnostics.get(ROLE_BATTERY_POWER)
+            if battery_diagnostic is not None:
+                battery_diagnostic["measurement_status"] = battery_diagnostic.get(
+                    "status"
+                )
+                battery_diagnostic["status"] = "standby_zero"
+                battery_diagnostic["effective_source"] = "battery_standby"
+                battery_diagnostic["effective_value_w"] = 0.0
+                battery_diagnostic["reason"] = (
+                    "The battery power measurement is stale or unavailable, but "
+                    "the fresh Fronius battery-standby signal confirms no battery "
+                    "power flow. HEMS safely substitutes 0 W."
+                )
         battery_soc = normalized.get(ROLE_BATTERY_SOC)
         ev_soc = normalized.get(ROLE_EV_SOC)
         ev_charging_w = positive_power_w(normalized.get(ROLE_EV_CHARGING_POWER), ev_sign)
@@ -659,9 +751,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
 
         # A Fronius hybrid-system PV channel is generator production, not
         # total inverter AC output. When a battery is configured, its signed
-        # power must always be included in the balance; an optional checkbox
-        # here would permit a silently wrong household-load measurement.
-        include_battery_flow = _battery_flow_required(self.entity_map)
+        # power must always be included in the balance; the only zero fallback
+        # is a fresh, explicit battery-standby signal.
         house_load_w = derive_house_load_power_w(
             inverter_power_w=pv_power_w,
             grid_import_power_w=grid_import_w,
@@ -689,6 +780,15 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             ),
             "inputs": {
                 "pv_generation_entity": self.entity_map.get(ROLE_PV_POWER),
+                "battery_power_mode": battery_power_mode,
+                "battery_standby_entity": battery_standby_entity,
+                "battery_standby_state": (
+                    "standby"
+                    if battery_standby_state is True
+                    else "active"
+                    if battery_standby_state is False
+                    else None
+                ),
                 "grid_import_entity": (
                     self.entity_map.get(ROLE_GRID_IMPORT_POWER)
                     or self.entity_map.get(ROLE_GRID_POWER)
@@ -1103,11 +1203,15 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             }
         )
 
-        mapped_count = sum(bool(entity_id) for entity_id in self.entity_map.values())
+        mapped_count = sum(bool(entity_id) for entity_id in self.entity_map.values()) + int(
+            bool(battery_standby_entity)
+        )
         mapped_diagnostics = [
             item for item in diagnostics.values() if item.get("entity_id")
         ]
-        healthy_count = sum(item.get("status") == "ok" for item in mapped_diagnostics)
+        healthy_count = sum(
+            item.get("status") in {"ok", "standby_zero"} for item in mapped_diagnostics
+        )
         issue_count = sum(item.get("status") != "ok" for item in mapped_diagnostics)
 
         if grid_status == "ok":
@@ -1140,9 +1244,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             )
         )
         available = {
-            role: diagnostics.get(role, {}).get("status") == "ok"
+            role: diagnostics.get(role, {}).get("status") in {"ok", "standby_zero"}
             for role in ENTITY_ROLES
         }
+        if battery_standby_entity:
+            available["battery_standby"] = battery_standby_status == "ok"
+        available[ROLE_BATTERY_POWER] = battery_power_mode != "unavailable"
         available[ROLE_HOUSE_LOAD_POWER] = house_load_w is not None
 
         self._schedule_pv_forecast_refresh(now, timezone_name)
@@ -1174,6 +1281,13 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "house_base_load_power_w": house_base_load_w,
             "battery_soc_pct": battery_soc,
             "battery_power_w": battery_power_w,
+            "battery_power_mode": battery_power_mode,
+            "battery_standby": battery_standby_state,
+            "battery_standby_age_seconds": (
+                round(battery_standby_age_seconds, 1)
+                if battery_standby_age_seconds is not None
+                else None
+            ),
             "battery_charge_power_w": (
                 max(0.0, battery_power_w) if battery_power_w is not None else None
             ),
