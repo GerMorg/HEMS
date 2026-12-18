@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
@@ -12,10 +13,10 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
     CONF_AUTOMATIC_CONTROL_ENABLED,
-    CONF_BATTERY_PROTECT_SOC_PCT,
-    CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_PROTECT_SOC_PCT,
     CONF_BATTERY_RESERVE_SOC,
+    CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_EV_BATTERY_CAPACITY_KWH,
     CONF_EV_CHARGING_EFFICIENCY_PCT,
     CONF_EV_CHARGING_PHASES,
@@ -282,9 +283,15 @@ class HEMSControlAdapter:
         number_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
         switch_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY)
         if not await self._capture_baseline("fronius_discharge_limit", number_id):
-            return {"status": "baseline_unavailable", "reason": "Could not read the original Fronius discharge limit."}
+            return {
+                "status": "baseline_unavailable",
+                "reason": "Could not read the original Fronius discharge limit.",
+            }
         if not await self._capture_baseline("fronius_discharge_limit_switch", switch_id):
-            return {"status": "baseline_unavailable", "reason": "Could not read the original Fronius discharge-limit switch."}
+            return {
+                "status": "baseline_unavailable",
+                "reason": "Could not read the original Fronius discharge-limit switch.",
+            }
 
         number_ok = await self._write_entity(number_id, plan["limit_pct"])
         switch_ok = await self._write_entity(switch_id, True)
@@ -359,10 +366,16 @@ class HEMSControlAdapter:
             self._option(CONF_GOE_LOGIC_MODE_ENTITY),
         )
         if not all(required_entities):
-            return {"status": "not_configured", "reason": "Map the go-e connection, PV-surplus, charge-pause and logic-mode entities."}
+            return {
+                "status": "not_configured",
+                "reason": "Map the go-e connection, PV-surplus, pause and logic-mode entities.",
+            }
 
         if not self.hass.services.has_service(GOE_DOMAIN, GOE_PV_DATA_SERVICE):
-            return {"status": "goe_service_missing", "reason": "The go-e APIv2 set_pv_data service is not available."}
+            return {
+                "status": "goe_service_missing",
+                "reason": "The go-e APIv2 set_pv_data service is unavailable.",
+            }
 
         connected, connection_age = _boolean_state(
             self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
@@ -500,7 +513,10 @@ class HEMSControlAdapter:
         )
         for role, entity_id, _ in writes:
             if not await self._capture_baseline(role, entity_id):
-                return {"status": "baseline_unavailable", "reason": f"Could not capture the original value of {entity_id}."}
+                return {
+                    "status": "baseline_unavailable",
+                    "reason": f"Could not capture the original value of {entity_id}.",
+                }
 
         if schedule.get("mode") == "automatic_stop":
             target_entities = (
@@ -512,11 +528,16 @@ class HEMSControlAdapter:
                 schedule = {
                     **schedule,
                     "mode": "eco",
-                    "reason": "Automatic Stop entities are not fully mapped; keep native PV-surplus charging.",
+                    "reason": (
+                        "Automatic Stop is not fully mapped; keep native PV-surplus charging."
+                    ),
                 }
             for role, entity_id in target_entities:
                 if entity_id and not await self._capture_baseline(role, entity_id):
-                    return {"status": "baseline_unavailable", "reason": f"Could not capture the original value of {entity_id}."}
+                    return {
+                        "status": "baseline_unavailable",
+                        "reason": f"Could not capture the original value of {entity_id}.",
+                    }
 
         if schedule.get("mode") == "automatic_stop":
             # Write the stop plan and current cap before switching the native
@@ -783,7 +804,9 @@ class HEMSControlAdapter:
                 restored.append(role)
             except Exception as err:  # noqa: BLE001 - keep other controls restorable
                 failures.append({"role": role, "entity_id": entity_id, "error": str(err)[:200]})
-                _LOGGER.warning("Unable to restore HEMS control baseline for %s: %s", entity_id, err)
+                _LOGGER.warning(
+                    "Unable to restore HEMS control baseline for %s: %s", entity_id, err
+                )
 
         if not failures:
             if roles is None:
