@@ -1,0 +1,140 @@
+from datetime import UTC, datetime, timedelta
+
+from custom_components.home_energy_manager.hem_core.control import (
+    plan_ev_charge,
+    recommend_battery_discharge_limit,
+)
+
+
+def test_fronius_limits_normal_discharge_when_battery_must_be_preserved() -> None:
+    result = recommend_battery_discharge_limit(
+        projected_quarter_import_kw=4.0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        battery_soc_pct=40,
+        pv_next_24h_kwh=2,
+        load_next_24h_kwh=12,
+        protect_soc_pct=55,
+        saver_discharge_pct=25,
+    )
+    assert result["status"] == "preserve_battery"
+    assert result["limit_pct"] == 25
+
+
+def test_fronius_releases_discharge_limit_for_a_quarter_hour_peak() -> None:
+    result = recommend_battery_discharge_limit(
+        projected_quarter_import_kw=9.2,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        battery_soc_pct=35,
+        pv_next_24h_kwh=1,
+        load_next_24h_kwh=15,
+        protect_soc_pct=55,
+        saver_discharge_pct=25,
+    )
+    assert result["status"] == "peak_support"
+    assert result["limit_pct"] == 100
+
+
+def test_fronius_requires_complete_forecast_and_soc_inputs() -> None:
+    result = recommend_battery_discharge_limit(
+        projected_quarter_import_kw=5,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        battery_soc_pct=50,
+        pv_next_24h_kwh=None,
+        load_next_24h_kwh=10,
+        protect_soc_pct=55,
+        saver_discharge_pct=25,
+    )
+    assert result["status"] == "insufficient_data"
+    assert result["limit_pct"] is None
+
+
+def test_ev_prefers_pv_surplus_until_the_departure_window() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    result = plan_ev_charge(
+        connected=True,
+        ev_soc_pct=50,
+        target_soc_pct=80,
+        departure_at=now + timedelta(hours=8),
+        now=now,
+        timezone_name="UTC",
+        battery_capacity_kwh=77,
+        projected_quarter_import_kw=3,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        phases=1,
+        schedule_lead_hours=6,
+    )
+    assert result["mode"] == "eco"
+
+
+def test_ev_uses_goe_automatic_stop_only_with_verified_grid_headroom() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    result = plan_ev_charge(
+        connected=True,
+        ev_soc_pct=50,
+        target_soc_pct=80,
+        departure_at=now + timedelta(hours=4),
+        now=now,
+        timezone_name="UTC",
+        battery_capacity_kwh=77,
+        projected_quarter_import_kw=7,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        phases=1,
+        schedule_lead_hours=6,
+    )
+    assert result["mode"] == "automatic_stop"
+    assert result["energy_wh"] == 23100
+    assert result["current_a"] == 8
+    assert result["stop_time_seconds"] == 11 * 3600
+
+
+def test_ev_does_not_start_scheduled_grid_charging_without_headroom() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    result = plan_ev_charge(
+        connected=True,
+        ev_soc_pct=50,
+        target_soc_pct=80,
+        departure_at=now + timedelta(hours=4),
+        now=now,
+        timezone_name="UTC",
+        battery_capacity_kwh=77,
+        projected_quarter_import_kw=8.8,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        phases=3,
+        schedule_lead_hours=6,
+    )
+    assert result["mode"] == "eco"
+    assert "headroom" in result["reason"]
+
+
+def test_ev_requires_fresh_quarter_hour_projection_for_scheduled_charge() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    result = plan_ev_charge(
+        connected=True,
+        ev_soc_pct=50,
+        target_soc_pct=80,
+        departure_at=now + timedelta(hours=4),
+        now=now,
+        timezone_name="UTC",
+        battery_capacity_kwh=77,
+        projected_quarter_import_kw=None,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        phases=1,
+        schedule_lead_hours=6,
+    )
+    assert result["mode"] == "eco"
+    assert "Fresh" in result["reason"]
