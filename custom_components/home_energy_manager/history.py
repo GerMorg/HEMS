@@ -529,8 +529,15 @@ class EnergyHistory:
         self._trim()
 
     def verify_pv_forecasts(self, now: datetime) -> int:
-        """Settle due forecasts against retained five-minute PV measurements."""
-        return verify_pv_forecast_snapshots(self.pv_forecasts, self.samples, now=now)
+        """Settle forecasts only against measurements with current PV semantics."""
+        valid_pv_samples = [
+            sample
+            for sample in self.samples
+            if sample.get("normalization_version") == 4
+        ]
+        return verify_pv_forecast_snapshots(
+            self.pv_forecasts, valid_pv_samples, now=now
+        )
 
     def pv_forecast_metrics(self) -> list[dict[str, Any]]:
         """Return verified source and lead-time accuracy metrics."""
