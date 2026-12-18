@@ -90,11 +90,22 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
             and soc_age is not None
             and soc_age <= 1800
         )
+        try:
+            configuration_ready = (
+                float(self.coordinator.options.get("ev_battery_capacity_kwh", 0) or 0) > 0
+                and float(
+                    self.coordinator.options.get("ev_consumption_kwh_per_100km", 0) or 0
+                )
+                > 0
+            )
+        except (TypeError, ValueError, OverflowError):
+            configuration_ready = False
         return (
             super().available
             and trip_draft_is_ready(self.coordinator.history)
             and departure > now
             and soc_fresh
+            and configuration_ready
         )
 
     async def async_press(self) -> None:
