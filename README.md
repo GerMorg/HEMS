@@ -161,11 +161,24 @@ SoC entity. In the EV status attributes, `departure_support` and
 `completed_trip_support` show the evidence collected so far. Until the learner
 has enough evidence, HEMS stays in ECO rather than inventing a departure plan.
 
-For a one-off journey, no file or YAML is needed: open **Settings → Developer
-Tools → Actions**, choose **HEMS: Außergewöhnliche ID.4-Fahrt planen**, and enter
-the local departure time and total route distance. HEMS stores the plan in its
-local Home Assistant history and clears it after the departure. The action
-requires a fresh ID.4 SoC value (maximum age 30 minutes) and a configured usable
-ID.4 battery capacity and consumption estimate. The estimated departure target
-is the trip energy plus the configured safety buffer; if that exceeds 100%,
-HEMS rejects the plan instead of presenting a capped target as sufficient.
+For a one-off journey, HEMS now provides native dashboard inputs when an ID.4
+SoC entity is mapped: **ID.4 Abfahrt** (date and time), **ID.4 Streckenlänge**
+(km), **ID.4-Fahrt planen**, **ID.4-Fahrtplan löschen** and the **ID.4 trip
+planning status** sensor. Add a standard Home Assistant **Entities** card and
+select these entities from the HEMS device. No separate input helpers, scripts,
+custom Lovelace card or YAML configuration are required. The editable values
+are stored in HEMS local Home Assistant storage and survive a restart. The plan
+button remains unavailable until both departure and distance have been
+explicitly edited; the displayed defaults are not silently submitted.
+
+The same planning action remains available under **Settings → Developer Tools
+→ Actions** as **HEMS: Außergewöhnliche ID.4-Fahrt planen**. A plan requires an
+ID.4 SoC value no older than 30 minutes, plus a configured usable vehicle
+battery capacity and consumption estimate. The departure target is calculated
+from route energy plus the configured safety buffer; if it exceeds 100%, HEMS
+reports insufficient range instead of presenting a capped target as sufficient.
+The dashboard status distinguishes incomplete input, stale vehicle SoC,
+insufficient range, a saved plan that still requires Active mode, and a plan
+being handled by the EV controller. Device writes remain disabled in Monitor
+and Shadow. **Active** is required for actual go-e charging control. Clearing a
+manual trip returns planning priority to the learned mobility pattern.
