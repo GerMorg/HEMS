@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
@@ -17,6 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from . import HEMSConfigEntry
 from .const import (
@@ -39,6 +41,7 @@ from .const import (
     VERSION,
 )
 from .coordinator import HEMSCoordinator
+from .trip_form import trip_draft_departure, trip_draft_distance, trip_draft_is_ready
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -246,6 +249,11 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         icon="mdi:database-check",
         entity_category=EntityCategory.DIAGNOSTIC,
     ),
+    HEMSSensorDescription(
+        key="ev_trip_plan_status",
+        name="ID.4 trip planning status",
+        icon="mdi:car-clock",
+    ),
 )
 
 _OPTIONAL_SENSOR_ROLES = {
@@ -371,6 +379,48 @@ def _cleanup_unneeded_sensor_entities(
     return removed
 
 
+
+
+def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
+    """Summarise manual-trip readiness without implying device control."""
+    data = coordinator.data or {}
+    if not coordinator.entity_map.get(ROLE_EV_SOC):
+        return "vehicle_soc_not_mapped"
+
+    plan = coordinator.history.trip_plan
+    now = dt_util.now()
+    if isinstance(plan, dict):
+        departure = dt_util.parse_datetime(str(plan.get("departure_at", "")))
+        if departure is None:
+            return "invalid_manual_plan"
+        if dt_util.as_local(departure) <= now:
+            return "departure_passed"
+
+        sensor_ages = data.get("sensor_age_seconds") or {}
+        soc_age = sensor_ages.get("ev_soc")
+        if data.get("ev_soc_pct") is None or soc_age is None or soc_age > 1800:
+            return "waiting_for_vehicle_soc"
+        if data.get("mode") != "active":
+            return "saved_active_mode_required"
+
+        ev_control = (data.get("control_status") or {}).get("ev") or {}
+        planning_status = ev_control.get("planning_status")
+        if planning_status in {"range_insufficient", "configuration_error"}:
+            return planning_status
+        if planning_status == "waiting_for_vehicle_soc":
+            return planning_status
+        if planning_status == "manual":
+            return "scheduled"
+        return "controller_waiting"
+
+    if trip_draft_is_ready(coordinator.history):
+        departure = trip_draft_departure(coordinator.history, now)
+        if departure <= now:
+            return "departure_not_future"
+        return "ready_to_schedule"
+    return "draft_incomplete"
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: HEMSConfigEntry,
@@ -410,6 +460,8 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
     @property
     def native_value(self):
         """Return the latest calculated value."""
+        if self.entity_description.key == "ev_trip_plan_status":
+            return _ev_trip_plan_status(self.coordinator)
         return self.coordinator.data.get(self.entity_description.key)
 
     @property
@@ -418,6 +470,37 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
         data = self.coordinator.data
         key = self.entity_description.key
         role = _ROLE_BY_KEY.get(key)
+
+        if key == "ev_trip_plan_status":
+            plan = self.coordinator.history.trip_plan
+            draft = self.coordinator.history.trip_draft or {}
+            control_status = data.get("control_status") or {}
+            ev_control = control_status.get("ev") or {}
+            sensor_ages = data.get("sensor_age_seconds") or {}
+            return {
+                "manual_plan_pending": isinstance(plan, dict),
+                "departure_at": plan.get("departure_at") if isinstance(plan, dict) else None,
+                "distance_km": plan.get("distance_km") if isinstance(plan, dict) else None,
+                "target_soc_at_creation_pct": (
+                    plan.get("target_soc_pct") if isinstance(plan, dict) else None
+                ),
+                "planning_status": ev_control.get("planning_status"),
+                "planning_reason": ev_control.get("reason"),
+                "required_energy_wh": ev_control.get("required_energy_wh"),
+                "scheduled_current_a": ev_control.get("scheduled_current_a"),
+                "operating_mode": data.get("mode"),
+                "active_control_enabled": data.get("mode") == "active",
+                "vehicle_soc_pct": data.get("ev_soc_pct"),
+                "vehicle_soc_age_seconds": sensor_ages.get("ev_soc"),
+                "draft_departure_at": draft.get("departure_at"),
+                "draft_distance_km": draft.get("distance_km"),
+                "draft_departure_confirmed": bool(draft.get("departure_confirmed")),
+                "draft_distance_confirmed": bool(draft.get("distance_confirmed")),
+                "draft_ready": trip_draft_is_ready(self.coordinator.history),
+                "mobility_source": ev_control.get("source"),
+                "departure_support": ev_control.get("departure_support", 0),
+                "completed_trip_support": ev_control.get("completed_trip_support", 0),
+            }
 
         if role:
             diagnostic = data.get("role_diagnostics", {}).get(role, {})
