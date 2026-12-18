@@ -1007,7 +1007,8 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     ),
                 ): selector.SelectSelector(
                     selector.SelectSelectorConfig(
-                        options=[1, 3],
+                        options=["1", "3"],
+                        translation_key="ev_charging_phases",
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )
                 ),
