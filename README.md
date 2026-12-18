@@ -162,13 +162,13 @@ SoC entity. In the EV status attributes, `departure_support` and
 has enough evidence, HEMS stays in ECO rather than inventing a departure plan.
 
 For a one-off journey, HEMS now provides native dashboard inputs when an ID.4
-SoC entity is mapped: **ID.4 Abfahrt** (date and time), **ID.4 Streckenlänge**
+SoC entity is mapped: **ID.4 Abfahrtsdatum**, **ID.4 Abfahrtszeit**, **ID.4 Streckenlänge**
 (km), **ID.4-Fahrt planen**, **ID.4-Fahrtplan löschen** and the **ID.4 trip
 planning status** sensor. Add a standard Home Assistant **Entities** card and
 select these entities from the HEMS device. No separate input helpers, scripts,
 custom Lovelace card or YAML configuration are required. The editable values
 are stored in HEMS local Home Assistant storage and survive a restart. The plan
-button remains unavailable until both departure and distance have been
+button remains unavailable until date, time and distance have each been
 explicitly edited; the displayed defaults are not silently submitted.
 
 The same planning action remains available under **Settings → Developer Tools
