@@ -18,6 +18,7 @@ from custom_components.home_energy_manager.actuator import HEMSControlAdapter
 from custom_components.home_energy_manager.button import HEMSRediscoverButton
 from custom_components.home_energy_manager.config_flow import (
     HEMSOptionsFlow,
+    _entity_option_label,
     normalise_options,
 )
 from custom_components.home_energy_manager.const import (
@@ -397,6 +398,20 @@ def test_option_normalisation_clamps_invalid_values_and_keeps_legacy_meter() -> 
     assert options["max_power_sanity_kw"] == 100.0
     assert options["pv_array_1_kwp"] == 0.0
     assert options["mode"] == "monitor"
+
+
+def test_entity_mapping_labels_include_friendly_name_and_entity_id() -> None:
+    """Display names stay readable without hiding exact IDs needed for setup."""
+    hass = SimpleNamespace(
+        states=SimpleNamespace(
+            get=lambda entity_id: SimpleNamespace(
+                attributes={"friendly_name": "Grid import"}
+            )
+        )
+    )
+    assert _entity_option_label(hass, "sensor.grid_import") == (
+        "Grid import (sensor.grid_import)"
+    )
 
 
 def test_legacy_control_toggle_migrates_to_unified_active_mode() -> None:
