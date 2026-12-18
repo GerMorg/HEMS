@@ -181,7 +181,7 @@ def test_grid_import_interval_uses_time_weighted_integration_and_projection() ->
 
     assert len(history.intervals) == 1
     interval = history.intervals[0]
-    assert interval["aggregation_method"] == "time_weighted_v1"
+    assert interval["aggregation_method"] == "time_weighted_net_v2"
     assert interval["coverage_seconds"] == 900
     assert interval["sample_count"] == len(offsets)
     assert interval["average_import_kw"] == round(full_energy_ws / 900 / 1000, 4)
