@@ -169,36 +169,49 @@ def _build_quarter_hour_profile(
     if now.tzinfo is None:
         now = now.replace(tzinfo=UTC)
     start_epoch = int(now.timestamp() // 900) * 900 + 900
-    parsed: list[tuple[datetime, datetime, float]] = []
+    parsed: list[
+        tuple[datetime, datetime, float, float | None, float | None]
+    ] = []
     for point in points:
         timestamp = _as_datetime(point.get("datetime"))
-        watts = point.get("watts")
         try:
-            power = float(watts)
-        except (TypeError, ValueError):
+            power = float(point.get("watts"))
+            p10 = float(point["p10"]) if point.get("p10") is not None else None
+            p90 = float(point["p90"]) if point.get("p90") is not None else None
+        except (TypeError, ValueError, OverflowError):
             continue
         if timestamp is None or not isfinite(power) or not 0 <= power <= 100_000:
             continue
+        if p10 is not None and not 0 <= p10 <= power:
+            p10 = None
+        if p90 is not None and not power <= p90 <= 100_000:
+            p90 = None
         interval_hours = 0.25 if point.get("model") == "Helios Forecast" else 1.0
-        parsed.append((timestamp, timestamp + timedelta(hours=interval_hours), power))
+        parsed.append(
+            (timestamp, timestamp + timedelta(hours=interval_hours), power, p10, p90)
+        )
 
     profile: list[dict[str, Any]] = []
     for index in range(slots):
         timestamp = datetime.fromtimestamp(start_epoch + index * 900, UTC)
-        power = next(
+        point = next(
             (
-                watts
-                for start, end, watts in parsed
+                (watts, p10, p90)
+                for start, end, watts, p10, p90 in parsed
                 if start <= timestamp < end
             ),
             None,
         )
-        profile.append(
-            {
-                "datetime": timestamp.isoformat(),
-                "watts": round(power, 1) if power is not None else None,
-            }
-        )
+        power, p10, p90 = point if point is not None else (None, None, None)
+        profile_point: dict[str, Any] = {
+            "datetime": timestamp.isoformat(),
+            "watts": round(power, 1) if power is not None else None,
+        }
+        if p10 is not None:
+            profile_point["p10"] = round(p10, 1)
+        if p90 is not None:
+            profile_point["p90"] = round(p90, 1)
+        profile.append(profile_point)
     return profile
 
 
