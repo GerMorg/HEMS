@@ -172,7 +172,7 @@
       },
       "control": {
         "title": "Automatic control – ID.4, go-e and Fronius",
-        "description": "Optional active operation, disabled by default. HEMS uses existing go-e and official Fronius entities only. The go-e APIv2 integration must provide set_pv_data; HEMS refreshes PV/grid data every four seconds while the connected vehicle is in ECO mode. Departure charging may use native Automatic Stop for a departure on the next local calendar day (within 24 hours). HEMS calculates the top-up start from the remaining AC energy, live grid headroom, supported phases and current range. It reads the live min/max/step of the go-e amp number entity, including APIv2 mca/ama limits. HEMS automatically requires the live adi adapter sensor from the same go-e device and caps current at 16 A when it reports an attached adapter. Numeric and select writes are rejected when outside the entity's advertised capabilities. Fronius control remains limited to the battery discharge power limit; native AC limit, grid charging, minimum reserve and backup reserve are not changed. Hardware validation of next-day Automatic Stop semantics is still required. HEMS also detects an attached 16 A adapter through the go-e device's native adi sensor, independently of the integration's optional 11 kW limit setting.",
+        "description": "Optional active operation, disabled by default. HEMS uses existing go-e and official Fronius entities only. The go-e APIv2 integration must provide set_pv_data; HEMS refreshes PV/grid data every four seconds while the connected vehicle is in ECO mode. Departure charging may use native Automatic Stop for a departure on the next local calendar day (within 24 hours). HEMS calculates the top-up start from the remaining AC energy, live grid headroom, supported phases and current range. It reads the live min/max/step of the go-e amp number entity, including APIv2 mca/ama limits. HEMS automatically requires the live adi adapter sensor from the same go-e device and caps current at 16 A when it reports an attached adapter. Numeric and select writes are rejected when outside the entity's advertised capabilities. Fronius control remains limited to the battery discharge power limit; native AC limit, grid charging, minimum reserve and backup reserve are not changed. Hardware validation of next-day Automatic Stop semantics is still required. HEMS also detects an attached 16 A adapter through the go-e device's native adi sensor, independently of the integration's optional 11 kW limit setting. In PV ECO mode HEMS selects automatic phases (psm=0), leaving the charger's native surplus phase logic in control. For scheduled grid charging HEMS prefers single phase when the departure target remains feasible and otherwise selects three phases when live grid headroom allows it.",
         "data": {
           "automatic_control_enabled": "Enable automatic control",
           "ev_connected_entity": "Vehicle connected to wallbox",
@@ -194,7 +194,8 @@
           "ev_solar_overflow_enabled": "Use battery energy in the EV before forecast PV overflow",
           "ev_solar_overflow_max_soc_pct": "Maximum EV SoC for absorbing forecast PV surplus (%)",
           "battery_protect_soc_pct": "Battery protection target during low PV outlook (SoC %)",
-          "battery_saver_discharge_pct": "Normal discharge power cap during energy scarcity (%)"
+          "battery_saver_discharge_pct": "Normal discharge power cap during energy scarcity (%)",
+          "goe_phase_mode_entity": "go-e: Phase selection (psm)"
         },
         "data_description": {
           "automatic_control_enabled": "Enables device setpoint control. Disabled by default. Each control loop remains blocked when entity mappings are incomplete, telemetry is stale or the official Fronius fallback is not enabled.",
@@ -217,7 +218,8 @@
           "ev_solar_overflow_enabled": "When the conservative PV forecast predicts that the battery will fill and export would follow, HEMS can use some existing battery energy to charge a connected EV beforehand. It plans only above the configured battery protection reserve and never forces grid charging. Validate the behavior against live battery flow and grid import.",
           "ev_solar_overflow_max_soc_pct": "Caps additional charging used to absorb forecast PV surplus. Manually planned journeys take priority. A lower value is gentler on the EV battery.",
           "battery_protect_soc_pct": "When the conservative PV outlook is below expected household demand, HEMS reduces normal battery discharge below this SoC target. Native minimum reserve and backup reserve remain untouched.",
-          "battery_saver_discharge_pct": "Maximum normal discharge power during expected energy scarcity. The cap is released when a grid peak is imminent and measurements are valid."
+          "battery_saver_discharge_pct": "Maximum normal discharge power during expected energy scarcity. The cap is released when a grid peak is imminent and measurements are valid.",
+          "goe_phase_mode_entity": "Map the go-e APIv2 psm select entity (options 0=automatic, 1=single phase, 2=three phase). In PV ECO mode HEMS selects automatic so the wallbox follows its native ECO thresholds. For scheduled grid/overnight charging HEMS prefers single phase when the departure target is feasible; otherwise it selects three phases when verified live grid headroom allows it. Without a mapping the existing fixed phase assumption remains in use. Validate actual switching on the installed charger."
         }
       }
     }
