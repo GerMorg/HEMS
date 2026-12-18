@@ -118,13 +118,15 @@ class HEMSControlAdapter:
         return minimum, maximum, step
 
     def _goe_current_limits(self) -> tuple[int, int, int] | None:
-        """Return live integer amp bounds from the APIv2 amp NumberEntity.
+        """Return the live, adapter-aware integer amp range for the go-e charger.
 
-        The go-e APIv2 integration updates the amp entity's native min/max from
-        mca/ama and applies the 16 A adapter limit when configured. HEMS also
-        respects its own configured cap and quantizes down to the exposed step.
+        The APIv2 integration adjusts amp's min/max using mca/ama. The 16 A
+        adapter binary sensor is read from the same HA device so an attached
+        adapter also caps a 22 kW/32 A charger even if the integration's
+        separate 11 kW limit option was not selected.
         """
-        limits = self._number_limits(self._option(CONF_GOE_CURRENT_LIMIT_ENTITY))
+        entity_id = self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
+        limits = self._number_limits(entity_id)
         if limits is None:
             return None
         minimum, maximum, step = limits
@@ -133,6 +135,34 @@ class HEMSControlAdapter:
             return None
         minimum_i, maximum_i, step_i = (int(round(value)) for value in values)
         if not 1 <= minimum_i <= maximum_i <= 32 or not 1 <= step_i <= 32:
+            return None
+
+        registry = er.async_get(self.hass)
+        amp_entry = registry.async_get(entity_id)
+        if amp_entry is not None and amp_entry.device_id:
+            adapter_entry = next(
+                (
+                    entry
+                    for entry in er.async_entries_for_device(
+                        registry, amp_entry.device_id
+                    )
+                    if entry.platform == GOE_DOMAIN
+                    and entry.domain == "binary_sensor"
+                    and entry.unique_id.endswith("_adi")
+                ),
+                None,
+            )
+            if adapter_entry is not None:
+                adapter_state = self.hass.states.get(adapter_entry.entity_id)
+                if adapter_state is None or adapter_state.state not in {"on", "off"}:
+                    _LOGGER.warning(
+                        "HEMS cannot verify the go-e 16 A adapter state; scheduled charging is blocked."
+                    )
+                    return None
+                if adapter_state.state == "on":
+                    maximum_i = min(maximum_i, 16)
+
+        if minimum_i > maximum_i:
             return None
         return minimum_i, maximum_i, step_i
 
