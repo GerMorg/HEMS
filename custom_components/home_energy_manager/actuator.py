@@ -146,7 +146,7 @@ class HEMSControlAdapter:
 
         registry = er.async_get(self.hass)
         reference_entry = None
-        for key, entity_id in mapped_entities:
+        for _key, entity_id in mapped_entities:
             entity_entry = registry.async_get(entity_id)
             if (
                 entity_entry is None
