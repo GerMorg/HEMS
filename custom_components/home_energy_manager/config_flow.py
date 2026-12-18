@@ -246,6 +246,8 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         cleaned[key] = (
             entity_id.strip() if isinstance(entity_id, str) and entity_id.strip() else None
         )
+    if cleaned[CONF_EV_CHARGING_PHASES] not in {1, 3}:
+        cleaned[CONF_EV_CHARGING_PHASES] = DEFAULTS[CONF_EV_CHARGING_PHASES]
 
     # Dedicated import/export channels supersede the legacy signed meter.
     if cleaned.get(f"{ROLE_GRID_IMPORT_POWER}_entity") or cleaned.get(
