@@ -98,7 +98,8 @@ MAX_STALE_POWER_SECONDS = 900
 
 MODE_MONITOR = "monitor"
 MODE_SHADOW = "shadow"
-MODES = (MODE_MONITOR, MODE_SHADOW)
+MODE_ACTIVE = "active"
+MODES = (MODE_MONITOR, MODE_SHADOW, MODE_ACTIVE)
 
 FORECAST_SOURCE_AUTO = "auto"
 FORECAST_SOURCE_HELIOS_ONLY = "helios_only"
@@ -192,7 +193,6 @@ DEFAULTS = {
     CONF_BATTERY_WEAR_COST: 0.05,
     # Active actuation is opt-in. The EV capacity is deliberately unset until
     # the exact ID.4 battery variant is confirmed.
-    CONF_AUTOMATIC_CONTROL_ENABLED: False,
     CONF_EV_BATTERY_CAPACITY_KWH: 0.0,
     CONF_GOE_PHASE_MODE_ENTITY: None,
     CONF_EV_CONSUMPTION_KWH_PER_100KM: 20.0,
