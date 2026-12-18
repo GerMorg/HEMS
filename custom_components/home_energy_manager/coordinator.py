@@ -67,7 +67,7 @@ from .const import (
     UPDATE_INTERVAL_SECONDS,
     migrate_operating_mode_options,
 )
-from .discovery import discover_entities, resolve_entity_map
+from .discovery import discover_entities, pv_power_source_issue, resolve_entity_map
 from .forecast_provider import PVForecastProvider
 from .hem_core.calendar_features import calendar_event_day_map
 from .hem_core.dispatch import (
@@ -556,6 +556,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 "max_age_seconds": max_age,
                 **state_details,
             }
+
+        pv_entity_id = self.entity_map.get(ROLE_PV_POWER)
+        pv_semantics_issue = pv_power_source_issue(self.hass, pv_entity_id)
+        if pv_semantics_issue:
+            normalized[ROLE_PV_POWER] = None
+            diagnostics[ROLE_PV_POWER]["status"] = pv_semantics_issue
+            diagnostics[ROLE_PV_POWER]["reason"] = (
+                "The mapped Fronius/inverter AC output can include battery discharge. "
+                "Map SolarNet Power photovoltaics instead."
+            )
 
         # Separate import/export channels are preferred. A single legacy signed
         # grid meter remains supported for users upgrading from v0.3.x.
