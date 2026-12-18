@@ -105,6 +105,50 @@ def test_all_home_assistant_modules_import() -> None:
         assert Path(imported.__file__).is_relative_to(INTEGRATION)
 
 
+def test_upgrade_removes_only_the_retired_combined_trip_datetime_entity(
+    monkeypatch,
+) -> None:
+    from custom_components.home_energy_manager import date as date_module
+    from custom_components.home_energy_manager.date import (
+        _remove_retired_datetime_entity,
+    )
+
+    removed: list[str] = []
+
+    class FakeRegistry:
+        def async_remove(self, entity_id: str) -> None:
+            removed.append(entity_id)
+
+    entries = [
+        SimpleNamespace(
+            domain="datetime",
+            unique_id="entry123_id4_trip_departure",
+            entity_id="datetime.hems_id4_abfahrt",
+        ),
+        SimpleNamespace(
+            domain="datetime",
+            unique_id="entry123_other_datetime",
+            entity_id="datetime.hems_other",
+        ),
+        SimpleNamespace(
+            domain="date",
+            unique_id="entry123_id4_trip_date",
+            entity_id="date.hems_abfahrtsdatum",
+        ),
+    ]
+    registry = FakeRegistry()
+    monkeypatch.setattr(date_module.er, "async_get", lambda hass: registry)
+    monkeypatch.setattr(
+        date_module.er,
+        "async_entries_for_config_entry",
+        lambda current_registry, entry_id: entries,
+    )
+
+    _remove_retired_datetime_entity(object(), SimpleNamespace(entry_id="entry123"))
+
+    assert removed == ["datetime.hems_id4_abfahrt"]
+
+
 def test_options_flow_uses_home_assistants_reload_helper() -> None:
     """Ensure the options flow follows the supported reload lifecycle."""
     assert issubclass(HEMSOptionsFlow, OptionsFlowWithReload)
