@@ -269,8 +269,8 @@
       "wien": "Wien"
     },
     "ev_charging_phases": {
-      "1": "Single phase",
-      "3": "Three phase"
+      "1": "1-phasig",
+      "3": "3-phasig"
     }
   },
   "services": {
