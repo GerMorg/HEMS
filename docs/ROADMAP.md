@@ -70,6 +70,17 @@
 
 # Development roadmap
 
+## v0.6.3 — Unified operating mode and PV-aware Next Trip
+
+- [x] Use one three-state operating-mode selector: Monitor, Shadow and Active.
+- [x] Migrate the former explicit automatic-control opt-in to Active and remove the duplicate activation setting from saved options and UI.
+- [x] Keep the go-e PV-surplus switch and four-second PV/grid/battery feed active in native Next Trip as well as ECO.
+- [x] Reuse the planner's deadline and live-headroom conditions for entering and leaving Next Trip; fall back to ECO whenever grid top-up is no longer needed or cannot be verified safe.
+- [x] Show friendly names together with exact entity IDs for mapped and discovered sensor/control entities in the setup flow.
+- [x] Add regression coverage for legacy mode migration and the Next Trip PV-data keepalive.
+- [ ] Verify next-day Next Trip rollover, charger clock/timezone/DST, PV/Grid handoff, phase switching and ID.4 acceptance on the installed hardware.
+
+
 ## v0.4.6 — Calendar-aware load learning and forecast reliability
 
 - [x] Keep five-minute raw telemetry for short-term PV verification and current freshness checks.
