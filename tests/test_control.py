@@ -325,6 +325,8 @@ def test_number_setpoint_is_clamped_and_quantized_to_the_live_step() -> None:
     assert normalize_number_setpoint(9, 6, 16, 2, round_down=True) == 8
     assert normalize_number_setpoint(9, 6, 16, 2) == 10
     assert normalize_number_setpoint(9, 6, 16, 2, round_up=True) == 10
+    assert normalize_number_setpoint(15, 1, 16, 3, round_up=True) is None
+    assert normalize_number_setpoint(14, 1, 16, 3, round_up=True) == 16
     assert normalize_number_setpoint(9, 6, 16, 2, round_down=True, round_up=True) is None
     assert normalize_number_setpoint(99, 6, 16, 2) == 16
     assert normalize_number_setpoint(7, 6, 16, 0) is None
