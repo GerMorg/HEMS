@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from math import floor, isfinite
+from math import ceil, floor, isfinite
 from typing import Any
 
 from .mobility import required_charge_energy_wh, stop_time_seconds
@@ -16,6 +16,7 @@ def normalize_number_setpoint(
     step: float,
     *,
     round_down: bool = False,
+    round_up: bool = False,
 ) -> float | None:
     """Clamp and quantize a requested value to a HA NumberEntity's live range.
 
@@ -32,13 +33,15 @@ def normalize_number_setpoint(
         return None
     if not all(isfinite(item) for item in (requested, lower, upper, increment)):
         return None
-    if lower > upper or increment <= 0:
+    if lower > upper or increment <= 0 or (round_down and round_up):
         return None
 
     bounded = max(lower, min(upper, requested))
     step_count = (bounded - lower) / increment
     if round_down:
         steps = floor(step_count + 1e-9)
+    elif round_up:
+        steps = ceil(step_count - 1e-9)
     else:
         steps = floor(step_count + 0.5 + 1e-9)
     normalized = lower + steps * increment
