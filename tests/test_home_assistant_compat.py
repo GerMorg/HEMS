@@ -36,6 +36,7 @@ from custom_components.home_energy_manager.const import (
 )
 from custom_components.home_energy_manager.coordinator import (
     HEMSCoordinator,
+    _battery_flow_required,
     _latest_total_load_sample_age_seconds,
     _max_age_for_role,
     _normalise_value,
@@ -499,6 +500,12 @@ def test_operating_mode_selector_falls_back_from_invalid_persisted_value() -> No
         coordinator=SimpleNamespace(options={CONF_MODE: "mystery"})
     )
     assert HEMSModeSelect.current_option.fget(entity) == "monitor"
+
+
+def test_household_balance_requires_battery_power_when_battery_is_mapped() -> None:
+    assert _battery_flow_required({ROLE_BATTERY_POWER: "sensor.battery_power"})
+    assert _battery_flow_required({"battery_soc": "sensor.battery_soc"})
+    assert not _battery_flow_required({})
 
 
 def test_legacy_battery_flow_toggle_is_discarded() -> None:
