@@ -200,10 +200,13 @@ class EnergyHistory:
         self, role: str, *, entity_id: str, domain: str, value: Any
     ) -> None:
         """Persist the original device value before HEMS takes write ownership."""
-        self.control_baselines.setdefault(
-            role,
-            {"entity_id": entity_id, "domain": domain, "value": value},
-        )
+        current = self.control_baselines.get(role)
+        if current is None or current.get("entity_id") != entity_id:
+            self.control_baselines[role] = {
+                "entity_id": entity_id,
+                "domain": domain,
+                "value": value,
+            }
 
     def control_baseline(self, role: str, entity_id: str) -> dict[str, Any] | None:
         """Return a baseline only when it belongs to the currently mapped entity."""
