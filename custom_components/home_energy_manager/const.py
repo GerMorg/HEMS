@@ -6,7 +6,7 @@ from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
 NAME = "Home Energy Manager"
-VERSION = "0.6.4"
+VERSION = "0.6.5"
 PLATFORMS = (Platform.SENSOR, Platform.SELECT, Platform.BUTTON)
 
 CONF_NAME = "name"
@@ -18,6 +18,7 @@ CONF_GRID_EXPORT_POWER_SIGN = "grid_export_power_sign"
 CONF_HOUSE_LOAD_INCLUDES_EV = "house_load_includes_ev_charger"
 CONF_BATTERY_POWER_SIGN = "battery_power_sign"
 CONF_BATTERY_POWER_MAX_AGE_SECONDS = "battery_power_max_age_seconds"
+CONF_BATTERY_STANDBY_ENTITY = "battery_standby_entity"
 CONF_EV_CHARGING_POWER_SIGN = "ev_charging_power_sign"
 CONF_POWER_SENSOR_MAX_AGE_SECONDS = "power_sensor_max_age_seconds"
 CONF_SOC_SENSOR_MAX_AGE_SECONDS = "soc_sensor_max_age_seconds"
@@ -96,6 +97,7 @@ SERVICE_PLAN_TRIP = "plan_trip"
 SERVICE_CLEAR_TRIP = "clear_trip_plan"
 
 MAX_STALE_POWER_SECONDS = 900
+BATTERY_STANDBY_MAX_AGE_SECONDS = 60
 
 MODE_MONITOR = "monitor"
 MODE_SHADOW = "shadow"
@@ -175,6 +177,7 @@ DEFAULTS = {
     CONF_BATTERY_POWER_SIGN: BATTERY_SIGN_POSITIVE_CHARGING,
     # Battery telemetry often updates less frequently than grid/PV power.
     CONF_BATTERY_POWER_MAX_AGE_SECONDS: MAX_STALE_POWER_SECONDS,
+    CONF_BATTERY_STANDBY_ENTITY: None,
     CONF_EV_CHARGING_POWER_SIGN: HOUSE_LOAD_SIGN_POSITIVE,
     CONF_POWER_SENSOR_MAX_AGE_SECONDS: 120,
     CONF_SOC_SENSOR_MAX_AGE_SECONDS: 86_400,
