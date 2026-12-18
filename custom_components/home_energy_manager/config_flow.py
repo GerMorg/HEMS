@@ -25,6 +25,7 @@ from .const import (
     CONF_BATTERY_MAX_CHARGE,
     CONF_BATTERY_MAX_DISCHARGE,
     CONF_BATTERY_POWER_MAX_AGE_SECONDS,
+    CONF_BATTERY_STANDBY_ENTITY,
     CONF_BATTERY_POWER_SIGN,
     CONF_BATTERY_PROTECT_SOC_PCT,
     CONF_BATTERY_RESERVE_SOC,
@@ -108,7 +109,7 @@ from .const import (
     ROLE_GRID_POWER,
     migrate_operating_mode_options,
 )
-from .discovery import discover_entities
+from .discovery import discover_battery_standby_entity, discover_entities
 from .hem_core.calendar_features import AUSTRIAN_STATES
 from .installation import get_installation_status, installation_summary
 
@@ -133,7 +134,8 @@ def _entity_option_label(hass, entity_id: str) -> str:
 def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
     """Return a serialisable, range-checked options dictionary for the entry."""
     entity_keys = {f"{role}_entity" for role in ENTITY_ROLES} | {
-        CONF_SPECIAL_DAY_CALENDAR
+        CONF_SPECIAL_DAY_CALENDAR,
+        CONF_BATTERY_STANDBY_ENTITY,
     } | set(CONTROL_ENTITY_KEYS)
     # PV coordinates are optional persisted values: before the forecast step,
     # keep them absent so the form can fall back to Home Assistant's location.
@@ -382,6 +384,9 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 self._options[f"{role}_entity"] = (
                     user_input.get(f"{role}_entity") or None
                 )
+            self._options[CONF_BATTERY_STANDBY_ENTITY] = (
+                user_input.get(CONF_BATTERY_STANDBY_ENTITY) or None
+            )
             mapped_separate = bool(
                 self._options.get(f"{ROLE_GRID_IMPORT_POWER}_entity")
                 or self._options.get(f"{ROLE_GRID_EXPORT_POWER}_entity")
@@ -391,11 +396,17 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             return await self.async_step_grid()
 
         discovered = discover_entities(self.hass)
+        suggested_battery_standby = discover_battery_standby_entity(self.hass)
         suggested = {
             f"{role}_entity": self._options.get(f"{role}_entity")
             for role in ENTITY_ROLES
             if self._options.get(f"{role}_entity")
         }
+        if self._options.get(CONF_BATTERY_STANDBY_ENTITY) or suggested_battery_standby:
+            suggested[CONF_BATTERY_STANDBY_ENTITY] = (
+                self._options.get(CONF_BATTERY_STANDBY_ENTITY)
+                or suggested_battery_standby
+            )
         mapped_roles = self._mapped_roles()
         visible_roles = [
             role
@@ -420,16 +431,24 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     )
                     for role in visible_roles
                 },
+                probatio.Optional(CONF_BATTERY_STANDBY_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="binary_sensor")
+                ),
             }
         )
+        entity_summary_items = {
+            role: self._options.get(f"{role}_entity") or discovered.get(role)
+            for role in ENTITY_ROLES
+        }
+        battery_standby_entity = (
+            self._options.get(CONF_BATTERY_STANDBY_ENTITY)
+            or suggested_battery_standby
+        )
+        if battery_standby_entity:
+            entity_summary_items["battery_standby"] = battery_standby_entity
         entity_summary = "; ".join(
             f"{role}: {_entity_option_label(self.hass, entity_id)}"
-            for role, entity_id in sorted(
-                {
-                    role: self._options.get(f"{role}_entity") or discovered.get(role)
-                    for role in ENTITY_ROLES
-                }.items()
-            )
+            for role, entity_id in sorted(entity_summary_items.items())
             if entity_id
         ) or "none"
         return self.async_show_form(
