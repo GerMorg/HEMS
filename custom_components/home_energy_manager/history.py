@@ -72,7 +72,7 @@ class EnergyHistory:
         self.current_interval: dict[str, Any] | None = None
         self.current_load_interval: dict[str, Any] | None = None
         self.control_baselines: dict[str, dict[str, Any]] = {}
-        self.trip_plan: dict[str, Any] | None = None
+        self.trip_plan: dict[str, Any] | None = None\n        self.trip_draft: dict[str, Any] | None = None
         self._profile_month_stores: dict[str, Store] = {}
         self._profile_months: set[str] = set()
         self._dirty_profile_months: set[str] = set()
@@ -642,7 +642,7 @@ class EnergyHistory:
                     "current_interval": self.current_interval,
                     "profile_months": sorted(self._profile_months),
                     "control_baselines": self.control_baselines,
-                    "trip_plan": self.trip_plan,
+                    "trip_plan": self.trip_plan,\n                    "trip_draft": self.trip_draft,
                 }
             )
             self._last_save = now
