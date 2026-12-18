@@ -85,11 +85,12 @@ def derive_house_load_power_w(
     include_battery_flow: bool = False,
     negative_tolerance_w: float = 50.0,
 ) -> float | None:
-    """Derive house demand from inverter generation and separate grid flows.
+    """Derive household demand from PV-generator production and grid flows.
 
-    The default balance is inverter AC/PV generation + grid import - grid export.
-    When requested, signed battery power is also removed: positive means charging,
-    negative means discharging. Invalid/missing inputs are not treated as zero.
+    The balance is PV production + grid import - grid export. For hybrid
+    installations, include signed battery power: positive means charging and
+    is subtracted; negative means discharging and is added. Invalid/missing
+    inputs are not treated as zero.
     """
     required = (inverter_power_w, grid_import_power_w, grid_export_power_w)
     if any(value is None for value in required):
