@@ -295,9 +295,14 @@
     }
   },
   "entity": {
-    "datetime": {
-      "id4_trip_departure": {
-        "name": "ID.4 Abfahrt"
+    "date": {
+      "id4_trip_date": {
+        "name": "ID.4 Abfahrtsdatum"
+      }
+    },
+    "time": {
+      "id4_trip_time": {
+        "name": "ID.4 Abfahrtszeit"
       }
     },
     "number": {
