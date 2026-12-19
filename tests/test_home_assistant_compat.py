@@ -3,6 +3,7 @@
 import asyncio
 import importlib
 import json
+import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -178,6 +179,8 @@ def test_manifest_and_translations_are_valid_json() -> None:
     assert manifest["domain"] == "home_energy_manager"
     assert manifest["config_flow"] is True
     assert manifest["version"] == VERSION
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    assert project["project"]["version"] == VERSION
     assert manifest["single_config_entry"] is True
     assert Platform.DATE in PLATFORMS
     assert Platform.TIME in PLATFORMS
@@ -650,13 +653,69 @@ def test_goe_baseline_is_restored_only_when_leaving_next_trip() -> None:
         SimpleNamespace(options={}, history=SimpleNamespace()),
     )
 
-    adapter._last_ev_action = {"status": "eco"}
+    adapter._goe_applied_mode = "eco"
     assert not adapter._should_restore_goe_schedule_baseline("eco")
     assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
 
-    adapter._last_ev_action = {"status": "automatic_stop"}
+    adapter._goe_applied_mode = "automatic_stop"
     assert adapter._should_restore_goe_schedule_baseline("eco")
     assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
+
+    # A previous restore failure remains pending even when the last control
+    # cycle returned an error rather than a mode result.
+    adapter._goe_applied_mode = None
+    adapter._goe_baseline_restore_pending = True
+    assert adapter._should_restore_goe_schedule_baseline("eco")
+
+
+def test_goe_entity_state_matching_accepts_native_readback() -> None:
+    """The verifier compares number, select and switch values to native HA states."""
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+    assert adapter._entity_state_matches(SimpleNamespace(state="12"), "number", 12)
+    assert adapter._entity_state_matches(SimpleNamespace(state="5"), "select", "5")
+    assert adapter._entity_state_matches(SimpleNamespace(state="on"), "switch", True)
+    assert not adapter._entity_state_matches(SimpleNamespace(state="off"), "switch", True)
+    assert not adapter._entity_state_matches(SimpleNamespace(state="unknown"), "number", 12)
+
+
+def test_goe_baseline_restore_keeps_failed_roles_and_clears_successful_roles() -> None:
+    async def exercise() -> None:
+        baselines = {
+            "goe_current_limit": {
+                "entity_id": "number.goe_amp",
+                "domain": "number",
+                "value": 6,
+            },
+            "goe_logic_mode": {
+                "entity_id": "select.goe_lmo",
+                "domain": "select",
+                "value": "4",
+            },
+            "invalid": {"entity_id": None, "domain": "select", "value": "4"},
+        }
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            remove_control_baselines=lambda roles: [
+                baselines.pop(role, None) for role in roles
+            ],
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(),
+            SimpleNamespace(options={}, history=history),
+        )
+        adapter._write_entity = AsyncMock(side_effect=[True, False])
+        result = await adapter.async_restore_originals()
+        assert result["restored"] == ["goe_current_limit"]
+        assert {item["role"] for item in result["failures"]} == {"goe_logic_mode", "invalid"}
+        assert "goe_current_limit" not in baselines
+        assert "goe_logic_mode" in baselines
+        assert "invalid" in baselines
+
+    asyncio.run(exercise())
 
 
 def test_goe_config_entry_is_resolved_from_all_mapped_controls(monkeypatch) -> None:
