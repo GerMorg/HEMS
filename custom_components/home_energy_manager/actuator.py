@@ -487,7 +487,7 @@ class HEMSControlAdapter:
             # unrestricted charge tranche. The live go-e WH session meter bounds
             # the first tranche; the next genuinely newer VW snapshot can extend it.
             requested_energy_wh = float(schedule.get("energy_wh") or 0)
-            if ev_soc_age > EV_SOC_MAX_AGE_SECONDS:
+            if ev_soc_age > 900:
                 requested_energy_wh = min(
                     requested_energy_wh, GOE_INITIAL_STALE_SOC_TRANCHE_WH
                 )
