@@ -278,7 +278,7 @@ class HEMSControlAdapter:
         return bool(
             entity_id
             and entity_id.endswith("_dwo")
-            and self._is_goe_energy_limit_entity(entity_id)
+            and entity_id == self._goe_energy_limit_entities()[0]
         )
 
     def _goe_energy_limit_entities(self) -> tuple[str | None, str | None]:
@@ -580,7 +580,7 @@ class HEMSControlAdapter:
         except (KeyError, TypeError, ValueError, OverflowError):
             return None
         if (
-            entity_id == self._goe_energy_limit_entities()[0]
+            self._is_goe_energy_limit_entity(entity_id)
             and state.attributes.get("unit_of_measurement") == "kWh"
         ):
             # GO-E DWO's native step is 10 Wh. HA's NumberEntity currently
@@ -743,7 +743,7 @@ class HEMSControlAdapter:
     ) -> bool:
         """Compare a reported HA state with a normalized actuator setpoint."""
         if (
-            entity_id == self._goe_energy_limit_entities()[0]
+            self._is_goe_energy_limit_entity(entity_id)
             and domain == "number"
             and state is not None
             and state.state == "unknown"
@@ -842,7 +842,7 @@ class HEMSControlAdapter:
         domain = entity_id.split(".", 1)[0]
         state = self.hass.states.get(entity_id)
         is_energy_limit = (
-            domain == "number" and entity_id == self._goe_energy_limit_entities()[0]
+            domain == "number" and self._is_goe_energy_limit_entity(entity_id)
         )
         if state is None or state.state in {"unavailable", "none", ""}:
             return False
