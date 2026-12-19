@@ -13,13 +13,17 @@ import probatio
 from homeassistant.config_entries import OptionsFlowWithReload
 from homeassistant.const import Platform
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
 import custom_components.home_energy_manager as integration_module
 from custom_components.home_energy_manager import actuator as actuator_module
 from custom_components.home_energy_manager.actuator import HEMSControlAdapter
-from custom_components.home_energy_manager.button import HEMSRediscoverButton
+from custom_components.home_energy_manager.button import (
+    HEMSPlanTripButton,
+    HEMSRediscoverButton,
+)
 from custom_components.home_energy_manager.config_flow import (
     HEMSOptionsFlow,
     _entity_option_label,
@@ -1444,6 +1448,61 @@ def test_sensor_cleanup_removes_only_retired_or_unconfigured_hems_entities(
         "sensor.hems_battery_charge_power",
         "sensor.hems_ev_soc",
     ]
+
+
+def test_trip_plan_button_stays_available_to_explain_missing_inputs() -> None:
+    button = object.__new__(HEMSPlanTripButton)
+    button.coordinator = SimpleNamespace(last_update_success=True)
+    assert HEMSPlanTripButton.available.fget(button) is True
+
+
+def test_trip_plan_button_reports_missing_vehicle_configuration() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        history = SimpleNamespace(
+            trip_draft={
+                "departure_at": (now + timedelta(days=1)).isoformat(),
+                "distance_km": 100.0,
+                "date_confirmed": True,
+                "time_confirmed": True,
+                "distance_confirmed": True,
+                "submitted": False,
+            }
+        )
+        button = object.__new__(HEMSPlanTripButton)
+        button.coordinator = SimpleNamespace(
+            history=history,
+            options={},
+            data={
+                "ev_soc_pct": 65.0,
+                "sensor_age_seconds": {"ev_soc": 10},
+            },
+        )
+
+        try:
+            await HEMSPlanTripButton.async_press(button)
+        except HomeAssistantError as err:
+            assert "battery capacity" in str(err).lower()
+        else:
+            raise AssertionError("Missing vehicle configuration must be reported.")
+
+    asyncio.run(exercise())
+
+
+def test_trip_plan_button_reports_incomplete_draft_when_pressed() -> None:
+    async def exercise() -> None:
+        button = object.__new__(HEMSPlanTripButton)
+        button.coordinator = SimpleNamespace(
+            history=SimpleNamespace(trip_draft={}),
+        )
+        try:
+            await HEMSPlanTripButton.async_press(button)
+        except HomeAssistantError as err:
+            assert "departure date and trip distance" in str(err).lower()
+        else:
+            raise AssertionError("Incomplete trip input must be reported.")
+
+    asyncio.run(exercise())
 
 
 def test_rediscover_button_reloads_entry_to_rebuild_optional_entities() -> None:
