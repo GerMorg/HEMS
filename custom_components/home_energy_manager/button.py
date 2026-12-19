@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from math import isfinite
+
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
@@ -96,7 +98,12 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
             )
         except (TypeError, ValueError, OverflowError):
             return False
-        if capacity <= 0 or consumption <= 0:
+        if (
+            not isfinite(capacity)
+            or not isfinite(consumption)
+            or capacity <= 0
+            or consumption <= 0
+        ):
             return False
         data = self.coordinator.data or {}
         soc_age = (data.get("sensor_age_seconds") or {}).get("ev_soc")
