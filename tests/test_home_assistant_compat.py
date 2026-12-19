@@ -1574,7 +1574,9 @@ def test_trip_plan_button_reports_incomplete_draft_when_pressed() -> None:
         try:
             await HEMSPlanTripButton.async_press(button)
         except HomeAssistantError as err:
-            assert "departure date and trip distance" in str(err).lower()
+            message = str(err).lower()
+            assert "id.4 departure" in message
+            assert "trip distance" in message
         else:
             raise AssertionError("Incomplete trip input must be reported.")
 
