@@ -388,6 +388,12 @@ def _ev_control_summary(ev_control: dict) -> str | None:
         return "Lade-Energielimit erreicht – warte auf neuen ID.4-SoC"
     if status == "default_charge_waiting_for_energy":
         return "Sofortladen pausiert – GO-e-Energierückmeldung fehlt"
+    if status == "default_charge" and ev_control.get("priority_override"):
+        current = ev_control.get("scheduled_current_a")
+        phases = ev_control.get("charging_phases")
+        current_text = f"{current} A" if current is not None else "Maximalstrom"
+        phase_text = f", {phases}-phasig" if phases in {1, 3} else ""
+        return f"Fahrtpriorität aktiv – {current_text}{phase_text}"
     if status == "default_charge" and ev_control.get("deadline_feasible") is False:
         return "Sofortladen aktiv – Ziel gefährdet, DWO begrenzt"
     if status == "default_charge":
@@ -550,6 +556,19 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "charging_phases": ev_control.get("charging_phases"),
                 "phase_mode": ev_control.get("phase_mode"),
                 "deadline_feasible": ev_control.get("deadline_feasible"),
+                "priority_override": ev_control.get("priority_override", False),
+                "grid_limit_overridden": ev_control.get("grid_limit_overridden", False),
+                "battery_priority_support": (
+                    (data.get("control_status") or {})
+                    .get("fronius", {})
+                    .get("status")
+                    == "trip_priority_support"
+                ),
+                "battery_priority_reason": (
+                    (data.get("control_status") or {})
+                    .get("fronius", {})
+                    .get("reason")
+                ),
                 "deadline_status": (
                     "at_risk"
                     if ev_control.get("deadline_feasible") is False
