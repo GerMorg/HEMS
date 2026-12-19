@@ -17,9 +17,9 @@ from homeassistant.util import dt as dt_util
 from . import HEMSConfigEntry
 from .const import (
     DOMAIN,
+    EV_SOC_PLANNING_MAX_AGE_SECONDS,
     NAME,
     ROLE_EV_SOC,
-    EV_SOC_PLANNING_MAX_AGE_SECONDS,
     SERVICE_CLEAR_TRIP,
     SERVICE_PLAN_TRIP,
     VERSION,
@@ -107,7 +107,10 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
         ):
             return False
         data = self.coordinator.data or {}
-        soc_age = data.get("ev_soc_age_seconds", (data.get("sensor_age_seconds") or {}).get("ev_soc"))
+        soc_age = data.get(
+            "ev_soc_age_seconds",
+            (data.get("sensor_age_seconds") or {}).get("ev_soc"),
+        )
         return bool(
             data.get("ev_soc_last_known_pct", data.get("ev_soc_pct")) is not None
             and soc_age is not None
