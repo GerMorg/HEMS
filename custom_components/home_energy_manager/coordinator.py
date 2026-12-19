@@ -376,7 +376,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 restore["failures"],
             )
         self.refresh_entity_map()
-        if not self.control_adapter._baseline_recovery_blocked:
+        if not self.control_adapter.baseline_recovery_blocked:
             await self.control_adapter.async_start()
 
     def refresh_entity_map(self) -> None:
