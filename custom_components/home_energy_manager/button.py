@@ -146,7 +146,10 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
             )
 
         data = self.coordinator.data or {}
-        soc_age = data.get("ev_soc_age_seconds", (data.get("sensor_age_seconds") or {}).get("ev_soc"))
+        soc_age = data.get(
+            "ev_soc_age_seconds",
+            (data.get("sensor_age_seconds") or {}).get("ev_soc"),
+        )
         if (
             data.get("ev_soc_last_known_pct", data.get("ev_soc_pct")) is None
             or soc_age is None
