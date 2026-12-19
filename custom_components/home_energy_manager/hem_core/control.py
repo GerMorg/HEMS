@@ -401,8 +401,13 @@ def plan_ev_charge_with_phase_control(
 
     # Three-phase charging is not currently supported by the verified grid
     # headroom (for example, below its 6 A minimum). Retain the safe one-phase
-    # best-effort schedule rather than exceed the available import capacity.
-    return {**single_phase, "phases": 1, "phase_mode": "1"}
+    # best-effort current; when even that cannot meet the deadline, use the
+    # supervised Default/Basic fallback instead of a non-starting Next Trip.
+    return {
+        **_use_default_charge_when_deadline_is_infeasible(single_phase),
+        "phases": 1,
+        "phase_mode": "1",
+    }
 
 
 def plan_solar_overflow_absorption(
