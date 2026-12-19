@@ -62,7 +62,7 @@ GOE_DOMAIN = "goecharger_api2"
 GOE_PV_DATA_SERVICE = "set_pv_data"
 GOE_PV_DATA_INTERVAL_SECONDS = 4.0
 EV_CONNECTION_MAX_AGE_SECONDS = 120
-EV_SOC_MAX_AGE_SECONDS = 1800
+GOE_FRESH_SOC_THRESHOLD_SECONDS = 900
 GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
 GOE_WRITE_VERIFY_TIMEOUT_SECONDS = 3.0
 GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS = EV_SOC_PLANNING_MAX_AGE_SECONDS
@@ -487,7 +487,7 @@ class HEMSControlAdapter:
             # unrestricted charge tranche. The live go-e WH session meter bounds
             # the first tranche; the next genuinely newer VW snapshot can extend it.
             requested_energy_wh = float(schedule.get("energy_wh") or 0)
-            if ev_soc_age > 900:
+            if ev_soc_age > GOE_FRESH_SOC_THRESHOLD_SECONDS:
                 requested_energy_wh = min(
                     requested_energy_wh, GOE_INITIAL_STALE_SOC_TRANCHE_WH
                 )
