@@ -700,7 +700,7 @@ class HEMSControlAdapter:
             }
         return plan
 
-    def _departure_target(self, now: datetime, ev_soc: float | None) -> dict:
+    async def _departure_target(self, now: datetime, ev_soc: float | None) -> dict:
         """Prefer a one-off user trip; otherwise use the learned mobility pattern."""
         manual = self.history.trip_plan
         if isinstance(manual, dict):
@@ -713,17 +713,34 @@ class HEMSControlAdapter:
                 self.history.clear_trip_plan()
             else:
                 if departure.tzinfo is not None and departure > now:
+                    stored_target = manual.get("target_soc_pct")
                     if ev_soc is None:
                         return {
                             "status": "waiting_for_vehicle_soc",
                             "departure_at": departure,
                             "distance_km": distance_km,
-                            "target_soc_pct": None,
+                            "target_soc_pct": stored_target,
                             "source": "manual_trip",
                             "reason": (
                                 "The planned trip is saved, but the ID.4 SoC "
                                 "measurement is missing or older than 30 minutes."
                             ),
+                        }
+                    try:
+                        stored_target_value = float(stored_target)
+                    except (TypeError, ValueError, OverflowError):
+                        stored_target_value = None
+                    if (
+                        stored_target_value is not None
+                        and isfinite(stored_target_value)
+                        and 0 <= stored_target_value <= 100
+                    ):
+                        return {
+                            "status": "manual",
+                            "departure_at": departure,
+                            "distance_km": distance_km,
+                            "target_soc_pct": round(stored_target_value, 1),
+                            "source": "manual_trip",
                         }
                     try:
                         target = manual_trip_target_soc(
@@ -770,11 +787,16 @@ class HEMSControlAdapter:
                             "source": "manual_trip",
                             "reason": reason,
                         }
+                    # Older persisted plans may predate the absolute target.
+                    # Calculate it once and store it; never move the goal as SoC rises.
+                    manual["target_soc_pct"] = round(float(target), 1)
+                    self.history.set_trip_plan(manual)
+                    await self.history.async_save(force=True)
                     return {
                         "status": "manual",
                         "departure_at": departure,
                         "distance_km": distance_km,
-                        "target_soc_pct": target,
+                        "target_soc_pct": round(float(target), 1),
                         "source": "manual_trip",
                     }
                 if departure.tzinfo is not None and departure <= now:
@@ -896,7 +918,7 @@ class HEMSControlAdapter:
         ev_power_age = sensor_ages.get("ev_charging_power")
         if ev_power_age is None or ev_power_age > 60:
             ev_power = None
-        trip = self._departure_target(now, ev_soc)
+        trip = await self._departure_target(now, ev_soc)
         departure = (
             trip.get("departure_at")
             if isinstance(trip.get("departure_at"), datetime)
