@@ -939,7 +939,7 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
             ev_soc_age=1500.0,
         )
         assert third["status"] == "default_charge_waiting_for_soc"
-        assert not third["ok"] is False
+        assert third["ok"] is True
         adapter._write_entity.assert_awaited_once()
 
         # A genuinely newer SoC snapshot allows a new bounded energy tranche.
