@@ -541,7 +541,10 @@ class HEMSControlAdapter:
             "reason": (
                 "GO-e Default/Basic is supervised by a native wallbox energy ceiling."
                 if not user_limit_restricts_target
-                else "The user's existing GO-e energy limit is more restrictive than the calculated trip target."
+                else (
+                    "The user's existing GO-e energy limit is more restrictive "
+                    "than the calculated trip target."
+                )
             ),
             "session_energy_wh": session_wh,
             "energy_limit_wh": round(active_target_wh, 1),
