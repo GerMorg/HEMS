@@ -2065,6 +2065,7 @@ def test_trip_plan_button_reports_missing_vehicle_configuration() -> None:
             options={},
             data={
                 "ev_soc_pct": 65.0,
+                "ev_soc_age_seconds": 10,
                 "sensor_age_seconds": {"ev_soc": 10},
             },
         )
