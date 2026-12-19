@@ -1967,10 +1967,37 @@ def test_ev_control_summary_distinguishes_supervised_default_and_blocked_fallbac
     ) == "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"
 
 
-def test_trip_plan_button_stays_available_to_explain_missing_inputs() -> None:
+def test_trip_plan_button_enables_after_form_and_live_prerequisites_are_ready() -> None:
+    now = datetime.now(UTC)
+    history = SimpleNamespace(
+        trip_draft={
+            "departure_at": (now + timedelta(days=1)).isoformat(),
+            "distance_km": 100.0,
+            "date_confirmed": True,
+            "time_confirmed": True,
+            "distance_confirmed": True,
+            "submitted": False,
+        }
+    )
+    coordinator = SimpleNamespace(
+        last_update_success=False,
+        history=history,
+        options={
+            "ev_battery_capacity_kwh": 77.0,
+            "ev_consumption_kwh_per_100km": 20.0,
+        },
+        data={
+            "ev_soc_pct": 65.0,
+            "sensor_age_seconds": {"ev_soc": 10},
+        },
+    )
     button = object.__new__(HEMSPlanTripButton)
-    button.coordinator = SimpleNamespace(last_update_success=False)
+    button.coordinator = coordinator
+
     assert HEMSPlanTripButton.available.fget(button) is True
+
+    history.trip_draft["time_confirmed"] = False
+    assert HEMSPlanTripButton.available.fget(button) is False
 
 
 def test_trip_plan_button_reports_missing_vehicle_configuration() -> None:
