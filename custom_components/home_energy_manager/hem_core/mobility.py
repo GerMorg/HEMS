@@ -65,12 +65,10 @@ def infer_next_trip_plan(
         stamp = _timestamp(sample.get("timestamp"))
         connected = sample.get("ev_connected")
         state_of_charge = _soc(sample.get("ev_soc_pct"))
-        # Legacy samples did not retain the entity's report timestamp. Treat
-        # their own sample timestamp as the best available historical evidence;
-        # all newly recorded samples carry ev_soc_updated_at explicitly.
+        # Old history has no trustworthy SoC report timestamp. Keep its
+        # connection transitions for departure-pattern learning, but never
+        # use its cached SoC to calculate a completed trip's energy.
         soc_stamp = _timestamp(sample.get("ev_soc_updated_at"))
-        if soc_stamp is None and "ev_soc_updated_at" not in sample:
-            soc_stamp = stamp
         if (
             stamp is None
             or stamp.astimezone(UTC) < cutoff
