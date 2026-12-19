@@ -1040,12 +1040,18 @@ class HEMSControlAdapter:
             if not await self._capture_baseline("fronius_discharge_limit", number_id):
                 return {
                     "status": "baseline_unavailable",
-                    "reason": "Could not capture the original Fronius discharge limit for trip priority.",
+                    "reason": (
+                        "Could not capture the original Fronius discharge limit "
+                        "for trip priority."
+                    ),
                 }
             if not await self._capture_baseline("fronius_discharge_limit_switch", switch_id):
                 return {
                     "status": "baseline_unavailable",
-                    "reason": "Could not capture the original Fronius discharge switch for trip priority.",
+                    "reason": (
+                        "Could not capture the original Fronius discharge switch "
+                        "for trip priority."
+                    ),
                 }
             number_ok = await self._write_entity(number_id, 100)
             switch_ok = await self._write_entity(switch_id, True)
