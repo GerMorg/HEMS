@@ -685,6 +685,13 @@ class HEMSControlAdapter:
             "source": "mobility_history",
         }
 
+    def _should_restore_goe_schedule_baseline(self, next_mode: str) -> bool:
+        """Restore scheduled setpoints only when leaving an active Next Trip plan."""
+        return (
+            next_mode != "automatic_stop"
+            and self._last_ev_action.get("status") == "automatic_stop"
+        )
+
     async def _apply_goe(self, data: dict, now: datetime) -> dict:
         """Use the existing go-e integration's ECO and Automatic Stop modes."""
         required_entities = (
@@ -1083,7 +1090,7 @@ class HEMSControlAdapter:
             # evaluation creates needless writes and can race the next schedule
             # decision. In steady ECO the user's original values are already in
             # place and must remain untouched.
-            if self._last_ev_action.get("status") == "automatic_stop":
+            if self._should_restore_goe_schedule_baseline(schedule.get("mode")):
                 restore = await self.async_restore_originals(
                     roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
                 )
