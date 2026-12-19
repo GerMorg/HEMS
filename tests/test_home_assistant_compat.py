@@ -993,6 +993,106 @@ def test_goe_default_energy_limit_respects_existing_user_ceiling() -> None:
     asyncio.run(exercise())
 
 
+def test_dwo_baseline_is_not_disabled_until_goe_leaves_default_mode() -> None:
+    async def exercise() -> None:
+        baselines = {
+            "goe_charge_energy_limit": {
+                "entity_id": "number.goe_dwo",
+                "domain": "number",
+                "value": 0.0,
+                "unit": "Wh",
+                "session_target_wh": 7000.0,
+            },
+            "goe_logic_mode": {
+                "entity_id": "select.goe_lmo",
+                "domain": "select",
+                "value": "4",
+            },
+        }
+        writes = []
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            remove_control_baselines=lambda roles: [
+                baselines.pop(role, None) for role in roles
+            ],
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(),
+            SimpleNamespace(
+                options={"goe_logic_mode_entity": "select.goe_lmo"},
+                history=history,
+            ),
+        )
+        adapter._goe_applied_mode = "default_charge"
+
+        async def record_write(entity_id, value):
+            writes.append((entity_id, value))
+            return True
+
+        adapter._write_entity = record_write
+        result = await adapter.async_restore_originals()
+
+        assert not result["failures"]
+        assert writes[0] == ("select.goe_lmo", "4")
+        assert writes[1] == ("number.goe_dwo", 0.0)
+        assert writes[2] == ("select.goe_lmo", "4")
+        assert not baselines
+
+    asyncio.run(exercise())
+
+
+def test_dwo_baseline_restore_can_be_deferred_until_next_trip_is_selected() -> None:
+    async def exercise() -> None:
+        baselines = {
+            "goe_charge_energy_limit": {
+                "entity_id": "number.goe_dwo",
+                "domain": "number",
+                "value": 0.0,
+                "unit": "Wh",
+                "session_target_wh": 7000.0,
+            }
+        }
+        writes = []
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            remove_control_baselines=lambda roles: [
+                baselines.pop(role, None) for role in roles
+            ],
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(),
+            SimpleNamespace(options={}, history=history),
+        )
+        adapter._goe_applied_mode = "default_charge"
+
+        async def record_write(entity_id, value):
+            writes.append((entity_id, value))
+            return True
+
+        adapter._write_entity = record_write
+        result = await adapter.async_restore_originals(
+            roles={"goe_charge_energy_limit"},
+            skip_default_mode_guard=True,
+        )
+        assert result["restored"] == ["goe_charge_energy_limit"]
+        assert writes == [("number.goe_dwo", 0.0)]
+
+    asyncio.run(exercise())
+
+
+def test_default_charge_waiting_statuses_are_recognised_as_owned_modes() -> None:
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+    adapter._goe_applied_mode = "default_charge_waiting_for_soc"
+    assert not adapter._should_restore_goe_schedule_baseline("default_charge")
+    assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
+    assert adapter._should_restore_goe_schedule_baseline("eco")
+
+
 def test_goe_entity_state_matching_accepts_native_readback() -> None:
     """The verifier compares number, select and switch values to native HA states."""
     adapter = HEMSControlAdapter(
