@@ -116,6 +116,7 @@ class HEMSControlAdapter:
         self._pv_last_sent = 0.0
         self._pv_last_error: str | None = None
         self._goe_config_entry_id: str | None = None
+        self._goe_energy_limit_entity_id: str | None = None
         self._pv_data_diagnostics: dict[str, Any] = {
             "status": "not_started",
             "reason": "No go-e PV telemetry has been sent yet.",
@@ -274,19 +275,21 @@ class HEMSControlAdapter:
         return candidates[0].entity_id if len(candidates) == 1 else None
 
     def _is_goe_energy_limit_entity(self, entity_id: str | None) -> bool:
-        """Only resolve the charger registry for an entity that can actually be DWO."""
-        return bool(
-            entity_id
-            and entity_id.endswith("_dwo")
-            and entity_id == self._goe_energy_limit_entities()[0]
-        )
+        """Compare against the cached charger-specific DWO entity, resolving lazily."""
+        if not entity_id:
+            return False
+        if self._goe_energy_limit_entity_id is not None:
+            return entity_id == self._goe_energy_limit_entity_id
+        if not entity_id.endswith("_dwo"):
+            return False
+        dwo_id, _ = self._goe_energy_limit_entities()
+        return entity_id == dwo_id
 
     def _goe_energy_limit_entities(self) -> tuple[str | None, str | None]:
         """Resolve the charger-side energy cap and its plug-in session counter."""
-        return (
-            self._goe_sibling_entity("number", "dwo"),
-            self._goe_sibling_entity("sensor", "wh"),
-        )
+        dwo_id = self._goe_sibling_entity("number", "dwo")
+        self._goe_energy_limit_entity_id = dwo_id
+        return dwo_id, self._goe_sibling_entity("sensor", "wh")
 
     def _goe_session_energy_wh(
         self, entity_id: str | None, now: datetime
@@ -679,7 +682,12 @@ class HEMSControlAdapter:
                 )
                 return False
             state = self.hass.states.get(entity_id)
-            is_energy_limit = self._is_goe_energy_limit_entity(entity_id)
+            is_energy_limit = (
+                role == GOE_CHARGE_ENERGY_LIMIT_ROLE
+                or self._is_goe_energy_limit_entity(entity_id)
+            )
+            if is_energy_limit:
+                self._goe_energy_limit_entity_id = entity_id
             if state is None or state.state in {"unavailable", "none", ""}:
                 return False
             domain = entity_id.split(".", 1)[0]
@@ -2346,6 +2354,8 @@ class HEMSControlAdapter:
         dwo_baseline = self.history.control_baselines.get(
             GOE_CHARGE_ENERGY_LIMIT_ROLE
         )
+        if isinstance(dwo_baseline, dict) and dwo_baseline.get("entity_id"):
+            self._goe_energy_limit_entity_id = dwo_baseline["entity_id"]
         default_may_be_active = (
             self._goe_applied_mode in default_modes
             or (
@@ -2398,6 +2408,19 @@ class HEMSControlAdapter:
                     raise ValueError("The stored baseline is incomplete.")
                 if domain not in {"switch", "number", "select"}:
                     raise ValueError(f"Unsupported baseline domain: {domain}.")
+                if role == GOE_CHARGE_ENERGY_LIMIT_ROLE:
+                    stored_unit = baseline.get("unit", "Wh")
+                    current_state = self.hass.states.get(entity_id)
+                    current_unit = (
+                        current_state.attributes.get("unit_of_measurement")
+                        if current_state is not None
+                        else None
+                    ) or stored_unit
+                    if stored_unit not in {"Wh", "kWh"} or current_unit not in {"Wh", "kWh"}:
+                        raise ValueError("The stored DWO baseline uses an unsupported energy unit.")
+                    if stored_unit != current_unit:
+                        value_wh = float(value) * (1000 if stored_unit == "kWh" else 1)
+                        value = value_wh / 1000 if current_unit == "kWh" else value_wh
                 if not await self._write_entity(entity_id, value):
                     raise ValueError("The original value is not currently supported by the entity.")
                 restored.append(role)
