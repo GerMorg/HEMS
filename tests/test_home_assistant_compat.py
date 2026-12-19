@@ -643,6 +643,22 @@ def test_control_adapter_synchronizes_keepalive_with_operating_mode() -> None:
     asyncio.run(exercise())
 
 
+def test_goe_baseline_is_restored_only_when_leaving_next_trip() -> None:
+    """Steady ECO must not repeatedly rewrite the user's captured baseline."""
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+
+    adapter._last_ev_action = {"status": "eco"}
+    assert not adapter._should_restore_goe_schedule_baseline("eco")
+    assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
+
+    adapter._last_ev_action = {"status": "automatic_stop"}
+    assert adapter._should_restore_goe_schedule_baseline("eco")
+    assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
+
+
 def test_goe_config_entry_is_resolved_from_all_mapped_controls(monkeypatch) -> None:
     registry_entries = {
         entity_id: SimpleNamespace(
