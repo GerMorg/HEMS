@@ -948,6 +948,7 @@ def test_goe_baseline_restore_keeps_failed_roles_and_clears_successful_roles() -
                 "value": "4",
             },
             "invalid": {"entity_id": None, "domain": "select", "value": "4"},
+            "corrupt": "not-a-baseline-object",
         }
         history = SimpleNamespace(
             control_baselines=baselines,
@@ -963,7 +964,11 @@ def test_goe_baseline_restore_keeps_failed_roles_and_clears_successful_roles() -
         adapter._write_entity = AsyncMock(side_effect=[True, False])
         result = await adapter.async_restore_originals()
         assert result["restored"] == ["goe_current_limit"]
-        assert {item["role"] for item in result["failures"]} == {"goe_logic_mode", "invalid"}
+        assert {item["role"] for item in result["failures"]} == {
+            "goe_logic_mode",
+            "invalid",
+            "corrupt",
+        }
         assert "goe_current_limit" not in baselines
         assert "goe_logic_mode" in baselines
         assert "invalid" in baselines
