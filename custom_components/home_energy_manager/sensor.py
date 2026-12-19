@@ -392,6 +392,7 @@ def _ev_control_summary(ev_control: dict) -> str | None:
         return "ECO aktiv – PV-Überschuss hat Vorrang"
     if status in {
         "baseline_restore_failed",
+        "baseline_recovery_blocked",
         "baseline_unavailable",
         "connection_unavailable",
         "configuration_error",
