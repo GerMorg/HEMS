@@ -383,9 +383,13 @@ def _ev_control_summary(ev_control: dict) -> str | None:
     """Summarise the confirmed EVSE mode and whether the departure target is feasible."""
     status = ev_control.get("status")
     if ev_control.get("default_fallback_blocked"):
-        return "Sofortladen gesperrt – ID.4-Ladestand nicht aktuell"
+        return "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"
+    if status == "default_charge_waiting_for_soc":
+        return "Lade-Energielimit erreicht – warte auf neuen ID.4-SoC"
+    if status == "default_charge_waiting_for_energy":
+        return "Sofortladen aktiv – warte auf GO-e-Energierückmeldung"
     if status == "default_charge":
-        return "Sofortladen aktiv – Abfahrtsziel gefährdet"
+        return "Sofortladen aktiv – wallboxseitig energiebegrenzt"
     if status == "automatic_stop":
         if ev_control.get("deadline_feasible") is False:
             return "Next Trip aktiv – Abfahrtsziel gefährdet"
@@ -561,6 +565,15 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "configured_grid_limit_kw": ev_control.get("configured_grid_limit_kw"),
                 "safety_margin_pct": ev_control.get("safety_margin_pct"),
                 "default_fallback_blocked": ev_control.get("default_fallback_blocked", False),
+                "goe_session_energy_wh": ev_control.get("goe_session_energy_wh"),
+                "goe_energy_limit_wh": ev_control.get("goe_energy_limit_wh"),
+                "goe_session_energy_age_seconds": ev_control.get(
+                    "goe_session_energy_age_seconds"
+                ),
+                "goe_energy_limit_waiting": ev_control.get("goe_energy_limit_waiting", False),
+                "goe_energy_limit_user_restricted": ev_control.get(
+                    "goe_energy_limit_user_restricted", False
+                ),
                 "operating_mode": data.get("mode"),
                 "active_control_enabled": data.get("mode") == "active",
                 "vehicle_soc_pct": data.get("ev_soc_pct"),
