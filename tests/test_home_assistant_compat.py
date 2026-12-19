@@ -980,32 +980,32 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
             return_value=("number.goe_dwo", "sensor.goe_wh")
         )
         adapter._write_entity = AsyncMock(return_value=True)
-        schedule = {"energy_wh": 4500.0}
+        schedule = {"energy_wh": 8000.0}
 
         first = await adapter._ensure_goe_default_energy_limit(
             schedule=schedule,
             now=now,
             ev_soc=55.0,
-            ev_soc_age=900.0,
+            ev_soc_age=901.0,
         )
         assert first["ok"]
-        assert first["energy_limit_wh"] == 7000.0
+        assert first["energy_limit_wh"] == 7500.0
         assert baselines["goe_charge_energy_limit"]["value"] == 0.0
         assert baselines["goe_charge_energy_limit"]["session_start_wh"] == 2500.0
-        adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 7000.0)
+        adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 7500.0)
 
         # A normal HEMS poll does not keep moving the energy ceiling forward.
         second = await adapter._ensure_goe_default_energy_limit(
             schedule=schedule,
             now=now + timedelta(seconds=15),
             ev_soc=55.0,
-            ev_soc_age=915.0,
+            ev_soc_age=916.0,
         )
-        assert second["energy_limit_wh"] == 7000.0
+        assert second["energy_limit_wh"] == 7500.0
         adapter._write_entity.assert_awaited_once()
 
         # Reaching DWO does not start another tranche from the same VW snapshot.
-        wh_state.state = "7000"
+        wh_state.state = "7500"
         wh_state.last_reported = now + timedelta(minutes=10)
         wh_state.last_updated = wh_state.last_reported
         wh_state.last_changed = wh_state.last_reported
@@ -1030,9 +1030,9 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
             ev_soc_age=0.0,
         )
         assert fourth["ok"]
-        assert fourth["energy_limit_wh"] == 10_000.0
+        assert fourth["energy_limit_wh"] == 10_500.0
         assert adapter._write_entity.await_count == 2
-        adapter._write_entity.assert_awaited_with("number.goe_dwo", 10_000.0)
+        adapter._write_entity.assert_awaited_with("number.goe_dwo", 10_500.0)
 
     asyncio.run(exercise())
 
