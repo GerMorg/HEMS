@@ -126,6 +126,11 @@ class HEMSControlAdapter:
         self._goe_baseline_restore_pending = False
         self._baseline_recovery_blocked = False
 
+    @property
+    def baseline_recovery_blocked(self) -> bool:
+        """Whether unresolved persisted baselines prevent new device ownership."""
+        return self._baseline_recovery_blocked
+
     def _option(self, key: str, default=None):
         return self.coordinator.options.get(key, default)
 
@@ -322,6 +327,12 @@ class HEMSControlAdapter:
         async with self._baseline_lock:
             existing = self.history.control_baselines.get(role)
             if existing is not None:
+                if not isinstance(existing, dict):
+                    _LOGGER.error(
+                        "HEMS refuses control of %s: its stored baseline is malformed.",
+                        entity_id,
+                    )
+                    return False
                 if existing.get("entity_id") != entity_id:
                     _LOGGER.error(
                         "HEMS refuses control of %s: an unresolved baseline belongs "
@@ -1652,6 +1663,16 @@ class HEMSControlAdapter:
         )
         for role, baseline in baselines:
             if roles is not None and role not in roles:
+                continue
+            if not isinstance(baseline, dict):
+                failures.append(
+                    {
+                        "role": role,
+                        "entity_id": None,
+                        "error": "The stored baseline is malformed.",
+                    }
+                )
+                _LOGGER.warning("Unable to restore malformed HEMS baseline for %s.", role)
                 continue
             entity_id = baseline.get("entity_id")
             domain = baseline.get("domain")
