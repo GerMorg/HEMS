@@ -28,8 +28,11 @@ entity in an existing card with the new **ID.4 Abfahrtsdatum** and
 The date, time and distance values are stored together in the HEMS local history
 and survive Home Assistant restarts. Date and time are separate native input
 rows, so both can be changed directly in the card without opening a second
-dialog. The plan button stays unavailable until all three values have been
-changed explicitly; the displayed defaults cannot accidentally be submitted.
+dialog. The plan button becomes available as soon as the date, time and distance
+have been explicitly confirmed, the departure is in the future, the vehicle
+configuration is valid and a fresh ID.4 SoC is available. The visible defaults
+cannot accidentally be submitted. Its availability is recalculated whenever
+one of the form inputs or the coordinator data changes.
 
 A manual plan requires a mapped ID.4 SoC sensor with a reading no older than
 30 minutes and a configured usable vehicle battery capacity and consumption
@@ -38,8 +41,15 @@ silently capped at 100%.
 
 The status entity also makes the operating mode explicit. A saved trip in
 Monitor or Shadow is only stored and displayed. Actual vehicle charging control
-requires HEMS **Active** mode and valid mapped go-e control entities. The
-dashboard does not bypass the existing Active-mode safety gate.
+requires HEMS **Active** mode and valid mapped go-e control entities. A
+manual trip takes priority over the configured grid-import target once its
+charging window begins: HEMS keeps the live go-e current/adapter limits, uses
+three phases when the mapped charger supports them, releases Fronius battery
+discharge above the configured protection reserve, and allows additional grid
+import if required. Before that window, native PV/ECO charging remains in
+control. Urgent Default/Basic charging is supervised by the go-e native DWO
+energy ceiling and the live vehicle SoC. The dashboard does not bypass the
+existing Active-mode safety gate or electrical/device protections.
 
 HEMS deliberately uses Home Assistant's built-in entities and card instead of
 a separate custom frontend. This keeps the form available on mobile and desktop
