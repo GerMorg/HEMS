@@ -1743,7 +1743,7 @@ def test_ev_control_summary_distinguishes_supervised_default_and_blocked_fallbac
 
 def test_trip_plan_button_stays_available_to_explain_missing_inputs() -> None:
     button = object.__new__(HEMSPlanTripButton)
-    button.coordinator = SimpleNamespace(last_update_success=True)
+    button.coordinator = SimpleNamespace(last_update_success=False)
     assert HEMSPlanTripButton.available.fget(button) is True
 
 
