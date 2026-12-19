@@ -54,6 +54,7 @@ from custom_components.home_energy_manager.select import HEMSModeSelect
 from custom_components.home_energy_manager.sensor import (
     RETIRED_SENSOR_KEYS,
     SENSORS,
+    _ev_control_summary,
     _active_sensor_descriptions,
     _cleanup_unneeded_sensor_entities,
 )
@@ -171,6 +172,22 @@ def test_selector_configurations_are_valid() -> None:
     )
     selector.EntitySelector(selector.EntitySelectorConfig(domain="sensor"))
     selector.EntitySelector(selector.EntitySelectorConfig(domain="calendar"))
+
+
+def test_ev_control_summary_distinguishes_feasible_and_at_risk_deadlines() -> None:
+    assert _ev_control_summary(
+        {"status": "automatic_stop", "deadline_feasible": True}
+    ) == "Next Trip aktiv – Ziel voraussichtlich rechtzeitig erreichbar"
+    assert _ev_control_summary(
+        {"status": "automatic_stop", "deadline_feasible": False}
+    ) == "Next Trip aktiv – Abfahrtsziel gefährdet"
+    assert _ev_control_summary({"status": "automatic_stop"}) == "Next Trip aktiv"
+    assert _ev_control_summary({"status": "eco"}) == (
+        "ECO aktiv – PV-Überschuss hat Vorrang"
+    )
+    assert _ev_control_summary({"status": "write_failed"}) == (
+        "GO-e-Steuerung nicht bestätigt (write_failed)"
+    )
 
 
 def test_manifest_and_translations_are_valid_json() -> None:
