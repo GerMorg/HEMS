@@ -368,9 +368,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         await self.history.async_load()
         # If Home Assistant restarted while controlling a device, restore the
         # captured baseline before the first active control cycle takes ownership.
-        await self.control_adapter.async_restore_originals()
+        restore = await self.control_adapter.async_restore_originals()
+        if restore["failures"]:
+            _LOGGER.error(
+                "HEMS device control remains blocked until previous baselines are "
+                "restored: %s",
+                restore["failures"],
+            )
         self.refresh_entity_map()
-        await self.control_adapter.async_start()
+        if not self.control_adapter.baseline_recovery_blocked:
+            await self.control_adapter.async_start()
 
     def refresh_entity_map(self) -> None:
         """Refresh suggestions and map only explicit or opt-in discovered entities."""

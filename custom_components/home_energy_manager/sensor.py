@@ -379,6 +379,32 @@ def _cleanup_unneeded_sensor_entities(
     return removed
 
 
+def _ev_control_summary(ev_control: dict) -> str | None:
+    """Summarise the confirmed EVSE mode and whether the departure target is feasible."""
+    status = ev_control.get("status")
+    if status == "automatic_stop":
+        if ev_control.get("deadline_feasible") is False:
+            return "Next Trip aktiv – Abfahrtsziel gefährdet"
+        if ev_control.get("deadline_feasible") is True:
+            return "Next Trip aktiv – Ziel voraussichtlich rechtzeitig erreichbar"
+        return "Next Trip aktiv"
+    if status == "eco":
+        return "ECO aktiv – PV-Überschuss hat Vorrang"
+    if status in {
+        "baseline_restore_failed",
+        "baseline_recovery_blocked",
+        "baseline_unavailable",
+        "connection_unavailable",
+        "configuration_error",
+        "goe_service_missing",
+        "phase_mode_unavailable",
+        "write_failed",
+        "error",
+    }:
+        return f"GO-e-Steuerung nicht bestätigt ({status})"
+    return None
+
+
 def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
     """Summarise manual-trip readiness without implying device control."""
     data = coordinator.data or {}
@@ -407,11 +433,23 @@ def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
             return planning_status
         if planning_status == "waiting_for_vehicle_soc":
             return planning_status
+        summary = _ev_control_summary(ev_control)
+        if summary:
+            return summary
         if planning_status == "manual":
             return "Fahrt geplant"
         return "Ladesteuerung prüft Fahrplan"
 
     if coordinator.history.trip_draft is None:
+        ev_control = (data.get("control_status") or {}).get("ev") or {}
+        if (
+            data.get("mode") == "active"
+            and ev_control.get("source") in {"mobility_history", "solar_overflow"}
+            and ev_control.get("departure_at")
+        ):
+            summary = _ev_control_summary(ev_control)
+            if summary:
+                return summary
         return "Keine manuelle Sonderfahrt geplant"
 
     if trip_draft_is_ready(coordinator.history):
@@ -499,6 +537,19 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "planning_reason": ev_control.get("reason"),
                 "required_energy_wh": ev_control.get("required_energy_wh"),
                 "scheduled_current_a": ev_control.get("scheduled_current_a"),
+                "charging_phases": ev_control.get("charging_phases"),
+                "phase_mode": ev_control.get("phase_mode"),
+                "deadline_feasible": ev_control.get("deadline_feasible"),
+                "deadline_status": (
+                    "at_risk"
+                    if ev_control.get("deadline_feasible") is False
+                    else "feasible"
+                    if ev_control.get("deadline_feasible") is True
+                    else None
+                ),
+                "estimated_charge_hours": ev_control.get("estimated_charge_hours"),
+                "grid_top_up_window_hours": ev_control.get("grid_top_up_window_hours"),
+                "available_headroom_w": ev_control.get("available_headroom_w"),
                 "operating_mode": data.get("mode"),
                 "active_control_enabled": data.get("mode") == "active",
                 "vehicle_soc_pct": data.get("ev_soc_pct"),

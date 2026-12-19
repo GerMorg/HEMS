@@ -3,6 +3,7 @@
 import asyncio
 import importlib
 import json
+import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -55,6 +56,7 @@ from custom_components.home_energy_manager.sensor import (
     SENSORS,
     _active_sensor_descriptions,
     _cleanup_unneeded_sensor_entities,
+    _ev_control_summary,
 )
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
@@ -172,12 +174,30 @@ def test_selector_configurations_are_valid() -> None:
     selector.EntitySelector(selector.EntitySelectorConfig(domain="calendar"))
 
 
+def test_ev_control_summary_distinguishes_feasible_and_at_risk_deadlines() -> None:
+    assert _ev_control_summary(
+        {"status": "automatic_stop", "deadline_feasible": True}
+    ) == "Next Trip aktiv – Ziel voraussichtlich rechtzeitig erreichbar"
+    assert _ev_control_summary(
+        {"status": "automatic_stop", "deadline_feasible": False}
+    ) == "Next Trip aktiv – Abfahrtsziel gefährdet"
+    assert _ev_control_summary({"status": "automatic_stop"}) == "Next Trip aktiv"
+    assert _ev_control_summary({"status": "eco"}) == (
+        "ECO aktiv – PV-Überschuss hat Vorrang"
+    )
+    assert _ev_control_summary({"status": "write_failed"}) == (
+        "GO-e-Steuerung nicht bestätigt (write_failed)"
+    )
+
+
 def test_manifest_and_translations_are_valid_json() -> None:
     """Validate metadata and ensure every setup/options step is translated."""
     manifest = json.loads((INTEGRATION / "manifest.json").read_text())
     assert manifest["domain"] == "home_energy_manager"
     assert manifest["config_flow"] is True
     assert manifest["version"] == VERSION
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())
+    assert project["project"]["version"] == VERSION
     assert manifest["single_config_entry"] is True
     assert Platform.DATE in PLATFORMS
     assert Platform.TIME in PLATFORMS
@@ -639,6 +659,320 @@ def test_control_adapter_synchronizes_keepalive_with_operating_mode() -> None:
         await adapter.async_update_mode()
         adapter.async_stop.assert_awaited_once()
         adapter.async_restore_originals.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_goe_baseline_is_restored_only_when_leaving_next_trip() -> None:
+    """Steady ECO must not repeatedly rewrite the user's captured baseline."""
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+
+    adapter._goe_applied_mode = "eco"
+    assert not adapter._should_restore_goe_schedule_baseline("eco")
+    assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
+
+    adapter._goe_applied_mode = "automatic_stop"
+    assert adapter._should_restore_goe_schedule_baseline("eco")
+    assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
+
+    # A previous restore failure remains pending even when the last control
+    # cycle returned an error rather than a mode result.
+    adapter._goe_applied_mode = None
+    adapter._goe_baseline_restore_pending = True
+    assert adapter._should_restore_goe_schedule_baseline("eco")
+
+
+def test_goe_number_write_normalizes_before_treating_equal_state_as_noop() -> None:
+    async def exercise() -> None:
+        state = SimpleNamespace(state="6.2", attributes={})
+        service = AsyncMock(return_value=True)
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: state)),
+            SimpleNamespace(
+                options={"goe_current_limit_entity": "number.goe_amp"},
+                history=SimpleNamespace(),
+            ),
+        )
+        adapter._number_limits = Mock(return_value=(6.0, 32.0, 1.0))
+        adapter._call_entity_service = service
+
+        assert await adapter._write_entity("number.goe_amp", 6.2)
+        service.assert_awaited_once_with(
+            "number.goe_amp",
+            "number",
+            6.0,
+            "number",
+            "set_value",
+            {"entity_id": "number.goe_amp", "value": 6.0},
+        )
+
+    asyncio.run(exercise())
+
+
+def test_baselines_restore_values_before_their_enabling_modes() -> None:
+    async def exercise() -> None:
+        roles = [
+            "goe_logic_mode",
+            "goe_pv_surplus",
+            "goe_allow_pause",
+            "goe_phase_mode",
+            "goe_energy_target",
+            "goe_stop_time",
+            "goe_current_limit",
+            "fronius_discharge_limit_switch",
+            "fronius_discharge_limit",
+        ]
+        baselines = {
+            role: {
+                "entity_id": f"test.{role}",
+                "domain": "switch",
+                "value": False,
+            }
+            for role in roles
+        }
+        writes = []
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            remove_control_baselines=lambda restored: [
+                baselines.pop(role, None) for role in restored
+            ],
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(),
+            SimpleNamespace(options={}, history=history),
+        )
+
+        async def record_write(entity_id, value):
+            writes.append(entity_id)
+            return True
+
+        adapter._write_entity = record_write
+        result = await adapter.async_restore_originals()
+        assert not result["failures"]
+        assert writes == [
+            "test.goe_energy_target",
+            "test.goe_stop_time",
+            "test.goe_current_limit",
+            "test.goe_phase_mode",
+            "test.goe_pv_surplus",
+            "test.goe_allow_pause",
+            "test.goe_logic_mode",
+            "test.fronius_discharge_limit",
+            "test.fronius_discharge_limit_switch",
+        ]
+        assert not baselines
+
+    asyncio.run(exercise())
+
+
+def test_goe_entity_state_matching_accepts_native_readback() -> None:
+    """The verifier compares number, select and switch values to native HA states."""
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+    assert adapter._entity_state_matches(SimpleNamespace(state="12"), "number", 12)
+    assert adapter._entity_state_matches(SimpleNamespace(state="5"), "select", "5")
+    assert adapter._entity_state_matches(SimpleNamespace(state="on"), "switch", True)
+    assert not adapter._entity_state_matches(SimpleNamespace(state="off"), "switch", True)
+    assert not adapter._entity_state_matches(SimpleNamespace(state="unknown"), "number", 12)
+
+
+def test_goe_write_waits_for_entity_readback_and_unsubscribes(monkeypatch) -> None:
+    async def exercise() -> None:
+        state = SimpleNamespace(state="6")
+        tracking = {}
+        unsubscribed = []
+
+        class FakeRegistry:
+            def async_get(self, entity_id):
+                return SimpleNamespace(platform="goecharger_api2")
+
+        def track_state_change(hass, entity_ids, listener):
+            tracking["listener"] = listener
+            return lambda: unsubscribed.append(True)
+
+        async def service_call(*args, **kwargs):
+            def report_state() -> None:
+                state.state = "12"
+                tracking["listener"](
+                    SimpleNamespace(data={"new_state": state})
+                )
+
+            asyncio.get_running_loop().call_soon(report_state)
+
+        hass = SimpleNamespace(
+            states=SimpleNamespace(get=lambda entity_id: state),
+            services=SimpleNamespace(async_call=AsyncMock(side_effect=service_call)),
+        )
+        monkeypatch.setattr(actuator_module.er, "async_get", lambda hass: FakeRegistry())
+        monkeypatch.setattr(
+            actuator_module, "async_track_state_change_event", track_state_change
+        )
+        adapter = HEMSControlAdapter(
+            hass,
+            SimpleNamespace(options={}, history=SimpleNamespace()),
+        )
+
+        confirmed = await adapter._call_entity_service(
+            "number.goe_amp",
+            "number",
+            12,
+            "number",
+            "set_value",
+            {"entity_id": "number.goe_amp", "value": 12},
+        )
+        assert confirmed
+        assert unsubscribed == [True]
+
+    asyncio.run(exercise())
+
+
+def test_goe_write_returns_false_without_entity_readback(monkeypatch) -> None:
+    async def exercise() -> None:
+        state = SimpleNamespace(state="6")
+        unsubscribed = []
+
+        class FakeRegistry:
+            def async_get(self, entity_id):
+                return SimpleNamespace(platform="goecharger_api2")
+
+        def track_state_change(hass, entity_ids, listener):
+            return lambda: unsubscribed.append(True)
+
+        async def service_call(*args, **kwargs):
+            return None
+
+        hass = SimpleNamespace(
+            states=SimpleNamespace(get=lambda entity_id: state),
+            services=SimpleNamespace(async_call=AsyncMock(side_effect=service_call)),
+        )
+        monkeypatch.setattr(actuator_module.er, "async_get", lambda hass: FakeRegistry())
+        monkeypatch.setattr(
+            actuator_module, "async_track_state_change_event", track_state_change
+        )
+        monkeypatch.setattr(actuator_module, "GOE_WRITE_VERIFY_TIMEOUT_SECONDS", 0.001)
+        adapter = HEMSControlAdapter(
+            hass,
+            SimpleNamespace(options={}, history=SimpleNamespace()),
+        )
+
+        confirmed = await adapter._call_entity_service(
+            "number.goe_amp",
+            "number",
+            12,
+            "number",
+            "set_value",
+            {"entity_id": "number.goe_amp", "value": 12},
+        )
+        assert not confirmed
+        assert unsubscribed == [True]
+
+    asyncio.run(exercise())
+
+
+def test_capture_baseline_refuses_to_replace_unresolved_previous_entity() -> None:
+    async def exercise() -> None:
+        captured = []
+        existing = {
+            "goe_current_limit": {
+                "entity_id": "number.old_goe_amp",
+                "domain": "number",
+                "value": 6,
+            }
+        }
+        history = SimpleNamespace(
+            control_baselines=existing,
+            control_baseline=lambda role, entity_id: None,
+            capture_control_baseline=lambda *args, **kwargs: captured.append(args),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: None)),
+            SimpleNamespace(options={}, history=history),
+        )
+
+        assert not await adapter._capture_baseline(
+            "goe_current_limit", "number.new_goe_amp"
+        )
+        assert not captured
+        assert existing["goe_current_limit"]["entity_id"] == "number.old_goe_amp"
+
+    asyncio.run(exercise())
+
+
+def test_unresolved_baselines_block_active_control_until_full_recovery() -> None:
+    async def exercise() -> None:
+        history = SimpleNamespace(control_baselines={"goe_logic_mode": {"value": "4"}})
+        coordinator = SimpleNamespace(
+            options={CONF_MODE: MODE_ACTIVE},
+            history=history,
+        )
+        adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+        adapter._baseline_recovery_blocked = True
+        adapter.async_stop = AsyncMock()
+        adapter.async_restore_originals = AsyncMock(
+            return_value={
+                "restored": [],
+                "failures": [{"role": "goe_logic_mode", "error": "unavailable"}],
+            }
+        )
+        adapter._apply_goe = AsyncMock()
+        adapter._apply_fronius = AsyncMock()
+
+        result = await adapter.async_apply({}, datetime.now(UTC))
+
+        assert result["status"] == "baseline_recovery_blocked"
+        assert result["ev"]["status"] == "baseline_recovery_blocked"
+        adapter.async_stop.assert_awaited_once()
+        adapter._apply_goe.assert_not_awaited()
+        adapter._apply_fronius.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_goe_baseline_restore_keeps_failed_roles_and_clears_successful_roles() -> None:
+    async def exercise() -> None:
+        baselines = {
+            "goe_current_limit": {
+                "entity_id": "number.goe_amp",
+                "domain": "number",
+                "value": 6,
+            },
+            "goe_logic_mode": {
+                "entity_id": "select.goe_lmo",
+                "domain": "select",
+                "value": "4",
+            },
+            "invalid": {"entity_id": None, "domain": "select", "value": "4"},
+            "corrupt": "not-a-baseline-object",
+        }
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            remove_control_baselines=lambda roles: [
+                baselines.pop(role, None) for role in roles
+            ],
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(),
+            SimpleNamespace(options={}, history=history),
+        )
+        adapter._write_entity = AsyncMock(side_effect=[True, False])
+        result = await adapter.async_restore_originals()
+        assert result["restored"] == ["goe_current_limit"]
+        assert {item["role"] for item in result["failures"]} == {
+            "goe_logic_mode",
+            "invalid",
+            "corrupt",
+        }
+        assert "goe_current_limit" not in baselines
+        assert "goe_logic_mode" in baselines
+        assert "invalid" in baselines
+        assert adapter._baseline_recovery_blocked
 
     asyncio.run(exercise())
 

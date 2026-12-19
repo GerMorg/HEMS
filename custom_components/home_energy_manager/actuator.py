@@ -10,7 +10,10 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 
 from .const import (
     BATTERY_STANDBY_MAX_AGE_SECONDS,
@@ -60,6 +63,18 @@ GOE_PV_DATA_INTERVAL_SECONDS = 4.0
 EV_CONNECTION_MAX_AGE_SECONDS = 120
 EV_SOC_MAX_AGE_SECONDS = 1800
 GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
+GOE_WRITE_VERIFY_TIMEOUT_SECONDS = 3.0
+BASELINE_RESTORE_PRIORITY = {
+    "goe_energy_target": 10,
+    "goe_stop_time": 20,
+    "goe_current_limit": 30,
+    "goe_phase_mode": 40,
+    "goe_pv_surplus": 50,
+    "goe_allow_pause": 60,
+    "goe_logic_mode": 70,
+    "fronius_discharge_limit": 80,
+    "fronius_discharge_limit_switch": 90,
+}
 
 
 def _boolean_state(
@@ -106,6 +121,15 @@ class HEMSControlAdapter:
         }
         self._last_fronius_action: dict = {}
         self._last_ev_action: dict = {}
+        # Keep the last confirmed mode separate from transient error results.
+        self._goe_applied_mode: str | None = None
+        self._goe_baseline_restore_pending = False
+        self._baseline_recovery_blocked = False
+
+    @property
+    def baseline_recovery_blocked(self) -> bool:
+        """Whether unresolved persisted baselines prevent new device ownership."""
+        return self._baseline_recovery_blocked
 
     def _option(self, key: str, default=None):
         return self.coordinator.options.get(key, default)
@@ -301,8 +325,29 @@ class HEMSControlAdapter:
         if not entity_id:
             return False
         async with self._baseline_lock:
-            if self.history.control_baseline(role, entity_id) is not None:
-                return True
+            existing = self.history.control_baselines.get(role)
+            if existing is not None:
+                if not isinstance(existing, dict):
+                    _LOGGER.error(
+                        "HEMS refuses control of %s: its stored baseline is malformed.",
+                        entity_id,
+                    )
+                    return False
+                if existing.get("entity_id") != entity_id:
+                    _LOGGER.error(
+                        "HEMS refuses control of %s: an unresolved baseline belongs "
+                        "to the previous entity %s.",
+                        entity_id,
+                        existing.get("entity_id"),
+                    )
+                    return False
+                if self.history.control_baseline(role, entity_id) is not None:
+                    return True
+                _LOGGER.error(
+                    "HEMS refuses control of %s: its stored baseline is incomplete.",
+                    entity_id,
+                )
+                return False
             state = self.hass.states.get(entity_id)
             if state is None or state.state in {"unknown", "unavailable", "none", ""}:
                 return False
@@ -319,6 +364,17 @@ class HEMSControlAdapter:
                 value = state.state == "on"
             elif domain == "select":
                 value = str(state.state)
+                options = state.attributes.get("options")
+                if (
+                    not isinstance(options, (list, tuple))
+                    or value not in {str(option) for option in options}
+                ):
+                    _LOGGER.warning(
+                        "HEMS cannot capture unsupported go-e baseline option %s for %s.",
+                        value,
+                        entity_id,
+                    )
+                    return False
             else:
                 return False
             self.history.capture_control_baseline(
@@ -327,8 +383,91 @@ class HEMSControlAdapter:
             await self.history.async_save(force=True)
             return True
 
+    def _entity_state_matches(self, state, domain: str, value: object) -> bool:
+        """Compare a reported HA state with a normalized actuator setpoint."""
+        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            return False
+        if domain == "switch":
+            return state.state == ("on" if bool(value) else "off")
+        if domain == "number":
+            try:
+                current = float(state.state)
+                expected = float(value)
+            except (TypeError, ValueError, OverflowError):
+                return False
+            return isfinite(current) and isfinite(expected) and abs(current - expected) <= 0.01
+        if domain == "select":
+            return state.state == str(value)
+        return False
+
+    async def _call_entity_service(
+        self,
+        entity_id: str,
+        domain: str,
+        value: object,
+        service_domain: str,
+        service: str,
+        service_data: dict,
+    ) -> bool:
+        """Call an entity service and verify go-e's reported state transition.
+
+        go-e APIv2 returns key-write results for these entities, but its ATT/ATE
+        number tags do not expose the integration's explicit output validator.
+        Waiting for the HA entity to report the requested value provides a
+        consistent post-write guard without coupling HEMS to go-e internals.
+        """
+        registry_entry = er.async_get(self.hass).async_get(entity_id)
+        verify_goe = bool(registry_entry and registry_entry.platform == GOE_DOMAIN)
+        confirmation = None
+        unsubscribe = None
+
+        if verify_goe:
+            confirmation = asyncio.get_running_loop().create_future()
+
+            def _state_changed(event) -> None:
+                new_state = event.data.get("new_state")
+                if (
+                    not confirmation.done()
+                    and self._entity_state_matches(new_state, domain, value)
+                ):
+                    confirmation.set_result(True)
+
+            unsubscribe = async_track_state_change_event(
+                self.hass, [entity_id], _state_changed
+            )
+
+        try:
+            await self.hass.services.async_call(
+                service_domain,
+                service,
+                service_data,
+                blocking=True,
+            )
+            if not verify_goe:
+                return True
+            if self._entity_state_matches(self.hass.states.get(entity_id), domain, value):
+                return True
+            try:
+                await asyncio.wait_for(
+                    confirmation, timeout=GOE_WRITE_VERIFY_TIMEOUT_SECONDS
+                )
+            except TimeoutError:
+                _LOGGER.warning(
+                    "HEMS go-e write was not confirmed by %s within %.1f seconds (requested %s).",
+                    entity_id,
+                    GOE_WRITE_VERIFY_TIMEOUT_SECONDS,
+                    value,
+                )
+                return False
+            return self._entity_state_matches(
+                self.hass.states.get(entity_id), domain, value
+            )
+        finally:
+            if unsubscribe is not None:
+                unsubscribe()
+
     async def _write_entity(self, entity_id: str | None, value: object) -> bool:
-        """Write only a currently valid, supported native HA setpoint."""
+        """Write a valid native HA setpoint and verify go-e state readback."""
         if not entity_id:
             return False
         domain = entity_id.split(".", 1)[0]
@@ -338,13 +477,13 @@ class HEMSControlAdapter:
 
         if domain == "switch":
             desired = bool(value)
-            if (state.state == "on") == desired:
+            if self._entity_state_matches(state, domain, desired):
                 return True
             service = "turn_on" if desired else "turn_off"
-            await self.hass.services.async_call(
-                "switch", service, {"entity_id": entity_id}, blocking=True
+            return await self._call_entity_service(
+                entity_id, domain, desired, "switch", service, {"entity_id": entity_id}
             )
-            return True
+
         if domain == "number":
             try:
                 current = float(state.state)
@@ -353,13 +492,10 @@ class HEMSControlAdapter:
                 return False
             limits = self._number_limits(entity_id)
             if limits is None:
-                _LOGGER.warning(
-                    "HEMS refusing number write without live min/max/step: %s", entity_id
-                )
-                return False
+                # A matching reported value needs no write even while dynamic
+                # capability metadata is temporarily unavailable.
+                return abs(current - requested) <= 0.01
             minimum, maximum, step = limits
-            # Never silently exceed an entity's allowed range. For the go-e
-            # current entity, quantize down so a step can never break headroom.
             if requested < minimum - 1e-6 or requested > maximum + 1e-6:
                 _LOGGER.warning(
                     "HEMS refusing out-of-range value for %s: %.3f not in [%.3f, %.3f]",
@@ -374,42 +510,36 @@ class HEMSControlAdapter:
             )
             round_up = entity_id == self._option(CONF_GOE_ENERGY_TARGET_ENTITY)
             normalized = normalize_number_setpoint(
-                requested,
-                minimum,
-                maximum,
-                step,
-                round_down=round_down,
-                round_up=round_up,
+                requested, minimum, maximum, step,
+                round_down=round_down, round_up=round_up,
             )
             if normalized is None:
                 return False
-            if abs(current - normalized) < 1e-6:
+            if abs(current - normalized) <= 0.01:
                 return True
-            await self.hass.services.async_call(
-                "number",
-                "set_value",
+            return await self._call_entity_service(
+                entity_id, domain, normalized, "number", "set_value",
                 {"entity_id": entity_id, "value": normalized},
-                blocking=True,
             )
-            return True
+
         if domain == "select":
             desired_option = str(value)
+            if state.state == desired_option:
+                return True
             options = state.attributes.get("options")
-            if not isinstance(options, (list, tuple)) or desired_option not in options:
+            if (
+                not isinstance(options, (list, tuple))
+                or desired_option not in {str(option) for option in options}
+            ):
                 _LOGGER.warning(
                     "HEMS refusing unsupported select option %s for %s (options=%s)",
                     desired_option, entity_id, options,
                 )
                 return False
-            if state.state == desired_option:
-                return True
-            await self.hass.services.async_call(
-                "select",
-                "select_option",
+            return await self._call_entity_service(
+                entity_id, domain, desired_option, "select", "select_option",
                 {"entity_id": entity_id, "option": desired_option},
-                blocking=True,
             )
-            return True
         return False
 
     def _fronius_watchdog_ready(self) -> bool:
@@ -533,6 +663,11 @@ class HEMSControlAdapter:
             ),
         )
         if plan.get("limit_pct") is None:
+            await self._release_fronius_control()
+            return plan
+        if float(plan["limit_pct"]) >= 100.0:
+            # Normal operation needs no active Fronius cap. Do not enable a
+            # redundant 100% limiter or claim ownership without a real adjustment.
             await self._release_fronius_control()
             return plan
 
@@ -684,6 +819,13 @@ class HEMSControlAdapter:
             "target_soc_pct": round(max(ev_soc, required_target), 1),
             "source": "mobility_history",
         }
+
+    def _should_restore_goe_schedule_baseline(self, next_mode: str) -> bool:
+        """Restore scheduled setpoints when leaving or recovering an uncertain Next Trip."""
+        return next_mode != "automatic_stop" and (
+            self._goe_applied_mode == "automatic_stop"
+            or self._goe_baseline_restore_pending
+        )
 
     async def _apply_goe(self, data: dict, now: datetime) -> dict:
         """Use the existing go-e integration's ECO and Automatic Stop modes."""
@@ -1036,6 +1178,10 @@ class HEMSControlAdapter:
                     }
 
         if schedule.get("mode") == "automatic_stop":
+            # Keep a recovery intent while this multi-entity plan is applied.
+            # A partial failure must not lose the fact that baselines may need
+            # restoring on the next safe ECO transition.
+            self._goe_baseline_restore_pending = True
             # Write the stop plan and current cap before switching the native
             # go-e controller into Automatic Stop mode.
             commands = (
@@ -1062,7 +1208,7 @@ class HEMSControlAdapter:
             )
             for entity_id, value in commands:
                 if not await self._write_entity(entity_id, value):
-                    await self.async_restore_originals(
+                    rollback = await self.async_restore_originals(
                         roles={
                             "goe_logic_mode",
                             "goe_pv_surplus",
@@ -1073,16 +1219,34 @@ class HEMSControlAdapter:
                             "goe_phase_mode",
                         }
                     )
+                    self._goe_baseline_restore_pending = bool(rollback["failures"])
                     return {
                         "status": "write_failed",
                         "reason": "A go-e Automatic Stop setpoint could not be applied.",
+                        "rollback": rollback,
                     }
+            self._goe_baseline_restore_pending = False
         else:
-            # Remove the old Automatic Stop current cap and energy/time target
-            # before returning to ECO, otherwise stale values can limit PV charging.
-            await self.async_restore_originals(
-                roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
-            )
+            # Restore the captured setpoints only on an actual transition out of
+            # Next Trip. Re-applying the manual baseline on every 15-second ECO
+            # evaluation creates needless writes and can race the next schedule
+            # decision. In steady ECO the user's original values are already in
+            # place and must remain untouched.
+            if self._should_restore_goe_schedule_baseline(schedule.get("mode")):
+                self._goe_baseline_restore_pending = True
+                restore = await self.async_restore_originals(
+                    roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
+                )
+                if restore.get("failures"):
+                    return {
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "Could not safely leave Next Trip because one or more "
+                            "captured go-e setpoints could not be restored."
+                        ),
+                        "restore": restore,
+                    }
+                self._goe_baseline_restore_pending = False
             commands = (
                 *(((phase_mode_id, "0"),) if phase_mode_id else ()),
                 (lmo_id, "4"),
@@ -1125,6 +1289,10 @@ class HEMSControlAdapter:
             "scheduled_current_a": schedule.get("current_a"),
             "charging_phases": schedule.get("phases"),
             "phase_mode": schedule.get("phase_mode"),
+            "deadline_feasible": schedule.get("deadline_feasible"),
+            "estimated_charge_hours": schedule.get("estimated_charge_hours"),
+            "grid_top_up_window_hours": schedule.get("grid_top_up_window_hours"),
+            "available_headroom_w": schedule.get("headroom_w"),
             "connection_age_seconds": connection_age,
             "pv_data_error": self._pv_last_error,
             "goe_pv_telemetry": dict(self._pv_data_diagnostics),
@@ -1147,11 +1315,17 @@ class HEMSControlAdapter:
     async def async_update_mode(self) -> None:
         """Synchronize the live keepalive and baselines with the selected mode."""
         if self._control_active():
-            await self.async_start()
+            if not self._baseline_recovery_blocked:
+                await self.async_start()
+            else:
+                await self.async_stop()
             return
         await self.async_stop()
         if self.history.control_baselines:
-            await self.async_restore_originals()
+            restore = await self.async_restore_originals()
+            if not restore["failures"]:
+                self._goe_applied_mode = None
+                self._goe_baseline_restore_pending = False
 
     @callback
     def _handle_pv_tick(self, now: datetime) -> None:
@@ -1350,13 +1524,48 @@ class HEMSControlAdapter:
         """Apply the two coordinated control loops when explicitly enabled."""
         if not self._control_active():
             await self.async_stop()
+            restore = {"restored": [], "failures": []}
             if self.history.control_baselines:
-                await self.async_restore_originals()
+                restore = await self.async_restore_originals()
+            if not restore["failures"]:
+                self._goe_applied_mode = None
+                self._goe_baseline_restore_pending = False
+                self._baseline_recovery_blocked = False
             return {
                 "status": "disabled",
                 "reason": "Monitor and Shadow modes never write to devices.",
+                "baseline_restore": restore,
                 "goe_pv_telemetry": dict(self._pv_data_diagnostics),
             }
+
+        # A previous session may have left an unrestored device baseline.
+        # Never take control again until every outstanding baseline is recovered.
+        if self._baseline_recovery_blocked:
+            await self.async_stop()
+            restore = await self.async_restore_originals()
+            if restore["failures"]:
+                reason = (
+                    "Active control is blocked because one or more previous device "
+                    "setpoints could not be restored. HEMS will retry when entities "
+                    "become available."
+                )
+                blocked = {
+                    "status": "baseline_recovery_blocked",
+                    "reason": reason,
+                    "baseline_restore": restore,
+                }
+                self._last_ev_action = blocked
+                self._last_fronius_action = blocked
+                return {
+                    "status": "baseline_recovery_blocked",
+                    "reason": reason,
+                    "ev": blocked,
+                    "fronius": blocked,
+                    "baseline_restore": restore,
+                    "goe_pv_telemetry": dict(self._pv_data_diagnostics),
+                }
+            self._goe_applied_mode = None
+            self._goe_baseline_restore_pending = False
 
         # Also recover the keepalive if Active was selected without a full reload.
         await self.async_start()
@@ -1377,6 +1586,9 @@ class HEMSControlAdapter:
                 exc_info=(type(fronius_result), fronius_result, fronius_result.__traceback__),
             )
             fronius_result = {"status": "error", "reason": str(fronius_result)[:250]}
+        if ev_result.get("status") in {"eco", "automatic_stop"}:
+            self._goe_applied_mode = ev_result["status"]
+            self._goe_baseline_restore_pending = False
         self._last_ev_action = ev_result
         self._last_fronius_action = fronius_result
         return {
@@ -1437,20 +1649,39 @@ class HEMSControlAdapter:
     async def async_restore_originals(
         self, *, roles: set[str] | None = None
     ) -> dict[str, Any]:
-        """Restore captured values through the current entity capability checks."""
+        """Restore device baselines in dependency order through capability checks.
+
+        GO-e numerical targets and phase selection are restored before the
+        operating mode is switched back to ECO. Fronius limits are restored
+        before the switch that enables their enforcement.
+        """
         restored = []
         failures = []
-        for role, baseline in list(self.history.control_baselines.items()):
+        baselines = sorted(
+            self.history.control_baselines.items(),
+            key=lambda item: BASELINE_RESTORE_PRIORITY.get(item[0], 100),
+        )
+        for role, baseline in baselines:
             if roles is not None and role not in roles:
+                continue
+            if not isinstance(baseline, dict):
+                failures.append(
+                    {
+                        "role": role,
+                        "entity_id": None,
+                        "error": "The stored baseline is malformed.",
+                    }
+                )
+                _LOGGER.warning("Unable to restore malformed HEMS baseline for %s.", role)
                 continue
             entity_id = baseline.get("entity_id")
             domain = baseline.get("domain")
             value = baseline.get("value")
             try:
                 if not entity_id or not domain or value is None:
-                    continue
+                    raise ValueError("The stored baseline is incomplete.")
                 if domain not in {"switch", "number", "select"}:
-                    continue
+                    raise ValueError(f"Unsupported baseline domain: {domain}.")
                 if not await self._write_entity(entity_id, value):
                     raise ValueError("The original value is not currently supported by the entity.")
                 restored.append(role)
@@ -1460,11 +1691,14 @@ class HEMSControlAdapter:
                     "Unable to restore HEMS control baseline for %s: %s", entity_id, err
                 )
 
-        if not failures:
-            if roles is None:
-                self.history.clear_control_baselines()
-            else:
-                self.history.remove_control_baselines(set(restored))
+        # Remove every successfully restored role immediately. Failed values
+        # stay durable for retry, without repeatedly writing successful roles.
+        if restored:
+            self.history.remove_control_baselines(set(restored))
+        if failures:
+            self._baseline_recovery_blocked = True
+        elif roles is None:
+            self._baseline_recovery_blocked = False
         await self.history.async_save(force=True)
         return {"restored": restored, "failures": failures}
 
@@ -1477,4 +1711,7 @@ class HEMSControlAdapter:
                 await self._pv_task
             except asyncio.CancelledError:
                 pass
-        await self.async_restore_originals()
+        restore = await self.async_restore_originals()
+        if not restore["failures"]:
+            self._goe_applied_mode = None
+            self._goe_baseline_restore_pending = False
