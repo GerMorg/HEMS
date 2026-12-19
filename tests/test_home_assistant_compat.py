@@ -815,7 +815,7 @@ def test_goe_energy_limit_discovers_sibling_entities_from_the_same_charger(monke
         config_entry_id="config-a",
         domain="number",
         unique_id="goecharger_api2.goe_123_dwo",
-        entity_id="number.goe_123_dwo",
+        entity_id="number.custom_energy_cap",
     )
     wh_entry = SimpleNamespace(
         platform="goecharger_api2",
@@ -852,9 +852,74 @@ def test_goe_energy_limit_discovers_sibling_entities_from_the_same_charger(monke
         ),
     )
     assert adapter._goe_energy_limit_entities() == (
-        "number.goe_123_dwo",
+        "number.custom_energy_cap",
         "sensor.goe_123_wh",
     )
+    assert adapter._is_goe_energy_limit_entity("number.custom_energy_cap")
+
+
+def test_goe_dwo_number_limits_normalise_kwh_step_and_wh_target() -> None:
+    dwo_state = SimpleNamespace(
+        state="unknown",
+        attributes={
+            "unit_of_measurement": "kWh",
+            "min": 0.0,
+            "max": 1000.0,
+            "step": 10.0,
+        },
+    )
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(
+            states=SimpleNamespace(
+                get=lambda entity_id: dwo_state if entity_id == "number.custom_dwo" else None
+            )
+        ),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+    adapter._goe_energy_limit_entity_id = "number.custom_dwo"
+
+    assert adapter._number_limits("number.custom_dwo") == (0.0, 1000.0, 0.01)
+    assert adapter._goe_energy_limit_state_value("number.custom_dwo", 7_000.0) == 7.0
+
+
+def test_goe_dwo_baseline_restore_converts_captured_energy_unit() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        state = SimpleNamespace(
+            state="6500",
+            attributes={"unit_of_measurement": "Wh", "min": 0, "max": 1_000_000, "step": 10},
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
+        baselines = {
+            "goe_charge_energy_limit": {
+                "entity_id": "number.custom_dwo",
+                "domain": "number",
+                "value": 7.0,
+                "unit": "kWh",
+            }
+        }
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            remove_control_baselines=lambda roles: [
+                baselines.pop(role, None) for role in roles
+            ],
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: state)),
+            SimpleNamespace(options={}, history=history),
+        )
+        adapter._write_entity = AsyncMock(return_value=True)
+        result = await adapter.async_restore_originals(
+            roles={"goe_charge_energy_limit"},
+            skip_default_mode_guard=True,
+        )
+        assert result["restored"] == ["goe_charge_energy_limit"]
+        adapter._write_entity.assert_awaited_once_with("number.custom_dwo", 7000.0)
+
+    asyncio.run(exercise())
 
 
 def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None:
