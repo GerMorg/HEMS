@@ -684,6 +684,11 @@ def test_goe_baseline_is_restored_only_when_leaving_next_trip() -> None:
 
     # A previous restore failure remains pending even when the last control
     # cycle returned an error rather than a mode result.
+    adapter._goe_applied_mode = "default_charge"
+    assert not adapter._should_restore_goe_schedule_baseline("default_charge")
+    assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
+    assert adapter._should_restore_goe_schedule_baseline("eco")
+
     adapter._goe_applied_mode = None
     adapter._goe_baseline_restore_pending = True
     assert adapter._should_restore_goe_schedule_baseline("eco")
@@ -1448,6 +1453,77 @@ def test_sensor_cleanup_removes_only_retired_or_unconfigured_hems_entities(
         "sensor.hems_battery_charge_power",
         "sensor.hems_ev_soc",
     ]
+
+
+def test_manual_trip_target_is_fixed_while_vehicle_soc_rises() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        plan = {
+            "departure_at": (now + timedelta(hours=4)).isoformat(),
+            "distance_km": 100.0,
+            "target_soc_pct": 82.0,
+        }
+        history = SimpleNamespace(
+            trip_plan=plan,
+            set_trip_plan=lambda value: setattr(history, "trip_plan", dict(value)),
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(),
+            SimpleNamespace(options={}, history=history),
+        )
+
+        first = await adapter._departure_target(now, 60.0)
+        second = await adapter._departure_target(now + timedelta(minutes=10), 66.0)
+
+        assert first["target_soc_pct"] == 82.0
+        assert second["target_soc_pct"] == 82.0
+        history.async_save.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_legacy_manual_trip_target_is_calculated_and_persisted_once() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        plan = {
+            "departure_at": (now + timedelta(hours=4)).isoformat(),
+            "distance_km": 100.0,
+        }
+        history = SimpleNamespace(
+            trip_plan=plan,
+            set_trip_plan=lambda value: setattr(history, "trip_plan", dict(value)),
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(),
+            SimpleNamespace(
+                options={
+                    "ev_battery_capacity_kwh": 77.0,
+                    "ev_consumption_kwh_per_100km": 20.0,
+                    "ev_target_soc_buffer_pct": 5.0,
+                },
+                history=history,
+            ),
+        )
+
+        first = await adapter._departure_target(now, 50.0)
+        second = await adapter._departure_target(now + timedelta(minutes=10), 55.0)
+
+        assert first["target_soc_pct"] == second["target_soc_pct"]
+        assert history.trip_plan["target_soc_pct"] == first["target_soc_pct"]
+        history.async_save.assert_awaited_once()
+
+    asyncio.run(exercise())
+
+
+def test_ev_control_summary_distinguishes_supervised_default_and_blocked_fallback() -> None:
+    assert _ev_control_summary(
+        {"status": "default_charge", "deadline_feasible": False}
+    ) == "Sofortladen aktiv – Abfahrtsziel gefährdet"
+    assert _ev_control_summary(
+        {"status": "eco", "default_fallback_blocked": True}
+    ) == "Sofortladen gesperrt – ID.4-Ladestand nicht aktuell"
 
 
 def test_trip_plan_button_stays_available_to_explain_missing_inputs() -> None:
