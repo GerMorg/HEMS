@@ -1742,7 +1742,9 @@ class HEMSControlAdapter:
 
             commands = (
                 (current_entity, schedule["current_a"]),
-                (fup_id, True),
+                # Default/Basic must not retain the PV-surplus-only restriction.
+                # The native DWO ceiling supervises the energy delivered instead.
+                (fup_id, False),
                 (acp_id, True),
                 *(
                     ((phase_mode_id, schedule["phase_mode"]),)
