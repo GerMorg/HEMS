@@ -387,7 +387,7 @@ def _ev_control_summary(ev_control: dict) -> str | None:
     if status == "default_charge_waiting_for_soc":
         return "Lade-Energielimit erreicht – warte auf neuen ID.4-SoC"
     if status == "default_charge_waiting_for_energy":
-        return "Sofortladen aktiv – warte auf GO-e-Energierückmeldung"
+        return "Sofortladen pausiert – GO-e-Energierückmeldung fehlt"
     if status == "default_charge":
         return "Sofortladen aktiv – wallboxseitig energiebegrenzt"
     if status == "automatic_stop":
@@ -574,6 +574,7 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "goe_energy_limit_user_restricted": ev_control.get(
                     "goe_energy_limit_user_restricted", False
                 ),
+                "goe_energy_limit_reason": ev_control.get("goe_energy_limit_reason"),
                 "operating_mode": data.get("mode"),
                 "active_control_enabled": data.get("mode") == "active",
                 "vehicle_soc_pct": data.get("ev_soc_pct"),
