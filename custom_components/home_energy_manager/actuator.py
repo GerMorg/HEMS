@@ -1210,6 +1210,30 @@ class HEMSControlAdapter:
             "source": "mobility_history",
         }
 
+    @staticmethod
+    def _default_charge_commands(
+        *,
+        current_entity: str,
+        current_a: int,
+        pv_surplus_entity: str,
+        allow_pause_entity: str,
+        phase_mode_entity: str | None,
+        phase_mode: str | None,
+        logic_mode_entity: str,
+    ) -> tuple[tuple[str, object], ...]:
+        """Build the immediate-charging setpoints without the PV-only restriction."""
+        return (
+            (current_entity, current_a),
+            (pv_surplus_entity, False),
+            (allow_pause_entity, True),
+            *(
+                ((phase_mode_entity, phase_mode),)
+                if phase_mode_entity and phase_mode is not None
+                else ()
+            ),
+            (logic_mode_entity, GOE_LMO_DEFAULT),
+        )
+
     def _should_restore_goe_schedule_baseline(self, next_mode: str) -> bool:
         """Restore scheduled setpoints when leaving or recovering an uncertain Next Trip."""
         leaving_next_trip = (
@@ -1740,18 +1764,14 @@ class HEMSControlAdapter:
                     "reason": "Could not capture the original go-e current limit.",
                 }
 
-            commands = (
-                (current_entity, schedule["current_a"]),
-                # Default/Basic must not retain the PV-surplus-only restriction.
-                # The native DWO ceiling supervises the energy delivered instead.
-                (fup_id, False),
-                (acp_id, True),
-                *(
-                    ((phase_mode_id, schedule["phase_mode"]),)
-                    if phase_mode_id and schedule.get("phase_mode") is not None
-                    else ()
-                ),
-                (lmo_id, GOE_LMO_DEFAULT),
+            commands = self._default_charge_commands(
+                current_entity=current_entity,
+                current_a=int(schedule["current_a"]),
+                pv_surplus_entity=fup_id,
+                allow_pause_entity=acp_id,
+                phase_mode_entity=phase_mode_id,
+                phase_mode=schedule.get("phase_mode"),
+                logic_mode_entity=lmo_id,
             )
             for entity_id, value in commands:
                 if not await self._write_entity(entity_id, value):
