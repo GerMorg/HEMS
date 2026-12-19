@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.6.10 alpha / opt-in guarded control (hardware validation pending)**
+> **Current status — v0.6.11 alpha / opt-in guarded control (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -20,7 +20,29 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 > - Austrian statutory public holidays, regional patron/school-free days, standard state-specific school breaks (autumn, Christmas, semester, Easter, Pentecost and summer), bridge days and an optional read-only Home Assistant calendar for local exceptions or household absences.
 > - Time-weighted 15-minute grid-import metering: trapezoidal integration between samples, conservative rejection after material gaps, a live mean-to-date and a projected quarter-hour mean for Shadow peak-shaving recommendations.
 > - Lean sensor inventory: core measurements, key forecasts and outcome metrics remain separate entities; intermediate values are grouped as attributes and retired HEMS entity IDs are removed safely.
-> - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and overnight departure charging (live min/max/step aware), automatic phase selection for PV ECO and deadline-aware 1-/3-phase selection for grid top-up, supervised go-e Default/Basic fallback when Next Trip cannot meet an urgent deadline, GO-e setpoint readback with bounded timeout and transition-aware baseline restoration, plus a Fronius battery-discharge cap using the official integration's native 15-minute auto-revert heartbeat.
+> - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and overnight departure charging (live min/max/step aware), automatic phase selection for PV ECO and deadline-aware 1-/3-phase selection for grid top-up, supervised GO-e Default/Basic charging with manual-trip priority (full verified charger current, three phases when available, and intentional override of the configured grid-import target inside the departure window), Fronius battery-discharge release above the configured protection reserve, GO-e setpoint readback with bounded timeout and transition-aware baseline restoration.
+
+## Manual departure priority
+
+A manually submitted ID.4 journey is a hard scheduling priority once its
+calculated charging window begins. Before that point, HEMS leaves native go-e
+ECO/PV-surplus operation in control. Inside the window, HEMS uses the maximum
+current accepted by the live charger/adapter limits and three-phase charging
+when the mapped go-e phase selector supports it. The configured grid-import
+target is intentionally not used to throttle this priority load; PV production
+is consumed first by the household, the Fronius battery may support the load
+above its configured protection reserve, and the remaining demand is supplied
+by the grid. This can exceed the configured import target, but never overrides
+the charger/adapter current ceiling or the configured battery protection
+reserve.
+
+The urgent mode uses GO-e Default/Basic instead of relying on the wallbox's
+native Next Trip deadline estimator. It is bounded by the charger-side DWO
+energy ceiling and supervised against the ID.4 SoC. If the required DWO/session
+energy telemetry or fresh vehicle SoC is unavailable, HEMS reports the
+specific blocking condition rather than silently claiming that charging is
+active. Learned trips retain the normal grid-aware strategy; the priority
+override is reserved for an explicitly submitted manual trip.
 
 ## Design principles
 
