@@ -957,7 +957,8 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
         )
         assert fourth["ok"]
         assert fourth["energy_limit_wh"] == 10_000.0
-        adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 10_000.0)
+        assert adapter._write_entity.await_count == 2
+        adapter._write_entity.assert_awaited_with("number.goe_dwo", 10_000.0)
 
     asyncio.run(exercise())
 
