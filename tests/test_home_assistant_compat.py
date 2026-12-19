@@ -1865,10 +1865,10 @@ def test_legacy_manual_trip_target_is_calculated_and_persisted_once() -> None:
 def test_ev_control_summary_distinguishes_supervised_default_and_blocked_fallback() -> None:
     assert _ev_control_summary(
         {"status": "default_charge", "deadline_feasible": False}
-    ) == "Sofortladen aktiv – Abfahrtsziel gefährdet"
+    ) == "Sofortladen aktiv – wallboxseitig energiebegrenzt"
     assert _ev_control_summary(
         {"status": "eco", "default_fallback_blocked": True}
-    ) == "Sofortladen gesperrt – ID.4-Ladestand nicht aktuell"
+    ) == "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"
 
 
 def test_trip_plan_button_stays_available_to_explain_missing_inputs() -> None:
