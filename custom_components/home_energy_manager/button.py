@@ -80,8 +80,31 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
 
     @property
     def available(self) -> bool:
-        """Keep the action clickable so missing preconditions can be explained."""
-        return True
+        """Enable planning only when the persisted form and live prerequisites are ready."""
+        if not trip_draft_is_ready(self.coordinator.history):
+            return False
+        now = dt_util.now()
+        departure = trip_draft_departure(self.coordinator.history, now)
+        if departure <= now:
+            return False
+        try:
+            capacity = float(
+                self.coordinator.options.get("ev_battery_capacity_kwh", 0) or 0
+            )
+            consumption = float(
+                self.coordinator.options.get("ev_consumption_kwh_per_100km", 0) or 0
+            )
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if capacity <= 0 or consumption <= 0:
+            return False
+        data = self.coordinator.data or {}
+        soc_age = (data.get("sensor_age_seconds") or {}).get("ev_soc")
+        return bool(
+            data.get("ev_soc_pct") is not None
+            and soc_age is not None
+            and 0 <= soc_age <= 1800
+        )
 
     async def async_press(self) -> None:
         """Call the same validated service exposed in Developer Tools."""
