@@ -43,12 +43,13 @@ def infer_next_trip_plan(
     retention_days: int = 56,
     minimum_support: int = 3,
 ) -> dict[str, Any]:
-    """Infer a likely departure and energy need from connected/disconnected transitions.
+    """Infer trips from plug transitions and genuinely timestamped SoC snapshots.
 
-    A departure is a connected -> disconnected transition. A completed trip is
-    paired with the next disconnected -> connected transition. The learner
-    deliberately requires repeated evidence and never invents a departure time
-    or trip consumption while it is still warming up.
+    The ID.4 cloud value may remain unchanged for hours. Sampling that cached
+    value repeatedly must not make it look like a new measurement. At departure
+    the learner keeps the last valid snapshot from before unplugging; after
+    reconnect it waits until the SoC entity reports a snapshot newer than the
+    reconnect event before calculating the trip's SoC drop.
     """
     if now.tzinfo is None:
         return {"status": "timezone_unavailable"}
@@ -59,44 +60,88 @@ def infer_next_trip_plan(
         zone = ZoneInfo("UTC")
 
     cutoff = now.astimezone(UTC) - timedelta(days=retention_days)
-    ordered: list[tuple[datetime, bool, float | None]] = []
+    ordered: list[tuple[datetime, bool, float | None, datetime | None]] = []
     for sample in samples:
         stamp = _timestamp(sample.get("timestamp"))
         connected = sample.get("ev_connected")
         state_of_charge = _soc(sample.get("ev_soc_pct"))
+        # Legacy samples did not retain the entity's report timestamp. Treat
+        # their own sample timestamp as the best available historical evidence;
+        # all newly recorded samples carry ev_soc_updated_at explicitly.
+        soc_stamp = _timestamp(sample.get("ev_soc_updated_at"))
+        if soc_stamp is None and "ev_soc_updated_at" not in sample:
+            soc_stamp = stamp
         if (
             stamp is None
             or stamp.astimezone(UTC) < cutoff
             or not isinstance(connected, bool)
         ):
             continue
-        ordered.append((stamp.astimezone(UTC), connected, state_of_charge))
+        ordered.append(
+            (
+                stamp.astimezone(UTC),
+                connected,
+                state_of_charge,
+                soc_stamp.astimezone(UTC) if soc_stamp is not None else None,
+            )
+        )
     ordered.sort(key=lambda item: item[0])
 
     departures: list[tuple[datetime, float | None]] = []
     trip_drops: list[tuple[datetime, float]] = []
     previous_connected: bool | None = None
-    previous_soc: float | None = None
-    open_departure: tuple[datetime, float | None] | None = None
+    latest_soc: float | None = None
+    latest_soc_at: datetime | None = None
+    open_departure: tuple[datetime, float | None, datetime | None] | None = None
+    reconnect_at: datetime | None = None
 
-    for stamp, connected, state_of_charge in ordered:
+    for stamp, connected, state_of_charge, soc_stamp in ordered:
+        if (
+            state_of_charge is not None
+            and soc_stamp is not None
+            and (latest_soc_at is None or soc_stamp > latest_soc_at)
+        ):
+            latest_soc = state_of_charge
+            latest_soc_at = soc_stamp
+
         if previous_connected is True and not connected:
-            event = (stamp, previous_soc)
-            departures.append(event)
-            open_departure = event
-        elif previous_connected is False and connected and open_departure is not None:
-            departure_stamp, departure_soc = open_departure
+            departure_soc = latest_soc
+            departure_soc_at = latest_soc_at
             if (
-                departure_soc is not None
-                and state_of_charge is not None
-                and timedelta(0) < stamp - departure_stamp <= timedelta(days=3)
+                departure_soc_at is None
+                or departure_soc_at > stamp
+                or stamp - departure_soc_at > timedelta(hours=24)
             ):
+                departure_soc = None
+            departures.append((stamp, departure_soc))
+            open_departure = (stamp, departure_soc, departure_soc_at)
+            reconnect_at = None
+        elif previous_connected is False and connected and open_departure is not None:
+            if timedelta(0) < stamp - open_departure[0] <= timedelta(days=3):
+                reconnect_at = stamp
+            else:
+                open_departure = None
+                reconnect_at = None
+
+        # The return SoC must be a new report strictly after the physical
+        # reconnect. An old pre-trip value cannot close or score the journey.
+        if (
+            connected
+            and reconnect_at is not None
+            and open_departure is not None
+            and state_of_charge is not None
+            and soc_stamp is not None
+            and soc_stamp > reconnect_at
+        ):
+            departure_stamp, departure_soc, _ = open_departure
+            if departure_soc is not None:
                 drop = departure_soc - state_of_charge
                 if 1.0 <= drop <= 80.0:
                     trip_drops.append((departure_stamp, drop))
             open_departure = None
+            reconnect_at = None
+
         previous_connected = connected
-        previous_soc = state_of_charge
 
     now_local = now.astimezone(zone)
     next_departure: datetime | None = None
@@ -158,8 +203,8 @@ def infer_next_trip_plan(
             "minimum_support": minimum_support,
             "reason": (
                 "HEMS has seen a departure pattern but needs at least "
-                f"{minimum_support} completed trips with valid SoC changes "
-                "before estimating trip energy."
+                f"{minimum_support} completed trips with a valid SoC report "
+                "after reconnecting before estimating trip energy."
             ),
         }
 
@@ -175,7 +220,6 @@ def infer_next_trip_plan(
         "minimum_support": minimum_support,
         "day_group": departure_group,
     }
-
 
 def manual_trip_target_soc(
     *,
