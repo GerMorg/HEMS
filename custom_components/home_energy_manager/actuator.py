@@ -273,6 +273,14 @@ class HEMSControlAdapter:
         ]
         return candidates[0].entity_id if len(candidates) == 1 else None
 
+    def _is_goe_energy_limit_entity(self, entity_id: str | None) -> bool:
+        """Only resolve the charger registry for an entity that can actually be DWO."""
+        return bool(
+            entity_id
+            and entity_id.endswith("_dwo")
+            and self._is_goe_energy_limit_entity(entity_id)
+        )
+
     def _goe_energy_limit_entities(self) -> tuple[str | None, str | None]:
         """Resolve the charger-side energy cap and its plug-in session counter."""
         return (
@@ -561,7 +569,7 @@ class HEMSControlAdapter:
             return None
         if (
             state.state == "unknown"
-            and entity_id != self._goe_energy_limit_entities()[0]
+            and not self._is_goe_energy_limit_entity(entity_id)
         ):
             return None
         attributes = state.attributes
@@ -671,7 +679,7 @@ class HEMSControlAdapter:
                 )
                 return False
             state = self.hass.states.get(entity_id)
-            is_energy_limit = entity_id == self._goe_energy_limit_entities()[0]
+            is_energy_limit = self._is_goe_energy_limit_entity(entity_id)
             if state is None or state.state in {"unavailable", "none", ""}:
                 return False
             domain = entity_id.split(".", 1)[0]
@@ -682,6 +690,7 @@ class HEMSControlAdapter:
                 if state.state == "unknown":
                     return False
                 value = state.state
+            energy_limit_unit = None
             if domain == "number":
                 if not (is_energy_limit and state.state == "unknown"):
                     try:
@@ -697,7 +706,7 @@ class HEMSControlAdapter:
                             unit,
                         )
                         return False
-                    self.history.control_baselines[role]["unit"] = unit
+                    energy_limit_unit = unit
             elif domain == "switch":
                 if state.state not in {"on", "off"}:
                     return False
@@ -720,6 +729,8 @@ class HEMSControlAdapter:
             self.history.capture_control_baseline(
                 role, entity_id=entity_id, domain=domain, value=value
             )
+            if energy_limit_unit is not None:
+                self.history.control_baselines[role]["unit"] = energy_limit_unit
             await self.history.async_save(force=True)
             return True
 
