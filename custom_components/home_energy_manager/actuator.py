@@ -1201,9 +1201,14 @@ class HEMSControlAdapter:
             self._goe_applied_mode == "automatic_stop"
             and next_mode != "automatic_stop"
         )
+        default_modes = {
+            "default_charge",
+            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
+        }
         leaving_default_charge = (
-            self._goe_applied_mode == "default_charge"
-            and next_mode not in {"automatic_stop", "default_charge"}
+            self._goe_applied_mode in default_modes
+            and next_mode not in default_modes | {"automatic_stop"}
         )
         return (
             leaving_next_trip
@@ -1517,11 +1522,9 @@ class HEMSControlAdapter:
                 "mode": "eco",
                 "default_fallback_blocked": True,
                 "reason": (
-                    "The departure deadline is already at risk, but HEMS will not "
-                    "use go-e Default/Basic mode without a fresh ID.4 SoC because "
-                    "that mode has no native energy stop. The current SoC is "
-                    f"{age_text}; maximum age for immediate fallback is "
-                    f"{GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS} seconds."
+                    "The departure target is at risk, but the supervised Default/Basic "
+                    "fallback needs an ID.4 SoC snapshot no older than 30 minutes. "
+                    f"The current SoC is {age_text}."
                 ),
             }
 
@@ -1563,6 +1566,22 @@ class HEMSControlAdapter:
                 "reason": f"Could not capture the original phase mode of {phase_mode_id}.",
             }
 
+        default_energy_control = None
+        if schedule.get("mode") == "default_charge":
+            default_energy_control = await self._ensure_goe_default_energy_limit(
+                schedule=schedule,
+                now=now,
+                ev_soc=ev_soc,
+                ev_soc_age=ev_soc_age,
+            )
+            if not default_energy_control["ok"]:
+                schedule = {
+                    **schedule,
+                    "mode": "eco",
+                    "default_fallback_blocked": True,
+                    "reason": default_energy_control["reason"],
+                }
+
         if schedule.get("mode") == "automatic_stop":
             target_entities = (
                 ("goe_energy_target", self._option(CONF_GOE_ENERGY_TARGET_ENTITY)),
@@ -1585,6 +1604,25 @@ class HEMSControlAdapter:
                     }
 
         if schedule.get("mode") == "automatic_stop":
+            # Default/Basic must release its session DWO cap before Next Trip
+            # takes ownership of the charger again.
+            if self._goe_applied_mode in {
+                "default_charge",
+                "default_charge_waiting_for_soc",
+                "default_charge_waiting_for_energy",
+            }:
+                dwo_restore = await self.async_restore_originals(
+                    roles={GOE_CHARGE_ENERGY_LIMIT_ROLE}
+                )
+                if dwo_restore["failures"]:
+                    return {
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "Could not release the GO-e Default/Basic energy ceiling "
+                            "before returning to Next Trip."
+                        ),
+                        "restore": dwo_restore,
+                    }
             # Keep a recovery intent while this multi-entity plan is applied.
             # A partial failure must not lose the fact that baselines may need
             # restoring on the next safe ECO transition.
@@ -1634,9 +1672,11 @@ class HEMSControlAdapter:
                     }
             self._goe_baseline_restore_pending = False
         elif schedule.get("mode") == "default_charge":
-            # The charger’s Default/Basic mode has no native energy/departure
-            # cutoff. HEMS permits it only with a fresh ID.4 SoC and keeps polling
-            # the vehicle so the target can be supervised independently.
+            # DWO is a native charger-side Wh ceiling, based on the WH meter
+            # since plug-in. It stays fixed until reached; a newer VW snapshot
+            # is required before HEMS can authorise another energy tranche.
+            if default_energy_control is None or not default_energy_control["ok"]:
+                raise RuntimeError("The supervised GO-e DWO energy ceiling is not ready.")
             was_restore_pending = self._goe_baseline_restore_pending
             if self._should_restore_goe_schedule_baseline("default_charge"):
                 self._goe_baseline_restore_pending = True
@@ -1696,6 +1736,7 @@ class HEMSControlAdapter:
                             "goe_current_limit",
                             "goe_energy_target",
                             "goe_stop_time",
+                            GOE_CHARGE_ENERGY_LIMIT_ROLE,
                         }
                     )
                     self._goe_baseline_restore_pending = bool(rollback["failures"])
@@ -1713,9 +1754,18 @@ class HEMSControlAdapter:
             # ECO. Steady ECO evaluations leave the user's manual values alone.
             if self._should_restore_goe_schedule_baseline(schedule.get("mode")):
                 self._goe_baseline_restore_pending = True
-                restore = await self.async_restore_originals(
-                    roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
-                )
+                restore_roles = {
+                    "goe_energy_target",
+                    "goe_stop_time",
+                    "goe_current_limit",
+                }
+                if self._goe_applied_mode in {
+                    "default_charge",
+                    "default_charge_waiting_for_soc",
+                    "default_charge_waiting_for_energy",
+                } or GOE_CHARGE_ENERGY_LIMIT_ROLE in self.history.control_baselines:
+                    restore_roles.add(GOE_CHARGE_ENERGY_LIMIT_ROLE)
+                restore = await self.async_restore_originals(roles=restore_roles)
                 if restore.get("failures"):
                     return {
                         "status": "baseline_restore_failed",
@@ -1753,7 +1803,13 @@ class HEMSControlAdapter:
             self._schedule_pv_data(data, now)
 
         return {
-            "status": "automatic_stop" if schedule.get("mode") == "automatic_stop" else "eco",
+            "status": (
+                "automatic_stop"
+                if schedule.get("mode") == "automatic_stop"
+                else default_energy_control.get("status", "default_charge")
+                if schedule.get("mode") == "default_charge" and default_energy_control
+                else "eco"
+            ),
             "source": trip.get("source", trip.get("status")),
             "departure_at": (
                 departure.isoformat() if departure is not None else trip.get("departure_at")
@@ -1774,6 +1830,31 @@ class HEMSControlAdapter:
             "grid_top_up_window_hours": schedule.get("grid_top_up_window_hours"),
             "available_headroom_w": schedule.get("headroom_w"),
             "available_current_a": schedule.get("available_current_a"),
+            "goe_session_energy_wh": (
+                default_energy_control.get("session_energy_wh")
+                if default_energy_control
+                else None
+            ),
+            "goe_energy_limit_wh": (
+                default_energy_control.get("energy_limit_wh")
+                if default_energy_control
+                else None
+            ),
+            "goe_session_energy_age_seconds": (
+                default_energy_control.get("session_energy_age_seconds")
+                if default_energy_control
+                else None
+            ),
+            "goe_energy_limit_waiting": (
+                bool(default_energy_control.get("waiting"))
+                if default_energy_control
+                else False
+            ),
+            "goe_energy_limit_user_restricted": (
+                bool(default_energy_control.get("user_limit_restricts_target"))
+                if default_energy_control
+                else False
+            ),
             "safe_current_limit_a": schedule.get("safe_current_limit_a"),
             "safe_grid_import_limit_w": schedule.get("safe_grid_import_limit_w"),
             "projected_non_ev_import_w": schedule.get("projected_non_ev_import_w"),
@@ -1828,6 +1909,8 @@ class HEMSControlAdapter:
             "eco",
             "automatic_stop",
             "default_charge",
+            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
         }:
             self._set_pv_data_status(
                 "waiting_for_control",
@@ -2077,7 +2160,13 @@ class HEMSControlAdapter:
                 exc_info=(type(fronius_result), fronius_result, fronius_result.__traceback__),
             )
             fronius_result = {"status": "error", "reason": str(fronius_result)[:250]}
-        if ev_result.get("status") in {"eco", "automatic_stop", "default_charge"}:
+        if ev_result.get("status") in {
+            "eco",
+            "automatic_stop",
+            "default_charge",
+            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
+        }:
             self._goe_applied_mode = ev_result["status"]
             self._goe_baseline_restore_pending = False
         self._last_ev_action = ev_result
