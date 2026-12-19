@@ -5,8 +5,12 @@ from typing import Any
 from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
+
+# ID.4 cloud telemetry is event-driven and may be delayed for hours. Keep the
+# last valid snapshot for planning, while bounding how long it may be reused.
+EV_SOC_PLANNING_MAX_AGE_SECONDS = 24 * 60 * 60
 NAME = "Home Energy Manager"
-VERSION = "0.6.11"
+VERSION = "0.6.12"
 PLATFORMS = (
     Platform.SENSOR,
     Platform.SELECT,
