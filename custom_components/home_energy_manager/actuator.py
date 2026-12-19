@@ -64,6 +64,17 @@ EV_CONNECTION_MAX_AGE_SECONDS = 120
 EV_SOC_MAX_AGE_SECONDS = 1800
 GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
 GOE_WRITE_VERIFY_TIMEOUT_SECONDS = 3.0
+BASELINE_RESTORE_PRIORITY = {
+    "goe_energy_target": 10,
+    "goe_stop_time": 20,
+    "goe_current_limit": 30,
+    "goe_phase_mode": 40,
+    "goe_pv_surplus": 50,
+    "goe_allow_pause": 60,
+    "goe_logic_mode": 70,
+    "fronius_discharge_limit": 80,
+    "fronius_discharge_limit_switch": 90,
+}
 
 
 def _boolean_state(
@@ -452,17 +463,11 @@ class HEMSControlAdapter:
                 requested = float(value)
             except (TypeError, ValueError, OverflowError):
                 return False
-            # A matching live state is already the requested baseline. Check
-            # equality before capability limits, which may be temporarily absent
-            # while the integration is rebuilding its dynamic number metadata.
-            if abs(current - requested) <= 0.01:
-                return True
             limits = self._number_limits(entity_id)
             if limits is None:
-                _LOGGER.warning(
-                    "HEMS refusing number write without live min/max/step: %s", entity_id
-                )
-                return False
+                # A matching reported value needs no write even while dynamic
+                # capability metadata is temporarily unavailable.
+                return abs(current - requested) <= 0.01
             minimum, maximum, step = limits
             if requested < minimum - 1e-6 or requested > maximum + 1e-6:
                 _LOGGER.warning(
@@ -1580,10 +1585,19 @@ class HEMSControlAdapter:
     async def async_restore_originals(
         self, *, roles: set[str] | None = None
     ) -> dict[str, Any]:
-        """Restore captured values through the current entity capability checks."""
+        """Restore device baselines in dependency order through capability checks.
+
+        GO-e numerical targets and phase selection are restored before the
+        operating mode is switched back to ECO. Fronius limits are restored
+        before the switch that enables their enforcement.
+        """
         restored = []
         failures = []
-        for role, baseline in list(self.history.control_baselines.items()):
+        baselines = sorted(
+            self.history.control_baselines.items(),
+            key=lambda item: BASELINE_RESTORE_PRIORITY.get(item[0], 100),
+        )
+        for role, baseline in baselines:
             if roles is not None and role not in roles:
                 continue
             entity_id = baseline.get("entity_id")
