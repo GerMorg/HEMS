@@ -443,6 +443,12 @@ class HEMSControlAdapter:
                         should_write = True
                     else:
                         should_write = False
+                    # Remember this snapshot even when it does not justify
+                    # increasing the existing energy ceiling. A later extension
+                    # requires a still newer VW reading after DWO is reached.
+                    baseline["soc_age_at_set"] = float(ev_soc_age)
+                    baseline["soc_pct_at_set"] = float(ev_soc)
+                    await self.history.async_save(force=True)
                 else:
                     should_write = False
             elif fresh_soc_snapshot and schedule.get("energy_wh") is not None:
@@ -505,10 +511,19 @@ class HEMSControlAdapter:
                 "reason": "The GO-E DWO number unit is not supported or available.",
             }
         if should_write:
+            self._goe_baseline_restore_pending = True
             if not await self._write_entity(dwo_id, dwo_state_value):
+                rollback = await self.async_restore_originals(
+                    roles={GOE_CHARGE_ENERGY_LIMIT_ROLE}
+                )
+                self._goe_baseline_restore_pending = bool(rollback["failures"])
                 return {
                     "ok": False,
-                    "reason": "The GO-e native DWO energy ceiling could not be confirmed.",
+                    "reason": (
+                        "The GO-e native DWO energy ceiling could not be confirmed; "
+                        "the original DWO setting was restored where possible."
+                    ),
+                    "restore": rollback,
                 }
             baseline["session_target_wh"] = round(active_target_wh, 1)
             baseline["session_start_wh"] = round(
