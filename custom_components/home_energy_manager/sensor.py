@@ -388,6 +388,8 @@ def _ev_control_summary(ev_control: dict) -> str | None:
         return "Lade-Energielimit erreicht – warte auf neuen ID.4-SoC"
     if status == "default_charge_waiting_for_energy":
         return "Sofortladen pausiert – GO-e-Energierückmeldung fehlt"
+    if status == "default_charge" and ev_control.get("deadline_feasible") is False:
+        return "Sofortladen aktiv – Ziel gefährdet, DWO begrenzt"
     if status == "default_charge":
         return "Sofortladen aktiv – wallboxseitig energiebegrenzt"
     if status == "automatic_stop":
