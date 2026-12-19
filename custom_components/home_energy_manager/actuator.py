@@ -689,7 +689,8 @@ class HEMSControlAdapter:
                     unit = state.attributes.get("unit_of_measurement") or "Wh"
                     if unit not in {"Wh", "kWh"}:
                         _LOGGER.error(
-                            "HEMS refuses the go-e DWO baseline because its unit %s is unsupported.",
+                            "HEMS refuses the go-e DWO baseline because its unit "
+                            "%s is unsupported.",
                             unit,
                         )
                         return False
