@@ -765,6 +765,99 @@ def test_goe_entity_state_matching_accepts_native_readback() -> None:
     assert not adapter._entity_state_matches(SimpleNamespace(state="unknown"), "number", 12)
 
 
+def test_goe_write_waits_for_entity_readback_and_unsubscribes(monkeypatch) -> None:
+    async def exercise() -> None:
+        state = SimpleNamespace(state="6")
+        tracking = {}
+        unsubscribed = []
+
+        class FakeRegistry:
+            def async_get(self, entity_id):
+                return SimpleNamespace(platform="goecharger_api2")
+
+        def track_state_change(hass, entity_ids, listener):
+            tracking["listener"] = listener
+            return lambda: unsubscribed.append(True)
+
+        async def service_call(*args, **kwargs):
+            def report_state() -> None:
+                state.state = "12"
+                tracking["listener"](
+                    SimpleNamespace(data={"new_state": state})
+                )
+
+            asyncio.get_running_loop().call_soon(report_state)
+
+        hass = SimpleNamespace(
+            states=SimpleNamespace(get=lambda entity_id: state),
+            services=SimpleNamespace(async_call=AsyncMock(side_effect=service_call)),
+        )
+        monkeypatch.setattr(actuator_module.er, "async_get", lambda hass: FakeRegistry())
+        monkeypatch.setattr(
+            actuator_module, "async_track_state_change_event", track_state_change
+        )
+        adapter = HEMSControlAdapter(
+            hass,
+            SimpleNamespace(options={}, history=SimpleNamespace()),
+        )
+
+        confirmed = await adapter._call_entity_service(
+            "number.goe_amp",
+            "number",
+            12,
+            "number",
+            "set_value",
+            {"entity_id": "number.goe_amp", "value": 12},
+        )
+        assert confirmed
+        assert unsubscribed == [True]
+
+    asyncio.run(exercise())
+
+
+def test_goe_write_returns_false_without_entity_readback(monkeypatch) -> None:
+    async def exercise() -> None:
+        state = SimpleNamespace(state="6")
+        unsubscribed = []
+
+        class FakeRegistry:
+            def async_get(self, entity_id):
+                return SimpleNamespace(platform="goecharger_api2")
+
+        def track_state_change(hass, entity_ids, listener):
+            return lambda: unsubscribed.append(True)
+
+        async def service_call(*args, **kwargs):
+            return None
+
+        hass = SimpleNamespace(
+            states=SimpleNamespace(get=lambda entity_id: state),
+            services=SimpleNamespace(async_call=AsyncMock(side_effect=service_call)),
+        )
+        monkeypatch.setattr(actuator_module.er, "async_get", lambda hass: FakeRegistry())
+        monkeypatch.setattr(
+            actuator_module, "async_track_state_change_event", track_state_change
+        )
+        monkeypatch.setattr(actuator_module, "GOE_WRITE_VERIFY_TIMEOUT_SECONDS", 0.001)
+        adapter = HEMSControlAdapter(
+            hass,
+            SimpleNamespace(options={}, history=SimpleNamespace()),
+        )
+
+        confirmed = await adapter._call_entity_service(
+            "number.goe_amp",
+            "number",
+            12,
+            "number",
+            "set_value",
+            {"entity_id": "number.goe_amp", "value": 12},
+        )
+        assert not confirmed
+        assert unsubscribed == [True]
+
+    asyncio.run(exercise())
+
+
 def test_goe_baseline_restore_keeps_failed_roles_and_clears_successful_roles() -> None:
     async def exercise() -> None:
         baselines = {
