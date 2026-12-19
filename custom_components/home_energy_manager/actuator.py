@@ -554,6 +554,13 @@ class HEMSControlAdapter:
         except (KeyError, TypeError, ValueError, OverflowError):
             return None
         if (
+            entity_id == self._goe_energy_limit_entities()[0]
+            and state.attributes.get("unit_of_measurement") == "kWh"
+        ):
+            # GO-E DWO's native step is 10 Wh. HA's NumberEntity currently
+            # exposes that native step unchanged when a custom kWh unit is used.
+            step /= 1000
+        if (
             not all(isfinite(value) for value in (minimum, maximum, step))
             or minimum > maximum
             or step <= 0
