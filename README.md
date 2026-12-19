@@ -38,8 +38,12 @@ reserve.
 
 The urgent mode uses GO-e Default/Basic instead of relying on the wallbox's
 native Next Trip deadline estimator. It is bounded by the charger-side DWO
-energy ceiling and supervised against the ID.4 SoC. If the required DWO/session
-energy telemetry or fresh vehicle SoC is unavailable, HEMS reports the
+energy ceiling and supervised against the ID.4 SoC. The vehicle's last valid
+cloud snapshot may be used for up to 24 hours; delayed updates do not block
+planning. If that snapshot is older than 15 minutes, the first DWO tranche is
+limited to 5 kWh and HEMS waits for a newer VW snapshot before extending it.
+The go-e session-energy counter must remain fresh. If the DWO/session-energy
+telemetry or a usable vehicle snapshot is unavailable, HEMS reports the
 specific blocking condition rather than silently claiming that charging is
 active. Learned trips retain the normal grid-aware strategy; the priority
 override is reserved for an explicitly submitted manual trip.
@@ -170,12 +174,16 @@ This is an alpha energy-management system, not a fully validated autonomous opti
 ## EV mobility learning and manual trips
 
 HEMS learns recurring ID.4 departures from the mapped go-e vehicle-connection
-binary sensor and five-minute ID.4 SoC samples. A connected-to-disconnected
-transition marks a departure; the next disconnected-to-connected transition
-closes the trip and its SoC drop estimates energy use. The learner needs at
-least three repeated departures and three completed trips with valid SoC
-changes. It separates weekdays from weekends and retains the underlying local
-history in Home Assistant storage.
+binary sensor and five-minute history samples. A connected-to-disconnected
+transition marks a departure and stores the last valid SoC snapshot from before
+unplugging. On return, reconnecting alone does not close the trip: the learner
+waits for the next ID.4 SoC report whose entity timestamp is at or after the
+reconnect event. Cached cloud values repeated by HEMS are never counted as new
+measurements. This supports VW updates that arrive every 15 minutes or
+considerably later without inventing a trip-end SoC. The learner needs at least
+three repeated departures and three completed trips with valid post-reconnect
+SoC changes. It separates weekdays from weekends and retains the underlying
+local history in Home Assistant storage.
 
 The ID.4 SoC sensor alone is not enough to infer when a journey starts or ends.
 Map the go-e vehicle-connection entity as **EV connected** as well as the ID.4
@@ -197,8 +205,9 @@ the action is pressed rather than silently greying out the button.
 
 The same planning action remains available under **Settings → Developer Tools
 → Actions** as **HEMS: Außergewöhnliche ID.4-Fahrt planen**. A plan requires an
-ID.4 SoC value no older than 30 minutes, plus a configured usable vehicle
-battery capacity and consumption estimate. The departure target is calculated
+valid ID.4 SoC snapshot from the last 24 hours, plus a configured usable vehicle
+battery capacity and consumption estimate. The snapshot timestamp and age are
+stored with the plan so its starting estimate remains auditable. The departure target is calculated
 from route energy plus the configured safety buffer; if it exceeds 100%, HEMS
 reports insufficient range instead of presenting a capped target as sufficient.
 The dashboard status distinguishes incomplete input, stale vehicle SoC,
