@@ -738,8 +738,9 @@ def test_baselines_restore_values_before_their_enabling_modes() -> None:
         baselines = {
             role: {
                 "entity_id": f"test.{role}",
-                "domain": "switch",
-                "value": False,
+                "domain": "number" if role == "goe_charge_energy_limit" else "switch",
+                "value": 0.0 if role == "goe_charge_energy_limit" else False,
+                **({"unit": "Wh"} if role == "goe_charge_energy_limit" else {}),
             }
             for role in roles
         }
@@ -752,7 +753,15 @@ def test_baselines_restore_values_before_their_enabling_modes() -> None:
             async_save=AsyncMock(),
         )
         adapter = HEMSControlAdapter(
-            SimpleNamespace(),
+            SimpleNamespace(
+                states=SimpleNamespace(
+                    get=lambda entity_id: (
+                        SimpleNamespace(state="unknown", attributes={"unit_of_measurement": "Wh"})
+                        if entity_id == "test.goe_charge_energy_limit"
+                        else None
+                    )
+                )
+            ),
             SimpleNamespace(options={}, history=history),
         )
 
@@ -1113,7 +1122,18 @@ def test_dwo_baseline_is_not_disabled_until_goe_leaves_default_mode() -> None:
             async_save=AsyncMock(),
         )
         adapter = HEMSControlAdapter(
-            SimpleNamespace(),
+            SimpleNamespace(
+                states=SimpleNamespace(
+                    get=lambda entity_id: (
+                        SimpleNamespace(
+                            state="unknown",
+                            attributes={"unit_of_measurement": "Wh"},
+                        )
+                        if entity_id == "number.goe_dwo"
+                        else None
+                    )
+                )
+            ),
             SimpleNamespace(
                 options={"goe_logic_mode_entity": "select.goe_lmo"},
                 history=history,
@@ -1157,7 +1177,18 @@ def test_dwo_baseline_restore_can_be_deferred_until_next_trip_is_selected() -> N
             async_save=AsyncMock(),
         )
         adapter = HEMSControlAdapter(
-            SimpleNamespace(),
+            SimpleNamespace(
+                states=SimpleNamespace(
+                    get=lambda entity_id: (
+                        SimpleNamespace(
+                            state="unknown",
+                            attributes={"unit_of_measurement": "Wh"},
+                        )
+                        if entity_id == "number.goe_dwo"
+                        else None
+                    )
+                )
+            ),
             SimpleNamespace(options={}, history=history),
         )
         adapter._goe_applied_mode = "default_charge"
