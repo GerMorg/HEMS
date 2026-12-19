@@ -381,11 +381,7 @@ def plan_ev_charge_with_phase_control(
         return {**single_phase, "phases": 1, "phase_mode": "0"}
 
     if single_phase.get("deadline_feasible"):
-        return {
-        **_use_default_charge_when_deadline_is_infeasible(single_phase),
-        "phases": 1,
-        "phase_mode": "1",
-    }
+        return {**single_phase, "phases": 1, "phase_mode": "1"}
 
     three_phase = plan_ev_charge(**{**plan_kwargs, "phases": 3})
     if three_phase.get("mode") == "automatic_stop":
