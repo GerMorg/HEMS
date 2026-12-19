@@ -388,6 +388,12 @@ def _ev_control_summary(ev_control: dict) -> str | None:
         return "Lade-Energielimit erreicht – warte auf neuen ID.4-SoC"
     if status == "default_charge_waiting_for_energy":
         return "Sofortladen pausiert – GO-e-Energierückmeldung fehlt"
+    if (
+        status == "default_charge"
+        and ev_control.get("priority_override")
+        and ev_control.get("deadline_feasible") is False
+    ):
+        return "Fahrtpriorität aktiv – Abfahrtsziel gefährdet, Maximalleistung"
     if status == "default_charge" and ev_control.get("priority_override"):
         current = ev_control.get("scheduled_current_a")
         phases = ev_control.get("charging_phases")
