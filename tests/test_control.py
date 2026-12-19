@@ -379,7 +379,7 @@ def test_manual_trip_priority_keeps_pv_eco_before_the_full_power_window() -> Non
     assert result["phase_mode"] == "0"
 
 
-def test_manual_trip_priority_respects_hardware_current_cap_even_when_grid_limit_is_exceeded() -> None:
+def test_manual_trip_priority_respects_hardware_cap_when_grid_limit_is_exceeded() -> None:
     now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
     args = _phase_plan_args(now, 4)
     args["max_current_a"] = 13
