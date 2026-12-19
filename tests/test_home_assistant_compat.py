@@ -875,6 +875,65 @@ def test_goe_write_returns_false_without_entity_readback(monkeypatch) -> None:
     asyncio.run(exercise())
 
 
+def test_capture_baseline_refuses_to_replace_unresolved_previous_entity() -> None:
+    async def exercise() -> None:
+        captured = []
+        existing = {
+            "goe_current_limit": {
+                "entity_id": "number.old_goe_amp",
+                "domain": "number",
+                "value": 6,
+            }
+        }
+        history = SimpleNamespace(
+            control_baselines=existing,
+            control_baseline=lambda role, entity_id: None,
+            capture_control_baseline=lambda *args, **kwargs: captured.append(args),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: None)),
+            SimpleNamespace(options={}, history=history),
+        )
+
+        assert not await adapter._capture_baseline(
+            "goe_current_limit", "number.new_goe_amp"
+        )
+        assert not captured
+        assert existing["goe_current_limit"]["entity_id"] == "number.old_goe_amp"
+
+    asyncio.run(exercise())
+
+
+def test_unresolved_baselines_block_active_control_until_full_recovery() -> None:
+    async def exercise() -> None:
+        history = SimpleNamespace(control_baselines={"goe_logic_mode": {"value": "4"}})
+        coordinator = SimpleNamespace(
+            options={CONF_MODE: MODE_ACTIVE},
+            history=history,
+        )
+        adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+        adapter._baseline_recovery_blocked = True
+        adapter.async_stop = AsyncMock()
+        adapter.async_restore_originals = AsyncMock(
+            return_value={
+                "restored": [],
+                "failures": [{"role": "goe_logic_mode", "error": "unavailable"}],
+            }
+        )
+        adapter._apply_goe = AsyncMock()
+        adapter._apply_fronius = AsyncMock()
+
+        result = await adapter.async_apply({}, datetime.now(UTC))
+
+        assert result["status"] == "baseline_recovery_blocked"
+        assert result["ev"]["status"] == "baseline_recovery_blocked"
+        adapter.async_stop.assert_awaited_once()
+        adapter._apply_goe.assert_not_awaited()
+        adapter._apply_fronius.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
 def test_goe_baseline_restore_keeps_failed_roles_and_clears_successful_roles() -> None:
     async def exercise() -> None:
         baselines = {
@@ -908,6 +967,7 @@ def test_goe_baseline_restore_keeps_failed_roles_and_clears_successful_roles() -
         assert "goe_current_limit" not in baselines
         assert "goe_logic_mode" in baselines
         assert "invalid" in baselines
+        assert adapter._baseline_recovery_blocked
 
     asyncio.run(exercise())
 
