@@ -436,9 +436,11 @@ def test_ev_phase_planner_does_not_force_three_phases_without_minimum_headroom()
         phase_control_available=True,
         **args,
     )
-    assert result["mode"] == "automatic_stop"
+    assert result["mode"] == "default_charge"
+    assert result["deadline_feasible"] is False
     assert result["phases"] == 1
     assert result["phase_mode"] == "1"
+    assert result["current_a"] <= result["safe_current_limit_a"]
 
 
 def test_ev_phase_planner_keeps_fixed_phase_fallback_without_psm_mapping() -> None:
