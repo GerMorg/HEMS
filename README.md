@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.6.9 alpha / opt-in guarded control (hardware validation pending)**
+> **Current status — v0.6.10 alpha / opt-in guarded control (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -20,7 +20,7 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 > - Austrian statutory public holidays, regional patron/school-free days, standard state-specific school breaks (autumn, Christmas, semester, Easter, Pentecost and summer), bridge days and an optional read-only Home Assistant calendar for local exceptions or household absences.
 > - Time-weighted 15-minute grid-import metering: trapezoidal integration between samples, conservative rejection after material gaps, a live mean-to-date and a projected quarter-hour mean for Shadow peak-shaving recommendations.
 > - Lean sensor inventory: core measurements, key forecasts and outcome metrics remain separate entities; intermediate values are grouped as attributes and retired HEMS entity IDs are removed safely.
-> - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and overnight departure charging (live min/max/step aware), automatic phase selection for PV ECO and deadline-aware 1-/3-phase selection for grid top-up, GO-e setpoint state readback with bounded timeout and transition-aware baseline restoration, plus a Fronius battery-discharge cap using the official integration's native 15-minute auto-revert heartbeat.
+> - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and overnight departure charging (live min/max/step aware), automatic phase selection for PV ECO and deadline-aware 1-/3-phase selection for grid top-up, supervised go-e Default/Basic fallback when Next Trip cannot meet an urgent deadline, GO-e setpoint readback with bounded timeout and transition-aware baseline restoration, plus a Fronius battery-discharge cap using the official integration's native 15-minute auto-revert heartbeat.
 
 ## Design principles
 
@@ -116,7 +116,7 @@ The single **Operating mode** selector controls both HEMS behavior and permissio
 
 When Active is selected, HEMS uses existing go-e and official Fronius entities only. The go-e APIv2 PV-data service is fed every four seconds in both ECO and Next Trip while the vehicle is connected. HEMS resolves and passes the exact go-e config-entry ID associated with the mapped charger entities, so multiple go-e instances cannot receive an ambiguous service call. Next Trip retains PV-surplus charging and adds grid energy as late as possible to meet the departure target. HEMS enters Next Trip only when its calculated top-up window is due, and returns to ECO when the target is met, the departure plan expires or safe grid headroom can no longer be verified. Scheduled grid charging requires the same-device go-e `adi` adapter status to be present and available. The mobility learner waits for repeated weekday/weekend connection transitions before predicting routine departures; a one-off trip can be registered with the HEMS `plan_trip` service.
 
-Departure charging uses native go-e Next Trip, including next-local-day deadlines within 24 hours, only with a fresh signed 15-minute net-grid projection and current EV power. HEMS calculates the required start window from energy and safe charging current, and enforces the live go-e amp entity min/max/step (mca/ama and adapter limits). If the time remaining is shorter than the estimated safe charge duration, HEMS still charges at the highest verified safe current but explicitly marks the departure target as at risk; it never exceeds the configured grid limit to promise an infeasible target. The ID.4 trip-status entity exposes deadline feasibility, estimated charge duration, grid headroom and the selected phase mode. It does not automatically enable the separate go-e “continue ECO after target” option, because that can charge beyond the HEMS energy target. Firmware rollover, go-e local clock/timezone/DST alignment and physical current behavior still require hardware validation.
+Departure charging uses native go-e Next Trip, including next-local-day deadlines within 24 hours, only with a fresh signed 15-minute net-grid projection and current EV power. HEMS calculates the required start window from energy and safe charging current, and enforces the live go-e amp entity min/max/step (mca/ama and adapter limits). When Next Trip reports that the deadline is infeasible, HEMS switches to go-e Default/Basic mode (`lmo=3`) and starts immediately at the highest verified safe current. This fallback requires an ID.4 SoC measurement no older than five minutes because Default/Basic has no native energy stop; without fresh SoC HEMS stays in ECO and clearly reports that the fallback is blocked. HEMS returns to ECO when the fixed target SoC is reached, the plan expires or safe grid headroom cannot be verified. Manual-trip target SoC is fixed when the trip is submitted and no longer moves upward as the car charges. The ID.4 trip-status entity exposes deadline feasibility, estimated charge duration, grid headroom, safe current ceiling, selected phase mode and any blocked fallback reason. The controller never exceeds the configured grid limit to promise an infeasible target. It does not automatically enable the separate go-e “continue ECO after target” option. Firmware rollover, go-e local clock/timezone/DST alignment and physical current behavior still require hardware validation.
 
 **Fronius battery support:** HEMS may lower the battery discharge power limit when the conservative 24-hour PV outlook is below household demand and the battery SoC is below its protection target. It releases the limit for an imminent 15-minute grid peak. It never writes the inverter AC power limit, battery grid-charging mode, native minimum reserve or backup reserve. Active Fronius setpoints require the official integration's automatic-revert option; that integration already resends active limits on its 15-minute heartbeat.
 
@@ -168,8 +168,10 @@ planning status** sensor. Add a standard Home Assistant **Entities** card and
 select these entities from the HEMS device. No separate input helpers, scripts,
 custom Lovelace card or YAML configuration are required. The editable values
 are stored in HEMS local Home Assistant storage and survive a restart. The plan
-button remains unavailable until date, time and distance have each been
-explicitly edited; the displayed defaults are not silently submitted.
+button remains clickable so it can explain missing prerequisites; date, time and
+distance must still each be explicitly edited, and displayed defaults are never
+silently submitted. Missing vehicle configuration or stale SoC is reported when
+the action is pressed rather than silently greying out the button.
 
 The same planning action remains available under **Settings → Developer Tools
 → Actions** as **HEMS: Außergewöhnliche ID.4-Fahrt planen**. A plan requires an
