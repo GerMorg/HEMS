@@ -54,9 +54,9 @@ from custom_components.home_energy_manager.select import HEMSModeSelect
 from custom_components.home_energy_manager.sensor import (
     RETIRED_SENSOR_KEYS,
     SENSORS,
-    _ev_control_summary,
     _active_sensor_descriptions,
     _cleanup_unneeded_sensor_entities,
+    _ev_control_summary,
 )
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
