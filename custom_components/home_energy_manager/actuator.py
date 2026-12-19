@@ -124,6 +124,7 @@ class HEMSControlAdapter:
         # Keep the last confirmed mode separate from transient error results.
         self._goe_applied_mode: str | None = None
         self._goe_baseline_restore_pending = False
+        self._baseline_recovery_blocked = False
 
     def _option(self, key: str, default=None):
         return self.coordinator.options.get(key, default)
@@ -319,8 +320,23 @@ class HEMSControlAdapter:
         if not entity_id:
             return False
         async with self._baseline_lock:
-            if self.history.control_baseline(role, entity_id) is not None:
-                return True
+            existing = self.history.control_baselines.get(role)
+            if existing is not None:
+                if existing.get("entity_id") != entity_id:
+                    _LOGGER.error(
+                        "HEMS refuses control of %s: an unresolved baseline belongs "
+                        "to the previous entity %s.",
+                        entity_id,
+                        existing.get("entity_id"),
+                    )
+                    return False
+                if self.history.control_baseline(role, entity_id) is not None:
+                    return True
+                _LOGGER.error(
+                    "HEMS refuses control of %s: its stored baseline is incomplete.",
+                    entity_id,
+                )
+                return False
             state = self.hass.states.get(entity_id)
             if state is None or state.state in {"unknown", "unavailable", "none", ""}:
                 return False
@@ -1288,7 +1304,10 @@ class HEMSControlAdapter:
     async def async_update_mode(self) -> None:
         """Synchronize the live keepalive and baselines with the selected mode."""
         if self._control_active():
-            await self.async_start()
+            if not self._baseline_recovery_blocked:
+                await self.async_start()
+            else:
+                await self.async_stop()
             return
         await self.async_stop()
         if self.history.control_baselines:
@@ -1507,6 +1526,35 @@ class HEMSControlAdapter:
                 "goe_pv_telemetry": dict(self._pv_data_diagnostics),
             }
 
+        # A previous session may have left an unrestored device baseline.
+        # Never take control again until every outstanding baseline is recovered.
+        if self._baseline_recovery_blocked:
+            await self.async_stop()
+            restore = await self.async_restore_originals()
+            if restore["failures"]:
+                reason = (
+                    "Active control is blocked because one or more previous device "
+                    "setpoints could not be restored. HEMS will retry when entities "
+                    "become available."
+                )
+                blocked = {
+                    "status": "baseline_recovery_blocked",
+                    "reason": reason,
+                    "baseline_restore": restore,
+                }
+                self._last_ev_action = blocked
+                self._last_fronius_action = blocked
+                return {
+                    "status": "baseline_recovery_blocked",
+                    "reason": reason,
+                    "ev": blocked,
+                    "fronius": blocked,
+                    "baseline_restore": restore,
+                    "goe_pv_telemetry": dict(self._pv_data_diagnostics),
+                }
+            self._goe_applied_mode = None
+            self._goe_baseline_restore_pending = False
+
         # Also recover the keepalive if Active was selected without a full reload.
         await self.async_start()
         ev_task = self._apply_goe(data, now)
@@ -1625,6 +1673,10 @@ class HEMSControlAdapter:
         # stay durable for retry, without repeatedly writing successful roles.
         if restored:
             self.history.remove_control_baselines(set(restored))
+        if failures:
+            self._baseline_recovery_blocked = True
+        elif roles is None:
+            self._baseline_recovery_blocked = False
         await self.history.async_save(force=True)
         return {"restored": restored, "failures": failures}
 
