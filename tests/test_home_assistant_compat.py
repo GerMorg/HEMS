@@ -780,6 +780,29 @@ def test_baselines_restore_values_before_their_enabling_modes() -> None:
     asyncio.run(exercise())
 
 
+def test_default_charge_disables_pv_surplus_restriction() -> None:
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+    commands = adapter._default_charge_commands(
+        current_entity="number.goe_amp",
+        current_a=13,
+        pv_surplus_entity="switch.goe_fup",
+        allow_pause_entity="switch.goe_acp",
+        phase_mode_entity="select.goe_psm",
+        phase_mode="2",
+        logic_mode_entity="select.goe_lmo",
+    )
+    assert commands == (
+        ("number.goe_amp", 13),
+        ("switch.goe_fup", False),
+        ("switch.goe_acp", True),
+        ("select.goe_psm", "2"),
+        ("select.goe_lmo", "3"),
+    )
+
+
 def test_goe_energy_limit_discovers_sibling_entities_from_the_same_charger(monkeypatch) -> None:
     lmo_entry = SimpleNamespace(
         platform="goecharger_api2",
