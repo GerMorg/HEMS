@@ -494,6 +494,23 @@ class HEMSControlAdapter:
             active_target_wh = session_wh + requested_energy_wh
             should_write = True
 
+        # Re-check an already active ceiling when the VW snapshot ages beyond
+        # the 15-minute confidence window. This also safely tightens a DWO target
+        # created by an earlier HEMS version before the new tranche guard existed.
+        if ev_soc_age > GOE_FRESH_SOC_THRESHOLD_SECONDS:
+            session_origin_wh = (
+                float(session_start)
+                if isinstance(session_start, (int, float))
+                else session_wh
+            )
+            stale_snapshot_ceiling_wh = max(
+                session_origin_wh + GOE_INITIAL_STALE_SOC_TRANCHE_WH,
+                session_wh + 10.0,
+            )
+            if active_target_wh > stale_snapshot_ceiling_wh:
+                active_target_wh = stale_snapshot_ceiling_wh
+                should_write = True
+
         # Respect an already configured user DWO ceiling. HEMS may lower it for
         # this trip but never silently raise or disable the user's manual limit.
         try:
