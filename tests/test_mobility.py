@@ -21,16 +21,25 @@ def test_mobility_learner_recognizes_weekday_departure_and_trip_energy() -> None
                     "timestamp": base.isoformat(),
                     "ev_connected": True,
                     "ev_soc_pct": 80,
+                    "ev_soc_updated_at": base.isoformat(),
                 },
                 {
                     "timestamp": (base + timedelta(minutes=5)).isoformat(),
                     "ev_connected": False,
                     "ev_soc_pct": 80,
+                    "ev_soc_updated_at": base.isoformat(),
                 },
                 {
                     "timestamp": (base + timedelta(hours=10, minutes=5)).isoformat(),
                     "ev_connected": True,
+                    "ev_soc_pct": 80,
+                    "ev_soc_updated_at": (base + timedelta(minutes=5)).isoformat(),
+                },
+                {
+                    "timestamp": (base + timedelta(hours=10, minutes=20)).isoformat(),
+                    "ev_connected": True,
                     "ev_soc_pct": 65,
+                    "ev_soc_updated_at": (base + timedelta(hours=10, minutes=20)).isoformat(),
                 },
             ]
         )
