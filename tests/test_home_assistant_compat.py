@@ -1967,10 +1967,83 @@ def test_ev_control_summary_distinguishes_supervised_default_and_blocked_fallbac
     ) == "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"
 
 
-def test_trip_plan_button_stays_available_to_explain_missing_inputs() -> None:
+def test_trip_plan_button_enables_after_form_and_live_prerequisites_are_ready() -> None:
+    now = datetime.now(UTC)
+    history = SimpleNamespace(
+        trip_draft={
+            "departure_at": (now + timedelta(days=1)).isoformat(),
+            "distance_km": 100.0,
+            "date_confirmed": True,
+            "time_confirmed": True,
+            "distance_confirmed": True,
+            "submitted": False,
+        }
+    )
+    coordinator = SimpleNamespace(
+        last_update_success=False,
+        history=history,
+        options={
+            "ev_battery_capacity_kwh": 77.0,
+            "ev_consumption_kwh_per_100km": 20.0,
+        },
+        data={
+            "ev_soc_pct": 65.0,
+            "sensor_age_seconds": {"ev_soc": 10},
+        },
+    )
     button = object.__new__(HEMSPlanTripButton)
-    button.coordinator = SimpleNamespace(last_update_success=False)
+    button.coordinator = coordinator
+
     assert HEMSPlanTripButton.available.fget(button) is True
+
+    history.trip_draft["time_confirmed"] = False
+    assert HEMSPlanTripButton.available.fget(button) is False
+
+
+def test_manual_trip_priority_releases_fronius_battery_above_protection_reserve() -> None:
+    async def exercise() -> None:
+        coordinator = SimpleNamespace(
+            options={
+                "fronius_discharge_limit_entity": "number.fronius_discharge_limit",
+                "fronius_discharge_limit_switch_entity": "switch.fronius_discharge_limit",
+                "battery_reserve_soc_pct": 20.0,
+                "battery_protect_soc_pct": 55.0,
+            },
+            history=SimpleNamespace(),
+        )
+        adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+        adapter._fronius_watchdog_ready = lambda: True
+        adapter._capture_baseline = AsyncMock(return_value=True)
+        writes = []
+
+        async def write(entity_id, value):
+            writes.append((entity_id, value))
+            return True
+
+        adapter._write_entity = write
+        result = await adapter._apply_fronius(
+            {
+                "sensor_age_seconds": {"battery_soc": 10},
+                "battery_soc_pct": 72.0,
+            },
+            datetime.now(UTC),
+            ev_control={
+                "source": "manual_trip",
+                "status": "default_charge",
+                "priority_override": True,
+                "grid_limit_overridden": True,
+            },
+        )
+
+        assert result["status"] == "trip_priority_support"
+        assert result["limit_pct"] == 100
+        assert result["protect_soc_pct"] == 55.0
+        assert writes == [
+            ("number.fronius_discharge_limit", 100),
+            ("switch.fronius_discharge_limit", True),
+        ]
+
+    asyncio.run(exercise())
 
 
 def test_trip_plan_button_reports_missing_vehicle_configuration() -> None:

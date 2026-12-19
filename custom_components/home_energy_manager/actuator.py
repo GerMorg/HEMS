@@ -985,8 +985,14 @@ class HEMSControlAdapter:
             roles={"fronius_discharge_limit", "fronius_discharge_limit_switch"}
         )
 
-    async def _apply_fronius(self, data: dict, now: datetime) -> dict:
-        """Apply the bounded battery discharge cap through official Fronius entities."""
+    async def _apply_fronius(
+        self,
+        data: dict,
+        now: datetime,
+        *,
+        ev_control: dict | None = None,
+    ) -> dict:
+        """Apply battery policy, releasing the cap for a priority manual departure."""
         if not self._fronius_watchdog_ready():
             await self._release_fronius_control()
             return {
@@ -1005,6 +1011,67 @@ class HEMSControlAdapter:
                 "status": "stale_battery_soc",
                 "reason": "Battery SoC must be fresh within 15 minutes.",
             }
+
+        manual_trip_priority = bool(
+            ev_control
+            and ev_control.get("source") == "manual_trip"
+            and ev_control.get("priority_override")
+            and ev_control.get("grid_limit_overridden")
+            and ev_control.get("status") == "default_charge"
+        )
+        battery_soc = data.get("battery_soc_pct")
+        protect_soc = max(
+            float(self._option(
+                CONF_BATTERY_RESERVE_SOC,
+                DEFAULTS[CONF_BATTERY_RESERVE_SOC],
+            )),
+            float(self._option(
+                CONF_BATTERY_PROTECT_SOC_PCT,
+                DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
+            )),
+        )
+        if (
+            manual_trip_priority
+            and battery_soc is not None
+            and float(battery_soc) > protect_soc
+        ):
+            number_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
+            switch_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY)
+            if not await self._capture_baseline("fronius_discharge_limit", number_id):
+                return {
+                    "status": "baseline_unavailable",
+                    "reason": (
+                        "Could not capture the original Fronius discharge limit "
+                        "for trip priority."
+                    ),
+                }
+            if not await self._capture_baseline("fronius_discharge_limit_switch", switch_id):
+                return {
+                    "status": "baseline_unavailable",
+                    "reason": (
+                        "Could not capture the original Fronius discharge switch "
+                        "for trip priority."
+                    ),
+                }
+            number_ok = await self._write_entity(number_id, 100)
+            switch_ok = await self._write_entity(switch_id, True)
+            if not number_ok or not switch_ok:
+                await self._release_fronius_control()
+                return {
+                    "status": "write_failed",
+                    "reason": "Fronius could not release battery discharge for the priority trip.",
+                }
+            return {
+                "status": "trip_priority_support",
+                "limit_pct": 100,
+                "battery_soc_pct": battery_soc,
+                "protect_soc_pct": protect_soc,
+                "reason": (
+                    "Manual trip charging has priority. Full battery discharge "
+                    "capability is released above the configured battery protection reserve."
+                ),
+            }
+
         if data.get("quarter_import_status") != "ready":
             await self._release_fronius_control()
             return {
@@ -1499,6 +1566,7 @@ class HEMSControlAdapter:
 
         schedule = plan_ev_charge_with_phase_control(
             phase_control_available=phase_control_available,
+            priority_override=trip.get("source") == "manual_trip",
             connected=connected,
             ev_soc_pct=ev_soc,
             target_soc_pct=target_soc,
@@ -1928,6 +1996,8 @@ class HEMSControlAdapter:
             "grid_top_up_window_hours": schedule.get("grid_top_up_window_hours"),
             "available_headroom_w": schedule.get("headroom_w"),
             "available_current_a": schedule.get("available_current_a"),
+            "priority_override": bool(schedule.get("priority_override")),
+            "grid_limit_overridden": bool(schedule.get("grid_limit_overridden")),
             "goe_session_energy_wh": (
                 default_energy_control.get("session_energy_wh")
                 if default_energy_control
@@ -2246,23 +2316,26 @@ class HEMSControlAdapter:
 
         # Also recover the keepalive if Active was selected without a full reload.
         await self.async_start()
-        ev_task = self._apply_goe(data, now)
-        fronius_task = self._apply_fronius(data, now)
-        ev_result, fronius_result = await asyncio.gather(
-            ev_task, fronius_task, return_exceptions=True
-        )
-        if isinstance(ev_result, Exception):
+        try:
+            ev_result = await self._apply_goe(data, now)
+        except Exception as err:
             _LOGGER.error(
                 "HEMS go-e controller failed",
-                exc_info=(type(ev_result), ev_result, ev_result.__traceback__),
+                exc_info=(type(err), err, err.__traceback__),
             )
-            ev_result = {"status": "error", "reason": str(ev_result)[:250]}
-        if isinstance(fronius_result, Exception):
+            ev_result = {"status": "error", "reason": str(err)[:250]}
+        try:
+            # Fronius receives the confirmed EV decision so a manual trip can
+            # release battery support in the same control cycle.
+            fronius_result = await self._apply_fronius(
+                data, now, ev_control=ev_result
+            )
+        except Exception as err:
             _LOGGER.error(
                 "HEMS Fronius controller failed",
-                exc_info=(type(fronius_result), fronius_result, fronius_result.__traceback__),
+                exc_info=(type(err), err, err.__traceback__),
             )
-            fronius_result = {"status": "error", "reason": str(fronius_result)[:250]}
+            fronius_result = {"status": "error", "reason": str(err)[:250]}
         if ev_result.get("status") in {
             "eco",
             "automatic_stop",
