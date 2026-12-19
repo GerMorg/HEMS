@@ -21,16 +21,25 @@ def test_mobility_learner_recognizes_weekday_departure_and_trip_energy() -> None
                     "timestamp": base.isoformat(),
                     "ev_connected": True,
                     "ev_soc_pct": 80,
+                    "ev_soc_updated_at": base.isoformat(),
                 },
                 {
                     "timestamp": (base + timedelta(minutes=5)).isoformat(),
                     "ev_connected": False,
                     "ev_soc_pct": 80,
+                    "ev_soc_updated_at": base.isoformat(),
                 },
                 {
                     "timestamp": (base + timedelta(hours=10, minutes=5)).isoformat(),
                     "ev_connected": True,
+                    "ev_soc_pct": 80,
+                    "ev_soc_updated_at": (base + timedelta(minutes=5)).isoformat(),
+                },
+                {
+                    "timestamp": (base + timedelta(hours=10, minutes=20)).isoformat(),
+                    "ev_connected": True,
                     "ev_soc_pct": 65,
+                    "ev_soc_updated_at": (base + timedelta(hours=10, minutes=20)).isoformat(),
                 },
             ]
         )
@@ -69,6 +78,49 @@ def test_mobility_learner_does_not_invent_trip_when_history_is_sparse() -> None:
     )
     assert plan["status"] == "warming_up"
     assert plan["target_soc_pct"] is None
+
+
+def test_mobility_learner_ignores_cached_legacy_soc_after_reconnect() -> None:
+    base = datetime(2026, 12, 14, 6, 55, tzinfo=UTC)
+    samples = []
+    for day in range(4):
+        departure = base + timedelta(days=day)
+        samples.extend(
+            [
+                {
+                    "timestamp": departure.isoformat(),
+                    "ev_connected": True,
+                    "ev_soc_pct": 80,
+                    "ev_soc_updated_at": departure.isoformat(),
+                },
+                {
+                    "timestamp": (departure + timedelta(minutes=5)).isoformat(),
+                    "ev_connected": False,
+                    "ev_soc_pct": 80,
+                    "ev_soc_updated_at": departure.isoformat(),
+                },
+                {
+                    "timestamp": (departure + timedelta(hours=10)).isoformat(),
+                    "ev_connected": True,
+                    "ev_soc_pct": 65,
+                },
+                {
+                    "timestamp": (departure + timedelta(hours=10, minutes=5)).isoformat(),
+                    "ev_connected": True,
+                    "ev_soc_pct": 65,
+                },
+            ]
+        )
+
+    plan = infer_next_trip_plan(
+        samples,
+        now=datetime(2026, 12, 18, 17, 30, tzinfo=UTC),
+        timezone_name="UTC",
+    )
+
+    assert plan["status"] == "warming_up"
+    assert plan["departure_support"] == 4
+    assert plan["completed_trip_support"] == 0
 
 
 def test_manual_distance_converts_to_bounded_target_soc() -> None:

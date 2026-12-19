@@ -17,6 +17,7 @@ from homeassistant.util import dt as dt_util
 from . import HEMSConfigEntry
 from .const import (
     DOMAIN,
+    EV_SOC_PLANNING_MAX_AGE_SECONDS,
     NAME,
     ROLE_EV_SOC,
     SERVICE_CLEAR_TRIP,
@@ -106,11 +107,14 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
         ):
             return False
         data = self.coordinator.data or {}
-        soc_age = (data.get("sensor_age_seconds") or {}).get("ev_soc")
+        soc_age = data.get(
+            "ev_soc_age_seconds",
+            (data.get("sensor_age_seconds") or {}).get("ev_soc"),
+        )
         return bool(
-            data.get("ev_soc_pct") is not None
+            data.get("ev_soc_last_known_pct", data.get("ev_soc_pct")) is not None
             and soc_age is not None
-            and 0 <= soc_age <= 1800
+            and 0 <= soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
         )
 
     async def async_press(self) -> None:
@@ -142,15 +146,18 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
             )
 
         data = self.coordinator.data or {}
-        soc_age = (data.get("sensor_age_seconds") or {}).get("ev_soc")
+        soc_age = data.get(
+            "ev_soc_age_seconds",
+            (data.get("sensor_age_seconds") or {}).get("ev_soc"),
+        )
         if (
-            data.get("ev_soc_pct") is None
+            data.get("ev_soc_last_known_pct", data.get("ev_soc_pct")) is None
             or soc_age is None
-            or soc_age > 1800
+            or not 0 <= soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
         ):
             raise HomeAssistantError(
-                "The ID.4 SoC is missing or older than 30 minutes. Refresh the "
-                "vehicle data and try again."
+                "No valid ID.4 SoC snapshot is available within the last 24 hours. "
+                "Check the vehicle integration before planning the trip."
             )
 
         await self.hass.services.async_call(

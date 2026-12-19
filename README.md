@@ -38,8 +38,12 @@ reserve.
 
 The urgent mode uses GO-e Default/Basic instead of relying on the wallbox's
 native Next Trip deadline estimator. It is bounded by the charger-side DWO
-energy ceiling and supervised against the ID.4 SoC. If the required DWO/session
-energy telemetry or fresh vehicle SoC is unavailable, HEMS reports the
+energy ceiling and supervised against the ID.4 SoC. The vehicle's last valid
+cloud snapshot may be used for up to 24 hours; delayed updates do not block
+planning. If that snapshot is older than 15 minutes, the first DWO tranche is
+limited to 5 kWh and HEMS waits for a newer VW snapshot before extending it.
+The go-e session-energy counter must remain fresh. If the DWO/session-energy
+telemetry or a usable vehicle snapshot is unavailable, HEMS reports the
 specific blocking condition rather than silently claiming that charging is
 active. Learned trips retain the normal grid-aware strategy; the priority
 override is reserved for an explicitly submitted manual trip.
@@ -138,7 +142,7 @@ The single **Operating mode** selector controls both HEMS behavior and permissio
 
 When Active is selected, HEMS uses existing go-e and official Fronius entities only. The go-e APIv2 PV-data service is fed every four seconds in both ECO and Next Trip while the vehicle is connected. HEMS resolves and passes the exact go-e config-entry ID associated with the mapped charger entities, so multiple go-e instances cannot receive an ambiguous service call. Next Trip retains PV-surplus charging and adds grid energy as late as possible to meet the departure target. HEMS enters Next Trip only when its calculated top-up window is due, and returns to ECO when the target is met, the departure plan expires or safe grid headroom can no longer be verified. Scheduled grid charging requires the same-device go-e `adi` adapter status to be present and available. The mobility learner waits for repeated weekday/weekend connection transitions before predicting routine departures; a one-off trip can be registered with the HEMS `plan_trip` service.
 
-Departure charging uses native go-e Next Trip, including next-local-day deadlines within 24 hours, only with a fresh signed 15-minute net-grid projection and current EV power. HEMS calculates the required start window from energy and safe charging current, and enforces the live go-e amp entity min/max/step (mca/ama and adapter limits). When Next Trip reports that the deadline is infeasible, HEMS switches to go-e Default/Basic mode (`lmo=3`), disables the PV-surplus-only switch (`fup=off`) and starts immediately at the highest verified safe current. Since Default/Basic has no native departure/energy stop, this fallback is allowed only with a fresh ID.4 SoC (maximum age 30 minutes) and both native go-e APIv2 entities: `wh` (session energy since the car connected) and `dwo` (wallbox charging-energy ceiling in Wh). HEMS sets a fixed absolute session-energy ceiling at the current `wh` value plus the remaining calculated trip energy, and does not move it forward on every 15-second control cycle. Only after the native DWO ceiling is reached and a newer ID.4 SoC snapshot arrives may HEMS authorise another bounded energy portion. The user's pre-existing DWO limit is never raised or disabled while HEMS owns the charger; its original value is restored after leaving Default/Basic. If the DWO/WH entities, their readback or a fresh enough vehicle estimate are unavailable, the fallback is blocked and HEMS remains in ECO rather than enabling unbounded Default charging. Manual-trip target SoC is fixed when the trip is submitted and no longer moves upward as the car charges. The ID.4 trip-status entity exposes deadline feasibility, estimated charge duration, grid headroom, safe current ceiling, selected phase mode, session energy, DWO ceiling and any blocked fallback reason. The controller never exceeds the configured grid limit to promise an infeasible target. It does not automatically enable the separate go-e “continue ECO after target” option. Firmware rollover, go-e local clock/timezone/DST alignment and physical current behavior still require hardware validation.
+Departure charging uses native go-e Next Trip, including next-local-day deadlines within 24 hours, only with a fresh signed 15-minute net-grid projection and current EV power. HEMS calculates the required start window from energy and safe charging current, and enforces the live go-e amp entity min/max/step (mca/ama and adapter limits). When Next Trip reports that the deadline is infeasible, HEMS switches to go-e Default/Basic mode (`lmo=3`), disables the PV-surplus-only switch (`fup=off`) and starts immediately at the highest verified safe current. Since Default/Basic has no native departure/energy stop, this fallback uses the last valid ID.4 SoC snapshot up to 24 hours old and requires both native go-e APIv2 entities: `wh` (session energy since the car connected) and `dwo` (wallbox charging-energy ceiling in Wh). The go-e `wh` counter must be fresh. If the ID.4 snapshot is older than 15 minutes, the first DWO energy tranche is limited to 5 kWh; only after that ceiling is reached and a genuinely newer ID.4 SoC report arrives may HEMS authorise another bounded portion. This prevents a repeated cached VW value from being mistaken for a live measurement. The user's pre-existing DWO limit is never raised or disabled while HEMS owns the charger; its original value is restored after leaving Default/Basic. If the DWO/WH entities, their readback or a usable vehicle estimate are unavailable, the fallback is blocked and HEMS remains in ECO rather than enabling unbounded Default charging. Manual-trip target SoC is fixed when the trip is submitted and no longer moves upward as the car charges. The ID.4 trip-status entity exposes deadline feasibility, estimated charge duration, grid headroom, safe current ceiling, selected phase mode, session energy, DWO ceiling and any blocked fallback reason. The controller never exceeds the configured grid limit to promise an infeasible target. It does not automatically enable the separate go-e “continue ECO after target” option. Firmware rollover, go-e local clock/timezone/DST alignment and physical current behavior still require hardware validation.
 
 **Fronius battery support:** HEMS may lower the battery discharge power limit when the conservative 24-hour PV outlook is below household demand and the battery SoC is below its protection target. It releases the limit for an imminent 15-minute grid peak. It never writes the inverter AC power limit, battery grid-charging mode, native minimum reserve or backup reserve. Active Fronius setpoints require the official integration's automatic-revert option; that integration already resends active limits on its 15-minute heartbeat.
 
@@ -170,12 +174,16 @@ This is an alpha energy-management system, not a fully validated autonomous opti
 ## EV mobility learning and manual trips
 
 HEMS learns recurring ID.4 departures from the mapped go-e vehicle-connection
-binary sensor and five-minute ID.4 SoC samples. A connected-to-disconnected
-transition marks a departure; the next disconnected-to-connected transition
-closes the trip and its SoC drop estimates energy use. The learner needs at
-least three repeated departures and three completed trips with valid SoC
-changes. It separates weekdays from weekends and retains the underlying local
-history in Home Assistant storage.
+binary sensor and five-minute history samples. A connected-to-disconnected
+transition marks a departure and stores the last valid SoC snapshot from before
+unplugging. On return, reconnecting alone does not close the trip: the learner
+waits for the next ID.4 SoC report whose entity timestamp is at or after the
+reconnect event. Cached cloud values repeated by HEMS are never counted as new
+measurements. This supports VW updates that arrive every 15 minutes or
+considerably later without inventing a trip-end SoC. The learner needs at least
+three repeated departures and three completed trips with valid post-reconnect
+SoC changes. It separates weekdays from weekends and retains the underlying
+local history in Home Assistant storage.
 
 The ID.4 SoC sensor alone is not enough to infer when a journey starts or ends.
 Map the go-e vehicle-connection entity as **EV connected** as well as the ID.4
@@ -197,8 +205,9 @@ the action is pressed rather than silently greying out the button.
 
 The same planning action remains available under **Settings → Developer Tools
 → Actions** as **HEMS: Außergewöhnliche ID.4-Fahrt planen**. A plan requires an
-ID.4 SoC value no older than 30 minutes, plus a configured usable vehicle
-battery capacity and consumption estimate. The departure target is calculated
+valid ID.4 SoC snapshot from the last 24 hours, plus a configured usable vehicle
+battery capacity and consumption estimate. The snapshot timestamp and age are
+stored with the plan so its starting estimate remains auditable. The departure target is calculated
 from route energy plus the configured safety buffer; if it exceeds 100%, HEMS
 reports insufficient range instead of presenting a capped target as sufficient.
 The dashboard status distinguishes incomplete input, stale vehicle SoC,

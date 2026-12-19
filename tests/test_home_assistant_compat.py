@@ -980,32 +980,32 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
             return_value=("number.goe_dwo", "sensor.goe_wh")
         )
         adapter._write_entity = AsyncMock(return_value=True)
-        schedule = {"energy_wh": 4500.0}
+        schedule = {"energy_wh": 8000.0}
 
         first = await adapter._ensure_goe_default_energy_limit(
             schedule=schedule,
             now=now,
             ev_soc=55.0,
-            ev_soc_age=900.0,
+            ev_soc_age=901.0,
         )
         assert first["ok"]
-        assert first["energy_limit_wh"] == 7000.0
+        assert first["energy_limit_wh"] == 7500.0
         assert baselines["goe_charge_energy_limit"]["value"] == 0.0
         assert baselines["goe_charge_energy_limit"]["session_start_wh"] == 2500.0
-        adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 7000.0)
+        adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 7500.0)
 
         # A normal HEMS poll does not keep moving the energy ceiling forward.
         second = await adapter._ensure_goe_default_energy_limit(
             schedule=schedule,
             now=now + timedelta(seconds=15),
             ev_soc=55.0,
-            ev_soc_age=915.0,
+            ev_soc_age=916.0,
         )
-        assert second["energy_limit_wh"] == 7000.0
+        assert second["energy_limit_wh"] == 7500.0
         adapter._write_entity.assert_awaited_once()
 
         # Reaching DWO does not start another tranche from the same VW snapshot.
-        wh_state.state = "7000"
+        wh_state.state = "7500"
         wh_state.last_reported = now + timedelta(minutes=10)
         wh_state.last_updated = wh_state.last_reported
         wh_state.last_changed = wh_state.last_reported
@@ -1030,9 +1030,86 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
             ev_soc_age=0.0,
         )
         assert fourth["ok"]
-        assert fourth["energy_limit_wh"] == 10_000.0
+        assert fourth["energy_limit_wh"] == 10_500.0
         assert adapter._write_entity.await_count == 2
-        adapter._write_entity.assert_awaited_with("number.goe_dwo", 10_000.0)
+        adapter._write_entity.assert_awaited_with("number.goe_dwo", 10_500.0)
+
+    asyncio.run(exercise())
+
+
+def test_goe_default_energy_limit_tightens_existing_target_when_soc_ages() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        dwo_state = SimpleNamespace(
+            state="unknown",
+            attributes={
+                "unit_of_measurement": "Wh",
+                "min": 0,
+                "max": 1_000_000,
+                "step": 10,
+            },
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
+        wh_state = SimpleNamespace(
+            state="2500",
+            attributes={"unit_of_measurement": "Wh"},
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
+        states = {
+            "number.goe_dwo": dwo_state,
+            "sensor.goe_wh": wh_state,
+        }
+        baselines = {}
+
+        def capture(role, **kwargs):
+            baselines[role] = dict(kwargs)
+
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            control_baseline=lambda role, entity_id: (
+                baselines.get(role)
+                if baselines.get(role, {}).get("entity_id") == entity_id
+                else None
+            ),
+            capture_control_baseline=capture,
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: states.get(entity_id))),
+            SimpleNamespace(options={}, history=history),
+        )
+        adapter._goe_energy_limit_entities = Mock(
+            return_value=("number.goe_dwo", "sensor.goe_wh")
+        )
+        adapter._write_entity = AsyncMock(return_value=True)
+
+        first = await adapter._ensure_goe_default_energy_limit(
+            schedule={"energy_wh": 8000.0},
+            now=now,
+            ev_soc=55.0,
+            ev_soc_age=0.0,
+        )
+        assert first["energy_limit_wh"] == 10_500.0
+
+        # A previously broad target is tightened once the same VW snapshot
+        # becomes older than 15 minutes, even if it came from an older release.
+        wh_state.state = "3000"
+        wh_state.last_reported = now + timedelta(minutes=20)
+        wh_state.last_updated = wh_state.last_reported
+        wh_state.last_changed = wh_state.last_reported
+        second = await adapter._ensure_goe_default_energy_limit(
+            schedule={"energy_wh": 8000.0},
+            now=now + timedelta(minutes=20),
+            ev_soc=55.0,
+            ev_soc_age=1200.0,
+        )
+
+        assert second["energy_limit_wh"] == 7500.0
+        adapter._write_entity.assert_awaited_with("number.goe_dwo", 7500.0)
 
     asyncio.run(exercise())
 
@@ -2065,6 +2142,7 @@ def test_trip_plan_button_reports_missing_vehicle_configuration() -> None:
             options={},
             data={
                 "ev_soc_pct": 65.0,
+                "ev_soc_age_seconds": 10,
                 "sensor_age_seconds": {"ev_soc": 10},
             },
         )

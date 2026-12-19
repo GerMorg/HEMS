@@ -46,6 +46,7 @@ from .const import (
     CONF_MODE,
     CONF_SAFETY_MARGIN_PCT,
     DEFAULTS,
+    EV_SOC_PLANNING_MAX_AGE_SECONDS,
     MODE_ACTIVE,
 )
 from .hem_core.control import (
@@ -61,10 +62,11 @@ GOE_DOMAIN = "goecharger_api2"
 GOE_PV_DATA_SERVICE = "set_pv_data"
 GOE_PV_DATA_INTERVAL_SECONDS = 4.0
 EV_CONNECTION_MAX_AGE_SECONDS = 120
-EV_SOC_MAX_AGE_SECONDS = 1800
+GOE_FRESH_SOC_THRESHOLD_SECONDS = 900
 GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
 GOE_WRITE_VERIFY_TIMEOUT_SECONDS = 3.0
-GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS = EV_SOC_MAX_AGE_SECONDS
+GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS = EV_SOC_PLANNING_MAX_AGE_SECONDS
+GOE_INITIAL_STALE_SOC_TRANCHE_WH = 5_000.0
 GOE_SESSION_ENERGY_MAX_AGE_SECONDS = 120
 GOE_CHARGE_ENERGY_LIMIT_ROLE = "goe_charge_energy_limit"
 GOE_LMO_DEFAULT = "3"
@@ -369,13 +371,13 @@ class HEMSControlAdapter:
         if (
             ev_soc is None
             or ev_soc_age is None
-            or ev_soc_age > GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS
+            or not 0 <= ev_soc_age <= GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS
         ):
             return {
                 "ok": False,
                 "reason": (
-                    "GO-e Default/Basic fallback is blocked because the ID.4 SoC "
-                    "snapshot is missing or older than 30 minutes."
+                    "GO-e Default/Basic fallback is blocked because no valid ID.4 "
+                    "SoC snapshot from the last 24 hours is available."
                 ),
             }
 
@@ -481,8 +483,33 @@ class HEMSControlAdapter:
                     "session_energy_age_seconds": session_age,
                 }
         else:
-            active_target_wh = session_wh + float(schedule.get("energy_wh") or 0)
+            # When the cloud SoC is delayed, never turn an old estimate into an
+            # unrestricted charge tranche. The live go-e WH session meter bounds
+            # the first tranche; the next genuinely newer VW snapshot can extend it.
+            requested_energy_wh = float(schedule.get("energy_wh") or 0)
+            if ev_soc_age > GOE_FRESH_SOC_THRESHOLD_SECONDS:
+                requested_energy_wh = min(
+                    requested_energy_wh, GOE_INITIAL_STALE_SOC_TRANCHE_WH
+                )
+            active_target_wh = session_wh + requested_energy_wh
             should_write = True
+
+        # Re-check an already active ceiling when the VW snapshot ages beyond
+        # the 15-minute confidence window. This also safely tightens a DWO target
+        # created by an earlier HEMS version before the new tranche guard existed.
+        if ev_soc_age > GOE_FRESH_SOC_THRESHOLD_SECONDS:
+            session_origin_wh = (
+                float(session_start)
+                if isinstance(session_start, (int, float))
+                else session_wh
+            )
+            stale_snapshot_ceiling_wh = max(
+                session_origin_wh + GOE_INITIAL_STALE_SOC_TRANCHE_WH,
+                session_wh + 10.0,
+            )
+            if active_target_wh > stale_snapshot_ceiling_wh:
+                active_target_wh = stale_snapshot_ceiling_wh
+                should_write = True
 
         # Respect an already configured user DWO ceiling. HEMS may lower it for
         # this trip but never silently raise or disable the user's manual limit.
@@ -1393,9 +1420,14 @@ class HEMSControlAdapter:
             )
 
         sensor_ages = data.get("sensor_age_seconds", {})
+        ev_soc_age = data.get("ev_soc_age_seconds", sensor_ages.get("ev_soc"))
         ev_soc = data.get("ev_soc_pct")
-        ev_soc_age = sensor_ages.get("ev_soc")
-        if ev_soc_age is None or ev_soc_age > EV_SOC_MAX_AGE_SECONDS:
+        if ev_soc is None:
+            ev_soc = data.get("ev_soc_last_known_pct")
+        if (
+            ev_soc_age is None
+            or not 0 <= ev_soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
+        ):
             ev_soc = None
         ev_power = data.get("ev_charging_power_w")
         ev_power_age = sensor_ages.get("ev_charging_power")
@@ -1640,7 +1672,7 @@ class HEMSControlAdapter:
         if schedule.get("mode") == "default_charge" and (
             ev_soc is None
             or ev_soc_age is None
-            or ev_soc_age > GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS
+            or not 0 <= ev_soc_age <= GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS
         ):
             age_text = (
                 "unavailable"
@@ -1652,8 +1684,8 @@ class HEMSControlAdapter:
                 "mode": "eco",
                 "default_fallback_blocked": True,
                 "reason": (
-                    "The departure target is at risk, but the supervised Default/Basic "
-                    "fallback needs an ID.4 SoC snapshot no older than 30 minutes. "
+                    "The departure target is at risk, but supervised Default/Basic "
+                    "charging needs a valid ID.4 SoC snapshot from the last 24 hours. "
                     f"The current SoC is {age_text}."
                 ),
             }
@@ -2355,7 +2387,13 @@ class HEMSControlAdapter:
         }
 
     async def async_plan_trip(
-        self, *, departure: datetime, distance_km: float, current_soc_pct: float
+        self,
+        *,
+        departure: datetime,
+        distance_km: float,
+        current_soc_pct: float,
+        current_soc_updated_at: str | None = None,
+        current_soc_age_seconds: float | None = None,
     ) -> dict:
         """Persist a one-off trip plan expressed as distance and departure."""
         if departure.tzinfo is None:
@@ -2389,6 +2427,13 @@ class HEMSControlAdapter:
             "departure_at": departure.isoformat(),
             "distance_km": round(float(distance_km), 1),
             "target_soc_pct": target,
+            "initial_soc_pct": round(float(current_soc_pct), 1),
+            "initial_soc_updated_at": current_soc_updated_at,
+            "initial_soc_age_seconds": (
+                round(float(current_soc_age_seconds), 1)
+                if current_soc_age_seconds is not None
+                else None
+            ),
             "created_at": datetime.now(UTC).isoformat(),
         }
         self.history.set_trip_plan(plan)
