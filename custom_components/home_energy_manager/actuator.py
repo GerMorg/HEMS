@@ -1078,11 +1078,24 @@ class HEMSControlAdapter:
                         "reason": "A go-e Automatic Stop setpoint could not be applied.",
                     }
         else:
-            # Remove the old Automatic Stop current cap and energy/time target
-            # before returning to ECO, otherwise stale values can limit PV charging.
-            await self.async_restore_originals(
-                roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
-            )
+            # Restore the captured setpoints only on an actual transition out of
+            # Next Trip. Re-applying the manual baseline on every 15-second ECO
+            # evaluation creates needless writes and can race the next schedule
+            # decision. In steady ECO the user's original values are already in
+            # place and must remain untouched.
+            if self._last_ev_action.get("status") == "automatic_stop":
+                restore = await self.async_restore_originals(
+                    roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
+                )
+                if restore.get("failures"):
+                    return {
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "Could not safely leave Next Trip because one or more "
+                            "captured go-e setpoints could not be restored."
+                        ),
+                        "restore": restore,
+                    }
             commands = (
                 *(((phase_mode_id, "0"),) if phase_mode_id else ()),
                 (lmo_id, "4"),
