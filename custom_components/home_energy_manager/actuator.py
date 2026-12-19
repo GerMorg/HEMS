@@ -320,16 +320,219 @@ class HEMSControlAdapter:
     def _goe_energy_limit_state_value(
         self, entity_id: str, target_wh: float
     ) -> float | None:
-        """Convert a Wh target to the native state unit exposed by the DWO number."""
+        """Convert a Wh target to the state unit exposed by the DWO number."""
         state = self.hass.states.get(entity_id)
         if state is None or state.state == "unavailable":
             return None
-        unit = state.attributes.get("unit_of_measurement")
-        if unit in {"Wh", None}:
+        unit = state.attributes.get("unit_of_measurement") or "Wh"
+        if unit == "Wh":
             return target_wh
         if unit == "kWh":
             return target_wh / 1000
         return None
+
+    async def _ensure_goe_default_energy_limit(
+        self,
+        *,
+        schedule: dict,
+        now: datetime,
+        ev_soc: float | None,
+        ev_soc_age: float | None,
+    ) -> dict:
+        """Apply and supervise a charger-side DWO cap for Default/Basic charging.
+
+        DWO is an absolute Wh ceiling against go-e's session counter (WH). It is
+        persisted as a control baseline, then kept fixed through normal 15-second
+        HEMS cycles. It is only extended after the VW SoC source reports a newer
+        snapshot and the previous DWO target has already been reached.
+        """
+        dwo_id, wh_id = self._goe_energy_limit_entities()
+        if not dwo_id or not wh_id:
+            return {
+                "ok": False,
+                "reason": (
+                    "GO-e Default/Basic fallback is blocked: the same charger must "
+                    "expose its native DWO energy-limit number and WH session-energy sensor."
+                ),
+            }
+        if (
+            ev_soc is None
+            or ev_soc_age is None
+            or ev_soc_age > GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS
+        ):
+            return {
+                "ok": False,
+                "reason": (
+                    "GO-e Default/Basic fallback is blocked because the ID.4 SoC "
+                    "snapshot is missing or older than 30 minutes."
+                ),
+            }
+
+        session_wh, session_age, session_error = self._goe_session_energy_wh(
+            wh_id, now
+        )
+        role = GOE_CHARGE_ENERGY_LIMIT_ROLE
+        if not await self._capture_baseline(role, dwo_id):
+            return {
+                "ok": False,
+                "reason": (
+                    "GO-e Default/Basic fallback is blocked because the original "
+                    "DWO energy-limit setting could not be captured."
+                ),
+            }
+        baseline = self.history.control_baseline(role, dwo_id)
+        if baseline is None:
+            return {"ok": False, "reason": "The stored go-e DWO baseline is unavailable."}
+        if baseline.get("unit", "Wh") not in {"Wh", "kWh"}:
+            return {
+                "ok": False,
+                "reason": "The stored go-e DWO baseline uses an unsupported unit.",
+            }
+
+        # If an earlier DWO target is already active, retain it unless the WH
+        # counter proves that it was reached and the VW SoC timestamp advances.
+        active_target = baseline.get("session_target_wh")
+        session_start = baseline.get("session_start_wh")
+        soc_age_at_set = baseline.get("soc_age_at_set")
+        new_session = (
+            isinstance(session_start, (int, float))
+            and session_wh is not None
+            and session_wh < float(session_start) - 25.0
+        )
+        if session_error and active_target is not None and not new_session:
+            return {
+                "ok": True,
+                "waiting": True,
+                "status": "default_charge_waiting_for_energy",
+                "reason": (
+                    "The existing GO-e energy ceiling remains active, but the live "
+                    f"session-energy readback is not current: {session_error}"
+                ),
+                "session_energy_wh": None,
+                "energy_limit_wh": float(active_target),
+                "session_energy_age_seconds": session_age,
+            }
+        if session_error or session_wh is None:
+            return {
+                "ok": False,
+                "reason": (
+                    "GO-e Default/Basic fallback is blocked because HEMS cannot "
+                    f"read a fresh WH session-energy counter: {session_error}"
+                ),
+            }
+
+        fresh_soc_snapshot = (
+            isinstance(soc_age_at_set, (int, float))
+            and ev_soc_age < float(soc_age_at_set)
+        )
+        if active_target is not None and not new_session:
+            try:
+                active_target_wh = float(active_target)
+            except (TypeError, ValueError, OverflowError):
+                return {
+                    "ok": False,
+                    "reason": "The stored GO-e DWO session target is invalid.",
+                }
+            if session_wh < active_target_wh - 25.0:
+                # A newer SoC snapshot may justify an earlier stop. It may never
+                # extend the original energy ceiling before the previous target.
+                if fresh_soc_snapshot and schedule.get("energy_wh") is not None:
+                    proposed = session_wh + float(schedule["energy_wh"])
+                    if proposed < active_target_wh - 10.0:
+                        active_target_wh = proposed
+                        should_write = True
+                    else:
+                        should_write = False
+                else:
+                    should_write = False
+            elif fresh_soc_snapshot and schedule.get("energy_wh") is not None:
+                # The charger has reached the prior native energy ceiling. Only a
+                # newer vehicle snapshot can authorise another bounded tranche.
+                active_target_wh = session_wh + float(schedule["energy_wh"])
+                should_write = True
+            else:
+                return {
+                    "ok": True,
+                    "waiting": True,
+                    "status": "default_charge_waiting_for_soc",
+                    "reason": (
+                        "The GO-e energy ceiling has been reached. HEMS is waiting "
+                        "for a newer ID.4 SoC snapshot before authorising more energy."
+                    ),
+                    "session_energy_wh": session_wh,
+                    "energy_limit_wh": active_target_wh,
+                    "session_energy_age_seconds": session_age,
+                }
+        else:
+            active_target_wh = session_wh + float(schedule.get("energy_wh") or 0)
+            should_write = True
+
+        # Respect an already configured user DWO ceiling. HEMS may lower it for
+        # this trip but never silently raise or disable the user's manual limit.
+        try:
+            original_limit = float(baseline.get("value", 0) or 0)
+            if baseline.get("unit", "Wh") == "kWh":
+                original_limit *= 1000
+        except (TypeError, ValueError, OverflowError):
+            return {
+                "ok": False,
+                "reason": "The original user DWO limit is not a valid number.",
+            }
+        user_limit_restricts_target = original_limit > 0 and original_limit < active_target_wh
+        if original_limit > 0:
+            if original_limit <= session_wh + 10.0:
+                return {
+                    "ok": False,
+                    "reason": (
+                        "The pre-existing user GO-E energy limit has already been "
+                        "reached or is too close to the current session energy."
+                    ),
+                }
+            active_target_wh = min(active_target_wh, original_limit)
+
+        if active_target_wh <= session_wh + 10.0:
+            return {
+                "ok": False,
+                "reason": "The remaining trip energy is too small for a safe DWO tranche.",
+            }
+
+        dwo_state_value = self._goe_energy_limit_state_value(
+            dwo_id, active_target_wh
+        )
+        if dwo_state_value is None:
+            return {
+                "ok": False,
+                "reason": "The GO-E DWO number unit is not supported or available.",
+            }
+        if should_write:
+            if not await self._write_entity(dwo_id, dwo_state_value):
+                return {
+                    "ok": False,
+                    "reason": "The GO-e native DWO energy ceiling could not be confirmed.",
+                }
+            baseline["session_target_wh"] = round(active_target_wh, 1)
+            baseline["session_start_wh"] = round(
+                session_wh if new_session or session_start is None else float(session_start),
+                1,
+            )
+            baseline["soc_age_at_set"] = float(ev_soc_age)
+            baseline["soc_pct_at_set"] = float(ev_soc)
+            await self.history.async_save(force=True)
+
+        return {
+            "ok": True,
+            "waiting": False,
+            "status": "default_charge",
+            "reason": (
+                "GO-e Default/Basic is supervised by a native wallbox energy ceiling."
+                if not user_limit_restricts_target
+                else "The user's existing GO-e energy limit is more restrictive than the calculated trip target."
+            ),
+            "session_energy_wh": session_wh,
+            "energy_limit_wh": round(active_target_wh, 1),
+            "session_energy_age_seconds": session_age,
+            "user_limit_restricts_target": user_limit_restricts_target,
+        }
 
     def _number_limits(self, entity_id: str | None) -> tuple[float, float, float] | None:
         """Read a number entity's current native min/max/step from HA state."""
@@ -454,11 +657,21 @@ class HEMSControlAdapter:
                 if state.state == "unknown":
                     return False
                 value = state.state
-            if domain == "number" and not (is_energy_limit and state.state == "unknown"):
-                try:
-                    value = float(state.state)
-                except (TypeError, ValueError, OverflowError):
-                    return False
+            if domain == "number":
+                if not (is_energy_limit and state.state == "unknown"):
+                    try:
+                        value = float(state.state)
+                    except (TypeError, ValueError, OverflowError):
+                        return False
+                if is_energy_limit:
+                    unit = state.attributes.get("unit_of_measurement") or "Wh"
+                    if unit not in {"Wh", "kWh"}:
+                        _LOGGER.error(
+                            "HEMS refuses the go-e DWO baseline because its unit %s is unsupported.",
+                            unit,
+                        )
+                        return False
+                    self.history.control_baselines[role]["unit"] = unit
             elif domain == "switch":
                 if state.state not in {"on", "off"}:
                     return False
