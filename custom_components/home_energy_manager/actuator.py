@@ -1583,6 +1583,15 @@ class HEMSControlAdapter:
 
         default_energy_control = None
         if schedule.get("mode") == "default_charge":
+            current_entity = self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
+            if not await self._capture_baseline("goe_current_limit", current_entity):
+                return {
+                    "status": "baseline_unavailable",
+                    "reason": (
+                        "Could not capture the original go-e current limit before "
+                        "starting supervised Default/Basic charging."
+                    ),
+                }
             default_energy_control = await self._ensure_goe_default_energy_limit(
                 schedule=schedule,
                 now=now,
@@ -1864,6 +1873,11 @@ class HEMSControlAdapter:
                 bool(default_energy_control.get("waiting"))
                 if default_energy_control
                 else False
+            ),
+            "goe_energy_limit_reason": (
+                default_energy_control.get("reason")
+                if default_energy_control
+                else None
             ),
             "goe_energy_limit_user_restricted": (
                 bool(default_energy_control.get("user_limit_restricts_target"))
