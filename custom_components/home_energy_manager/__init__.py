@@ -51,7 +51,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HEMSConfigEntry) -> bool
             departure = dt_util.as_local(departure)
         data = current.data or {}
         soc = data.get("ev_soc_last_known_pct", data.get("ev_soc_pct"))
-        soc_age = data.get("ev_soc_age_seconds", (data.get("sensor_age_seconds") or {}).get("ev_soc"))
+        soc_age = data.get(
+            "ev_soc_age_seconds",
+            (data.get("sensor_age_seconds") or {}).get("ev_soc"),
+        )
         if (
             soc is None
             or soc_age is None
