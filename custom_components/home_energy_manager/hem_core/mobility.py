@@ -123,7 +123,7 @@ def infer_next_trip_plan(
                 open_departure = None
                 reconnect_at = None
 
-        # The return SoC must be a new report strictly after the physical
+        # The return SoC must be a valid report at or after the physical
         # reconnect. An old pre-trip value cannot close or score the journey.
         if (
             connected
@@ -131,7 +131,7 @@ def infer_next_trip_plan(
             and open_departure is not None
             and state_of_charge is not None
             and soc_stamp is not None
-            and soc_stamp > reconnect_at
+            and soc_stamp >= reconnect_at
         ):
             departure_stamp, departure_soc, _ = open_departure
             if departure_soc is not None:
