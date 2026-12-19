@@ -64,12 +64,15 @@ EV_CONNECTION_MAX_AGE_SECONDS = 120
 EV_SOC_MAX_AGE_SECONDS = 1800
 GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
 GOE_WRITE_VERIFY_TIMEOUT_SECONDS = 3.0
-GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS = 300
+GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS = EV_SOC_MAX_AGE_SECONDS
+GOE_SESSION_ENERGY_MAX_AGE_SECONDS = 120
+GOE_CHARGE_ENERGY_LIMIT_ROLE = "goe_charge_energy_limit"
 GOE_LMO_DEFAULT = "3"
 GOE_LMO_ECO = "4"
 GOE_LMO_NEXT_TRIP = "5"
 BASELINE_RESTORE_PRIORITY = {
     "goe_energy_target": 10,
+    GOE_CHARGE_ENERGY_LIMIT_ROLE: 15,
     "goe_stop_time": 20,
     "goe_current_limit": 30,
     "goe_phase_mode": 40,
@@ -246,12 +249,99 @@ class HEMSControlAdapter:
                 )
         return None
 
+    def _goe_sibling_entity(self, domain: str, suffix: str) -> str | None:
+        """Resolve a sibling APIv2 entity on the exact charger that owns LMO."""
+        lmo_id = self._option(CONF_GOE_LOGIC_MODE_ENTITY)
+        registry = er.async_get(self.hass)
+        lmo_entry = registry.async_get(lmo_id) if lmo_id else None
+        if (
+            lmo_entry is None
+            or lmo_entry.platform != GOE_DOMAIN
+            or not lmo_entry.device_id
+            or not lmo_entry.config_entry_id
+        ):
+            return None
+        candidates = [
+            entry
+            for entry in er.async_entries_for_config_entry(
+                registry, lmo_entry.config_entry_id
+            )
+            if entry.platform == GOE_DOMAIN
+            and entry.device_id == lmo_entry.device_id
+            and entry.domain == domain
+            and entry.unique_id.endswith(f"_{suffix}")
+        ]
+        return candidates[0].entity_id if len(candidates) == 1 else None
+
+    def _goe_energy_limit_entities(self) -> tuple[str | None, str | None]:
+        """Resolve the charger-side energy cap and its plug-in session counter."""
+        return (
+            self._goe_sibling_entity("number", "dwo"),
+            self._goe_sibling_entity("sensor", "wh"),
+        )
+
+    def _goe_session_energy_wh(
+        self, entity_id: str | None, now: datetime
+    ) -> tuple[float | None, float | None, str | None]:
+        """Read fresh go-e energy since plug-in, always normalised to Wh."""
+        if not entity_id:
+            return None, None, "The go-e session energy counter (wh) is not mapped."
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            return None, None, "The go-e session energy counter is unavailable."
+        stamp = (
+            getattr(state, "last_reported", None)
+            or state.last_updated
+            or state.last_changed
+        )
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
+        age = max(0.0, (now - stamp).total_seconds())
+        if age > GOE_SESSION_ENERGY_MAX_AGE_SECONDS:
+            return (
+                None,
+                age,
+                "The go-e session energy counter is stale "
+                f"({age:.0f} seconds; maximum {GOE_SESSION_ENERGY_MAX_AGE_SECONDS}).",
+            )
+        try:
+            value = float(state.state)
+        except (TypeError, ValueError, OverflowError):
+            return None, age, "The go-e session energy counter is not numeric."
+        unit = state.attributes.get("unit_of_measurement")
+        if unit == "kWh":
+            value *= 1000
+        elif unit not in {"Wh", None}:
+            return None, age, f"Unsupported go-e session energy unit: {unit}."
+        if not isfinite(value) or value < 0 or value > 1_000_000:
+            return None, age, "The go-e session energy counter is outside its valid range."
+        return value, age, None
+
+    def _goe_energy_limit_state_value(
+        self, entity_id: str, target_wh: float
+    ) -> float | None:
+        """Convert a Wh target to the native state unit exposed by the DWO number."""
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state == "unavailable":
+            return None
+        unit = state.attributes.get("unit_of_measurement")
+        if unit in {"Wh", None}:
+            return target_wh
+        if unit == "kWh":
+            return target_wh / 1000
+        return None
+
     def _number_limits(self, entity_id: str | None) -> tuple[float, float, float] | None:
         """Read a number entity's current native min/max/step from HA state."""
         if not entity_id or entity_id.split(".", 1)[0] != "number":
             return None
         state = self.hass.states.get(entity_id)
-        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+        if state is None or state.state in {"unavailable", "none", ""}:
+            return None
+        if (
+            state.state == "unknown"
+            and entity_id != self._goe_energy_limit_entities()[0]
+        ):
             return None
         attributes = state.attributes
         try:
@@ -353,11 +443,18 @@ class HEMSControlAdapter:
                 )
                 return False
             state = self.hass.states.get(entity_id)
-            if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            is_energy_limit = entity_id == self._goe_energy_limit_entities()[0]
+            if state is None or state.state in {"unavailable", "none", ""}:
                 return False
             domain = entity_id.split(".", 1)[0]
-            value: object = state.state
-            if domain == "number":
+            if is_energy_limit and state.state == "unknown":
+                # go-e represents a disabled optional DWO value as null/unknown.
+                value: object = 0.0
+            else:
+                if state.state == "unknown":
+                    return False
+                value = state.state
+            if domain == "number" and not (is_energy_limit and state.state == "unknown"):
                 try:
                     value = float(state.state)
                 except (TypeError, ValueError, OverflowError):
@@ -387,8 +484,24 @@ class HEMSControlAdapter:
             await self.history.async_save(force=True)
             return True
 
-    def _entity_state_matches(self, state, domain: str, value: object) -> bool:
+    def _entity_state_matches(
+        self,
+        state,
+        domain: str,
+        value: object,
+        entity_id: str | None = None,
+    ) -> bool:
         """Compare a reported HA state with a normalized actuator setpoint."""
+        if (
+            entity_id == self._goe_energy_limit_entities()[0]
+            and domain == "number"
+            and state is not None
+            and state.state == "unknown"
+        ):
+            try:
+                return abs(float(value)) <= 0.01
+            except (TypeError, ValueError, OverflowError):
+                return False
         if state is None or state.state in {"unknown", "unavailable", "none", ""}:
             return False
         if domain == "switch":
@@ -432,7 +545,7 @@ class HEMSControlAdapter:
                 new_state = event.data.get("new_state")
                 if (
                     not confirmation.done()
-                    and self._entity_state_matches(new_state, domain, value)
+                    and self._entity_state_matches(new_state, domain, value, entity_id)
                 ):
                     confirmation.set_result(True)
 
@@ -449,7 +562,9 @@ class HEMSControlAdapter:
             )
             if not verify_goe:
                 return True
-            if self._entity_state_matches(self.hass.states.get(entity_id), domain, value):
+            if self._entity_state_matches(
+                self.hass.states.get(entity_id), domain, value, entity_id
+            ):
                 return True
             try:
                 await asyncio.wait_for(
@@ -464,7 +579,7 @@ class HEMSControlAdapter:
                 )
                 return False
             return self._entity_state_matches(
-                self.hass.states.get(entity_id), domain, value
+                self.hass.states.get(entity_id), domain, value, entity_id
             )
         finally:
             if unsubscribe is not None:
@@ -476,7 +591,12 @@ class HEMSControlAdapter:
             return False
         domain = entity_id.split(".", 1)[0]
         state = self.hass.states.get(entity_id)
-        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+        is_energy_limit = (
+            domain == "number" and entity_id == self._goe_energy_limit_entities()[0]
+        )
+        if state is None or state.state in {"unavailable", "none", ""}:
+            return False
+        if state.state == "unknown" and not is_energy_limit:
             return False
 
         if domain == "switch":
@@ -490,15 +610,21 @@ class HEMSControlAdapter:
 
         if domain == "number":
             try:
-                current = float(state.state)
+                current = (
+                    None
+                    if is_energy_limit and state.state == "unknown"
+                    else float(state.state)
+                )
                 requested = float(value)
             except (TypeError, ValueError, OverflowError):
                 return False
+            if is_energy_limit and current is None and abs(requested) <= 0.01:
+                return True
             limits = self._number_limits(entity_id)
             if limits is None:
                 # A matching reported value needs no write even while dynamic
                 # capability metadata is temporarily unavailable.
-                return abs(current - requested) <= 0.01
+                return current is not None and abs(current - requested) <= 0.01
             minimum, maximum, step = limits
             if requested < minimum - 1e-6 or requested > maximum + 1e-6:
                 _LOGGER.warning(
@@ -512,14 +638,17 @@ class HEMSControlAdapter:
                 or entity_id == self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
                 or entity_id == self._option(CONF_GOE_STOP_TIME_ENTITY)
             )
-            round_up = entity_id == self._option(CONF_GOE_ENERGY_TARGET_ENTITY)
+            round_up = (
+                entity_id == self._option(CONF_GOE_ENERGY_TARGET_ENTITY)
+                or is_energy_limit
+            )
             normalized = normalize_number_setpoint(
                 requested, minimum, maximum, step,
                 round_down=round_down, round_up=round_up,
             )
             if normalized is None:
                 return False
-            if abs(current - normalized) <= 0.01:
+            if current is not None and abs(current - normalized) <= 0.01:
                 return True
             return await self._call_entity_service(
                 entity_id, domain, normalized, "number", "set_value",
