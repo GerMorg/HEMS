@@ -64,6 +64,10 @@ EV_CONNECTION_MAX_AGE_SECONDS = 120
 EV_SOC_MAX_AGE_SECONDS = 1800
 GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
 GOE_WRITE_VERIFY_TIMEOUT_SECONDS = 3.0
+GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS = 300
+GOE_LMO_DEFAULT = "3"
+GOE_LMO_ECO = "4"
+GOE_LMO_NEXT_TRIP = "5"
 BASELINE_RESTORE_PRIORITY = {
     "goe_energy_target": 10,
     "goe_stop_time": 20,
@@ -823,7 +827,7 @@ class HEMSControlAdapter:
     def _should_restore_goe_schedule_baseline(self, next_mode: str) -> bool:
         """Restore scheduled setpoints when leaving or recovering an uncertain Next Trip."""
         return next_mode != "automatic_stop" and (
-            self._goe_applied_mode == "automatic_stop"
+            self._goe_applied_mode in {"automatic_stop", "default_charge"}
             or self._goe_baseline_restore_pending
         )
 
@@ -1118,6 +1122,29 @@ class HEMSControlAdapter:
                 ),
             }
 
+        if schedule.get("mode") == "default_charge" and (
+            ev_soc is None
+            or ev_soc_age is None
+            or ev_soc_age > GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS
+        ):
+            age_text = (
+                "unavailable"
+                if ev_soc_age is None
+                else f"{ev_soc_age:.0f} seconds old"
+            )
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "default_fallback_blocked": True,
+                "reason": (
+                    "The departure deadline is already at risk, but HEMS will not "
+                    "use go-e Default/Basic mode without a fresh ID.4 SoC because "
+                    "that mode has no native energy stop. The current SoC is "
+                    f"{age_text}; maximum age for immediate fallback is "
+                    f"{GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS} seconds."
+                ),
+            }
+
         if (
             connected
             and departure is not None
@@ -1204,7 +1231,7 @@ class HEMSControlAdapter:
                     if phase_mode_id and schedule.get("phase_mode") is not None
                     else ()
                 ),
-                (lmo_id, "5"),
+                (lmo_id, GOE_LMO_NEXT_TRIP),
             )
             for entity_id, value in commands:
                 if not await self._write_entity(entity_id, value):
@@ -1226,12 +1253,84 @@ class HEMSControlAdapter:
                         "rollback": rollback,
                     }
             self._goe_baseline_restore_pending = False
+        elif schedule.get("mode") == "default_charge":
+            # The charger’s Default/Basic mode has no native energy/departure
+            # cutoff. HEMS permits it only with a fresh ID.4 SoC and keeps polling
+            # the vehicle so the target can be supervised independently.
+            was_restore_pending = self._goe_baseline_restore_pending
+            if self._should_restore_goe_schedule_baseline("default_charge"):
+                self._goe_baseline_restore_pending = True
+                restore_roles = {"goe_energy_target", "goe_stop_time"}
+                if was_restore_pending:
+                    restore_roles.add("goe_current_limit")
+                restore = await self.async_restore_originals(roles=restore_roles)
+                if restore.get("failures"):
+                    return {
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "Could not safely leave Next Trip for immediate charging "
+                            "because captured go-e setpoints could not be restored."
+                        ),
+                        "restore": restore,
+                    }
+                if was_restore_pending and "goe_current_limit" in restore["restored"]:
+                    if not await self._capture_baseline(
+                        "goe_current_limit",
+                        self._option(CONF_GOE_CURRENT_LIMIT_ENTITY),
+                    ):
+                        return {
+                            "status": "baseline_unavailable",
+                            "reason": (
+                                "Could not recapture the original go-e current limit "
+                                "after recovery."
+                            ),
+                        }
+                self._goe_baseline_restore_pending = False
+
+            current_entity = self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
+            if not await self._capture_baseline("goe_current_limit", current_entity):
+                return {
+                    "status": "baseline_unavailable",
+                    "reason": "Could not capture the original go-e current limit.",
+                }
+
+            commands = (
+                (current_entity, schedule["current_a"]),
+                (fup_id, True),
+                (acp_id, True),
+                *(
+                    ((phase_mode_id, schedule["phase_mode"]),)
+                    if phase_mode_id and schedule.get("phase_mode") is not None
+                    else ()
+                ),
+                (lmo_id, GOE_LMO_DEFAULT),
+            )
+            for entity_id, value in commands:
+                if not await self._write_entity(entity_id, value):
+                    rollback = await self.async_restore_originals(
+                        roles={
+                            "goe_logic_mode",
+                            "goe_pv_surplus",
+                            "goe_allow_pause",
+                            "goe_phase_mode",
+                            "goe_current_limit",
+                            "goe_energy_target",
+                            "goe_stop_time",
+                        }
+                    )
+                    self._goe_baseline_restore_pending = bool(rollback["failures"])
+                    return {
+                        "status": "write_failed",
+                        "reason": (
+                            "A go-e Default/Basic immediate-charging setpoint could "
+                            "not be confirmed."
+                        ),
+                        "rollback": rollback,
+                    }
+            self._goe_baseline_restore_pending = False
         else:
-            # Restore the captured setpoints only on an actual transition out of
-            # Next Trip. Re-applying the manual baseline on every 15-second ECO
-            # evaluation creates needless writes and can race the next schedule
-            # decision. In steady ECO the user's original values are already in
-            # place and must remain untouched.
+            # Restore captured schedule values only on a real transition back to
+            # ECO. Steady ECO evaluations leave the user's manual values alone.
             if self._should_restore_goe_schedule_baseline(schedule.get("mode")):
                 self._goe_baseline_restore_pending = True
                 restore = await self.async_restore_originals(
@@ -1241,15 +1340,16 @@ class HEMSControlAdapter:
                     return {
                         "status": "baseline_restore_failed",
                         "reason": (
-                            "Could not safely leave Next Trip because one or more "
-                            "captured go-e setpoints could not be restored."
+                            "Could not safely leave scheduled/default charging "
+                            "because one or more captured go-e setpoints could "
+                            "not be restored."
                         ),
                         "restore": restore,
                     }
                 self._goe_baseline_restore_pending = False
             commands = (
                 *(((phase_mode_id, "0"),) if phase_mode_id else ()),
-                (lmo_id, "4"),
+                (lmo_id, GOE_LMO_ECO),
                 (fup_id, True),
                 (acp_id, True),
             )
@@ -1279,7 +1379,7 @@ class HEMSControlAdapter:
                 departure.isoformat() if departure is not None else trip.get("departure_at")
             ),
             "target_soc_pct": target_soc,
-            "reason": trip.get("reason") or schedule.get("reason"),
+            "reason": schedule.get("reason") or trip.get("reason"),
             "planning_status": trip.get("status"),
             "departure_support": trip.get("departure_support", 0),
             "completed_trip_support": trip.get("completed_trip_support", 0),
@@ -1293,6 +1393,13 @@ class HEMSControlAdapter:
             "estimated_charge_hours": schedule.get("estimated_charge_hours"),
             "grid_top_up_window_hours": schedule.get("grid_top_up_window_hours"),
             "available_headroom_w": schedule.get("headroom_w"),
+            "available_current_a": schedule.get("available_current_a"),
+            "safe_current_limit_a": schedule.get("safe_current_limit_a"),
+            "safe_grid_import_limit_w": schedule.get("safe_grid_import_limit_w"),
+            "projected_non_ev_import_w": schedule.get("projected_non_ev_import_w"),
+            "configured_grid_limit_kw": schedule.get("grid_limit_kw"),
+            "safety_margin_pct": schedule.get("safety_margin_pct"),
+            "default_fallback_blocked": schedule.get("default_fallback_blocked", False),
             "connection_age_seconds": connection_age,
             "pv_data_error": self._pv_last_error,
             "goe_pv_telemetry": dict(self._pv_data_diagnostics),
@@ -1333,11 +1440,15 @@ class HEMSControlAdapter:
         self.hass.async_create_task(self._async_pv_tick(now))
 
     async def _async_pv_tick(self, now: datetime) -> None:
-        """Feed current grid/PV/battery values to go-e ECO and Next Trip."""
+        """Feed fresh grid/PV/battery values while HEMS owns the go-e mode."""
         if not self._control_active():
             self._set_pv_data_status("disabled", "HEMS is not in Active mode.", now=now)
             return
-        if self._last_ev_action.get("status") not in {"eco", "automatic_stop"}:
+        if self._last_ev_action.get("status") not in {
+            "eco",
+            "automatic_stop",
+            "default_charge",
+        }:
             self._set_pv_data_status(
                 "waiting_for_control",
                 "The go-e control loop has not confirmed ECO or Next Trip yet.",
@@ -1586,7 +1697,7 @@ class HEMSControlAdapter:
                 exc_info=(type(fronius_result), fronius_result, fronius_result.__traceback__),
             )
             fronius_result = {"status": "error", "reason": str(fronius_result)[:250]}
-        if ev_result.get("status") in {"eco", "automatic_stop"}:
+        if ev_result.get("status") in {"eco", "automatic_stop", "default_charge"}:
             self._goe_applied_mode = ev_result["status"]
             self._goe_baseline_restore_pending = False
         self._last_ev_action = ev_result
