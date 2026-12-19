@@ -382,6 +382,10 @@ def _cleanup_unneeded_sensor_entities(
 def _ev_control_summary(ev_control: dict) -> str | None:
     """Summarise the confirmed EVSE mode and whether the departure target is feasible."""
     status = ev_control.get("status")
+    if ev_control.get("default_fallback_blocked"):
+        return "Sofortladen gesperrt – ID.4-Ladestand nicht aktuell"
+    if status == "default_charge":
+        return "Sofortladen aktiv – Abfahrtsziel gefährdet"
     if status == "automatic_stop":
         if ev_control.get("deadline_feasible") is False:
             return "Next Trip aktiv – Abfahrtsziel gefährdet"
@@ -550,6 +554,13 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "estimated_charge_hours": ev_control.get("estimated_charge_hours"),
                 "grid_top_up_window_hours": ev_control.get("grid_top_up_window_hours"),
                 "available_headroom_w": ev_control.get("available_headroom_w"),
+                "available_current_a": ev_control.get("available_current_a"),
+                "safe_current_limit_a": ev_control.get("safe_current_limit_a"),
+                "safe_grid_import_limit_w": ev_control.get("safe_grid_import_limit_w"),
+                "projected_non_ev_import_w": ev_control.get("projected_non_ev_import_w"),
+                "configured_grid_limit_kw": ev_control.get("configured_grid_limit_kw"),
+                "safety_margin_pct": ev_control.get("safety_margin_pct"),
+                "default_fallback_blocked": ev_control.get("default_fallback_blocked", False),
                 "operating_mode": data.get("mode"),
                 "active_control_enabled": data.get("mode") == "active",
                 "vehicle_soc_pct": data.get("ev_soc_pct"),
