@@ -1519,6 +1519,7 @@ class HEMSControlAdapter:
             if not restore["failures"]:
                 self._goe_applied_mode = None
                 self._goe_baseline_restore_pending = False
+                self._baseline_recovery_blocked = False
             return {
                 "status": "disabled",
                 "reason": "Monitor and Shadow modes never write to devices.",
