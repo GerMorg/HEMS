@@ -1628,25 +1628,6 @@ class HEMSControlAdapter:
                     }
 
         if schedule.get("mode") == "automatic_stop":
-            # Default/Basic must release its session DWO cap before Next Trip
-            # takes ownership of the charger again.
-            if self._goe_applied_mode in {
-                "default_charge",
-                "default_charge_waiting_for_soc",
-                "default_charge_waiting_for_energy",
-            }:
-                dwo_restore = await self.async_restore_originals(
-                    roles={GOE_CHARGE_ENERGY_LIMIT_ROLE}
-                )
-                if dwo_restore["failures"]:
-                    return {
-                        "status": "baseline_restore_failed",
-                        "reason": (
-                            "Could not release the GO-e Default/Basic energy ceiling "
-                            "before returning to Next Trip."
-                        ),
-                        "restore": dwo_restore,
-                    }
             # Keep a recovery intent while this multi-entity plan is applied.
             # A partial failure must not lose the fact that baselines may need
             # restoring on the next safe ECO transition.
@@ -1693,6 +1674,27 @@ class HEMSControlAdapter:
                         "status": "write_failed",
                         "reason": "A go-e Automatic Stop setpoint could not be applied.",
                         "rollback": rollback,
+                    }
+            # Next Trip is now confirmed by the LMO setpoint. Only then release
+            # the Default/Basic session energy ceiling so charging remains bounded
+            # throughout the mode transition.
+            if self._goe_applied_mode in {
+                "default_charge",
+                "default_charge_waiting_for_soc",
+                "default_charge_waiting_for_energy",
+            } and GOE_CHARGE_ENERGY_LIMIT_ROLE in self.history.control_baselines:
+                dwo_restore = await self.async_restore_originals(
+                    roles={GOE_CHARGE_ENERGY_LIMIT_ROLE},
+                    skip_default_mode_guard=True,
+                )
+                if dwo_restore["failures"]:
+                    return {
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "Next Trip is active, but the prior Default/Basic DWO "
+                            "energy ceiling could not be restored."
+                        ),
+                        "restore": dwo_restore,
                     }
             self._goe_baseline_restore_pending = False
         elif schedule.get("mode") == "default_charge":
@@ -1783,12 +1785,39 @@ class HEMSControlAdapter:
                     "goe_stop_time",
                     "goe_current_limit",
                 }
-                if self._goe_applied_mode in {
-                    "default_charge",
-                    "default_charge_waiting_for_soc",
-                    "default_charge_waiting_for_energy",
-                } or GOE_CHARGE_ENERGY_LIMIT_ROLE in self.history.control_baselines:
-                    restore_roles.add(GOE_CHARGE_ENERGY_LIMIT_ROLE)
+                leaving_default = (
+                    self._goe_applied_mode in {
+                        "default_charge",
+                        "default_charge_waiting_for_soc",
+                        "default_charge_waiting_for_energy",
+                    }
+                    or GOE_CHARGE_ENERGY_LIMIT_ROLE in self.history.control_baselines
+                )
+                if leaving_default:
+                    # First switch off Default/Basic while its DWO ceiling is
+                    # still active. Only then may the original user DWO setting,
+                    # which may be disabled, be restored.
+                    if not await self._write_entity(lmo_id, GOE_LMO_ECO):
+                        return {
+                            "status": "baseline_restore_failed",
+                            "reason": (
+                                "Could not leave Default/Basic mode safely; its native "
+                                "energy ceiling remains active."
+                            ),
+                        }
+                    dwo_restore = await self.async_restore_originals(
+                        roles={GOE_CHARGE_ENERGY_LIMIT_ROLE},
+                        skip_default_mode_guard=True,
+                    )
+                    if dwo_restore["failures"]:
+                        return {
+                            "status": "baseline_restore_failed",
+                            "reason": (
+                                "ECO mode is selected but the original GO-e DWO "
+                                "energy limit could not be restored."
+                            ),
+                            "restore": dwo_restore,
+                        }
                 restore = await self.async_restore_originals(roles=restore_roles)
                 if restore.get("failures"):
                     return {
@@ -2256,7 +2285,10 @@ class HEMSControlAdapter:
         await self.coordinator.async_request_refresh()
 
     async def async_restore_originals(
-        self, *, roles: set[str] | None = None
+        self,
+        *,
+        roles: set[str] | None = None,
+        skip_default_mode_guard: bool = False,
     ) -> dict[str, Any]:
         """Restore device baselines in dependency order through capability checks.
 
@@ -2266,12 +2298,50 @@ class HEMSControlAdapter:
         """
         restored = []
         failures = []
+        restore_roles = set(roles) if roles is not None else set(
+            self.history.control_baselines
+        )
+        default_modes = {
+            "default_charge",
+            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
+        }
+        dwo_baseline = self.history.control_baselines.get(
+            GOE_CHARGE_ENERGY_LIMIT_ROLE
+        )
+        default_may_be_active = (
+            self._goe_applied_mode in default_modes
+            or (
+                isinstance(dwo_baseline, dict)
+                and dwo_baseline.get("session_target_wh") is not None
+            )
+        )
+        if (
+            GOE_CHARGE_ENERGY_LIMIT_ROLE in restore_roles
+            and default_may_be_active
+            and not skip_default_mode_guard
+        ):
+            lmo_id = self._option(CONF_GOE_LOGIC_MODE_ENTITY)
+            if not await self._write_entity(lmo_id, GOE_LMO_ECO):
+                failures.append(
+                    {
+                        "role": GOE_CHARGE_ENERGY_LIMIT_ROLE,
+                        "entity_id": dwo_baseline.get("entity_id")
+                        if isinstance(dwo_baseline, dict)
+                        else None,
+                        "error": (
+                            "Could not switch the charger to ECO before releasing "
+                            "its active Default/Basic energy ceiling."
+                        ),
+                    }
+                )
+                restore_roles.discard(GOE_CHARGE_ENERGY_LIMIT_ROLE)
         baselines = sorted(
             self.history.control_baselines.items(),
             key=lambda item: BASELINE_RESTORE_PRIORITY.get(item[0], 100),
         )
         for role, baseline in baselines:
-            if roles is not None and role not in roles:
+            if role not in restore_roles:
                 continue
             if not isinstance(baseline, dict):
                 failures.append(
