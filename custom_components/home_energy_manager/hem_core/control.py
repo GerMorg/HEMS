@@ -219,6 +219,9 @@ def plan_ev_charge(
             ),
         }
 
+    seconds_to_departure = (
+        departure_at.astimezone(UTC) - now.astimezone(UTC)
+    ).total_seconds()
     # Automatic Stop's att value is only a local time-of-day. Restrict its
     # horizon to one day so a date-less command cannot target the wrong trip.
     if seconds_to_departure > 24 * 3600:
