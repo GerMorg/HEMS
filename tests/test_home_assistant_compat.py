@@ -668,6 +668,90 @@ def test_goe_baseline_is_restored_only_when_leaving_next_trip() -> None:
     assert adapter._should_restore_goe_schedule_baseline("eco")
 
 
+def test_goe_number_write_normalizes_before_treating_equal_state_as_noop() -> None:
+    async def exercise() -> None:
+        state = SimpleNamespace(state="6.2", attributes={})
+        service = AsyncMock(return_value=True)
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: state)),
+            SimpleNamespace(
+                options={"goe_current_limit_entity": "number.goe_amp"},
+                history=SimpleNamespace(),
+            ),
+        )
+        adapter._number_limits = Mock(return_value=(6.0, 32.0, 1.0))
+        adapter._call_entity_service = service
+
+        assert await adapter._write_entity("number.goe_amp", 6.2)
+        service.assert_awaited_once_with(
+            "number.goe_amp",
+            "number",
+            6.0,
+            "number",
+            "set_value",
+            {"entity_id": "number.goe_amp", "value": 6.0},
+        )
+
+    asyncio.run(exercise())
+
+
+def test_baselines_restore_values_before_their_enabling_modes() -> None:
+    async def exercise() -> None:
+        roles = [
+            "goe_logic_mode",
+            "goe_pv_surplus",
+            "goe_allow_pause",
+            "goe_phase_mode",
+            "goe_energy_target",
+            "goe_stop_time",
+            "goe_current_limit",
+            "fronius_discharge_limit_switch",
+            "fronius_discharge_limit",
+        ]
+        baselines = {
+            role: {
+                "entity_id": f"test.{role}",
+                "domain": "switch",
+                "value": False,
+            }
+            for role in roles
+        }
+        writes = []
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            remove_control_baselines=lambda restored: [
+                baselines.pop(role, None) for role in restored
+            ],
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(),
+            SimpleNamespace(options={}, history=history),
+        )
+
+        async def record_write(entity_id, value):
+            writes.append(entity_id)
+            return True
+
+        adapter._write_entity = record_write
+        result = await adapter.async_restore_originals()
+        assert not result["failures"]
+        assert writes == [
+            "test.goe_energy_target",
+            "test.goe_stop_time",
+            "test.goe_current_limit",
+            "test.goe_phase_mode",
+            "test.goe_pv_surplus",
+            "test.goe_allow_pause",
+            "test.goe_logic_mode",
+            "test.fronius_discharge_limit",
+            "test.fronius_discharge_limit_switch",
+        ]
+        assert not baselines
+
+    asyncio.run(exercise())
+
+
 def test_goe_entity_state_matching_accepts_native_readback() -> None:
     """The verifier compares number, select and switch values to native HA states."""
     adapter = HEMSControlAdapter(
