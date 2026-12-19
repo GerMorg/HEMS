@@ -318,6 +318,12 @@ def plan_ev_charge(
         "current_a": int(safe_amps),
         "stop_time_seconds": stop_at,
         "headroom_w": round(available_w, 0),
+        "safe_grid_import_limit_w": round(safe_import_w, 0),
+        "projected_non_ev_import_w": round(non_ev_import_w, 0),
+        "available_current_a": int(amps_available),
+        "safe_current_limit_a": int(maximum_safe_current),
+        "grid_limit_kw": round(limit, 3),
+        "safety_margin_pct": round(margin, 1),
         "minimum_current_a": minimum_current,
         "maximum_current_a": current_limit,
         "current_step_a": current_step,
@@ -325,6 +331,25 @@ def plan_ev_charge(
         "grid_top_up_window_hours": round(start_window_hours, 2),
         "deadline_feasible": deadline_feasible,
         "crosses_midnight": local_now.date() != local_departure.date(),
+    }
+
+
+def _use_default_charge_when_deadline_is_infeasible(
+    plan: dict[str, Any],
+) -> dict[str, Any]:
+    """Use go-e Basic/Default only for a safe, immediately supervised best effort."""
+    if plan.get("mode") != "automatic_stop" or plan.get("deadline_feasible") is not False:
+        return plan
+    return {
+        **plan,
+        "mode": "default_charge",
+        "reason": (
+            "The native go-e Next Trip calculation says there is not enough time "
+            "to reach the requested SoC. Switch to Default/Basic charging now at "
+            f"{plan['current_a']} A and keep the verified grid limit; HEMS must "
+            "supervise the live vehicle SoC and return to ECO at the target. "
+            "The departure target remains at risk."
+        ),
     }
 
 
@@ -342,8 +367,11 @@ def plan_ev_charge_with_phase_control(
     """
     configured_phases = int(plan_kwargs.get("phases", 3))
     if not phase_control_available:
+        plan = _use_default_charge_when_deadline_is_infeasible(
+            plan_ev_charge(**plan_kwargs)
+        )
         return {
-            **plan_ev_charge(**plan_kwargs),
+            **plan,
             "phases": configured_phases,
             "phase_mode": None,
         }
@@ -357,7 +385,11 @@ def plan_ev_charge_with_phase_control(
 
     three_phase = plan_ev_charge(**{**plan_kwargs, "phases": 3})
     if three_phase.get("mode") == "automatic_stop":
-        return {**three_phase, "phases": 3, "phase_mode": "2"}
+        return {
+            **_use_default_charge_when_deadline_is_infeasible(three_phase),
+            "phases": 3,
+            "phase_mode": "2",
+        }
 
     # If three phases have enough time to defer grid top-up, keep native PV
     # charging active and let the wallbox choose phases automatically.
@@ -369,8 +401,13 @@ def plan_ev_charge_with_phase_control(
 
     # Three-phase charging is not currently supported by the verified grid
     # headroom (for example, below its 6 A minimum). Retain the safe one-phase
-    # best-effort schedule rather than exceed the available import capacity.
-    return {**single_phase, "phases": 1, "phase_mode": "1"}
+    # best-effort current; when even that cannot meet the deadline, use the
+    # supervised Default/Basic fallback instead of a non-starting Next Trip.
+    return {
+        **_use_default_charge_when_deadline_is_infeasible(single_phase),
+        "phases": 1,
+        "phase_mode": "1",
+    }
 
 
 def plan_solar_overflow_absorption(

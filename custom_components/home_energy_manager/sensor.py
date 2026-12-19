@@ -382,6 +382,16 @@ def _cleanup_unneeded_sensor_entities(
 def _ev_control_summary(ev_control: dict) -> str | None:
     """Summarise the confirmed EVSE mode and whether the departure target is feasible."""
     status = ev_control.get("status")
+    if ev_control.get("default_fallback_blocked"):
+        return "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"
+    if status == "default_charge_waiting_for_soc":
+        return "Lade-Energielimit erreicht – warte auf neuen ID.4-SoC"
+    if status == "default_charge_waiting_for_energy":
+        return "Sofortladen pausiert – GO-e-Energierückmeldung fehlt"
+    if status == "default_charge" and ev_control.get("deadline_feasible") is False:
+        return "Sofortladen aktiv – Ziel gefährdet, DWO begrenzt"
+    if status == "default_charge":
+        return "Sofortladen aktiv – wallboxseitig energiebegrenzt"
     if status == "automatic_stop":
         if ev_control.get("deadline_feasible") is False:
             return "Next Trip aktiv – Abfahrtsziel gefährdet"
@@ -550,6 +560,23 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "estimated_charge_hours": ev_control.get("estimated_charge_hours"),
                 "grid_top_up_window_hours": ev_control.get("grid_top_up_window_hours"),
                 "available_headroom_w": ev_control.get("available_headroom_w"),
+                "available_current_a": ev_control.get("available_current_a"),
+                "safe_current_limit_a": ev_control.get("safe_current_limit_a"),
+                "safe_grid_import_limit_w": ev_control.get("safe_grid_import_limit_w"),
+                "projected_non_ev_import_w": ev_control.get("projected_non_ev_import_w"),
+                "configured_grid_limit_kw": ev_control.get("configured_grid_limit_kw"),
+                "safety_margin_pct": ev_control.get("safety_margin_pct"),
+                "default_fallback_blocked": ev_control.get("default_fallback_blocked", False),
+                "goe_session_energy_wh": ev_control.get("goe_session_energy_wh"),
+                "goe_energy_limit_wh": ev_control.get("goe_energy_limit_wh"),
+                "goe_session_energy_age_seconds": ev_control.get(
+                    "goe_session_energy_age_seconds"
+                ),
+                "goe_energy_limit_waiting": ev_control.get("goe_energy_limit_waiting", False),
+                "goe_energy_limit_user_restricted": ev_control.get(
+                    "goe_energy_limit_user_restricted", False
+                ),
+                "goe_energy_limit_reason": ev_control.get("goe_energy_limit_reason"),
                 "operating_mode": data.get("mode"),
                 "active_control_enabled": data.get("mode") == "active",
                 "vehicle_soc_pct": data.get("ev_soc_pct"),

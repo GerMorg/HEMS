@@ -318,6 +318,46 @@ def test_ev_starts_earlier_when_required_energy_needs_more_time_than_lead_settin
     assert result["deadline_feasible"] is False
 
 
+def test_ev_uses_default_charge_when_next_trip_deadline_is_infeasible() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    result = plan_ev_charge_with_phase_control(
+        phase_control_available=False,
+        **_phase_plan_args(now, 1),
+    )
+    assert result["mode"] == "default_charge"
+    assert result["deadline_feasible"] is False
+    assert result["phase_mode"] is None
+    assert "Default/Basic" in result["reason"]
+    assert result["current_a"] <= result["maximum_current_a"]
+
+
+def test_ev_uses_three_phase_default_charge_for_urgent_best_effort() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    result = plan_ev_charge_with_phase_control(
+        phase_control_available=True,
+        **_phase_plan_args(now, 1),
+    )
+    assert result["mode"] == "default_charge"
+    assert result["deadline_feasible"] is False
+    assert result["phases"] == 3
+    assert result["phase_mode"] == "2"
+    assert result["current_a"] == result["safe_current_limit_a"]
+
+
+def test_ev_current_ceiling_respects_grid_limit_and_safety_margin() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    args = _phase_plan_args(now, 4)
+    args["projected_quarter_net_import_kw"] = 0.0
+    result = plan_ev_charge_with_phase_control(
+        phase_control_available=True,
+        **args,
+    )
+    assert result["current_a"] == 13
+    assert result["available_current_a"] == 13
+    assert result["safe_grid_import_limit_w"] == 9000
+    assert result["current_a"] * 230 * result["phases"] <= 9000
+
+
 def test_number_setpoint_is_clamped_and_quantized_to_the_live_step() -> None:
     from custom_components.home_energy_manager.hem_core.control import (
         normalize_number_setpoint,
@@ -396,9 +436,11 @@ def test_ev_phase_planner_does_not_force_three_phases_without_minimum_headroom()
         phase_control_available=True,
         **args,
     )
-    assert result["mode"] == "automatic_stop"
+    assert result["mode"] == "default_charge"
+    assert result["deadline_feasible"] is False
     assert result["phases"] == 1
     assert result["phase_mode"] == "1"
+    assert result["current_a"] <= result["safe_current_limit_a"]
 
 
 def test_ev_phase_planner_keeps_fixed_phase_fallback_without_psm_mapping() -> None:

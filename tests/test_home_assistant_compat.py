@@ -13,13 +13,17 @@ import probatio
 from homeassistant.config_entries import OptionsFlowWithReload
 from homeassistant.const import Platform
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import selector
 
 import custom_components.home_energy_manager as integration_module
 from custom_components.home_energy_manager import actuator as actuator_module
 from custom_components.home_energy_manager.actuator import HEMSControlAdapter
-from custom_components.home_energy_manager.button import HEMSRediscoverButton
+from custom_components.home_energy_manager.button import (
+    HEMSPlanTripButton,
+    HEMSRediscoverButton,
+)
 from custom_components.home_energy_manager.config_flow import (
     HEMSOptionsFlow,
     _entity_option_label,
@@ -680,6 +684,11 @@ def test_goe_baseline_is_restored_only_when_leaving_next_trip() -> None:
 
     # A previous restore failure remains pending even when the last control
     # cycle returned an error rather than a mode result.
+    adapter._goe_applied_mode = "default_charge"
+    assert not adapter._should_restore_goe_schedule_baseline("default_charge")
+    assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
+    assert adapter._should_restore_goe_schedule_baseline("eco")
+
     adapter._goe_applied_mode = None
     adapter._goe_baseline_restore_pending = True
     assert adapter._should_restore_goe_schedule_baseline("eco")
@@ -720,6 +729,7 @@ def test_baselines_restore_values_before_their_enabling_modes() -> None:
             "goe_allow_pause",
             "goe_phase_mode",
             "goe_energy_target",
+            "goe_charge_energy_limit",
             "goe_stop_time",
             "goe_current_limit",
             "fronius_discharge_limit_switch",
@@ -728,8 +738,9 @@ def test_baselines_restore_values_before_their_enabling_modes() -> None:
         baselines = {
             role: {
                 "entity_id": f"test.{role}",
-                "domain": "switch",
-                "value": False,
+                "domain": "number" if role == "goe_charge_energy_limit" else "switch",
+                "value": 0.0 if role == "goe_charge_energy_limit" else False,
+                **({"unit": "Wh"} if role == "goe_charge_energy_limit" else {}),
             }
             for role in roles
         }
@@ -742,7 +753,15 @@ def test_baselines_restore_values_before_their_enabling_modes() -> None:
             async_save=AsyncMock(),
         )
         adapter = HEMSControlAdapter(
-            SimpleNamespace(),
+            SimpleNamespace(
+                states=SimpleNamespace(
+                    get=lambda entity_id: (
+                        SimpleNamespace(state="unknown", attributes={"unit_of_measurement": "Wh"})
+                        if entity_id == "test.goe_charge_energy_limit"
+                        else None
+                    )
+                )
+            ),
             SimpleNamespace(options={}, history=history),
         )
 
@@ -755,6 +774,7 @@ def test_baselines_restore_values_before_their_enabling_modes() -> None:
         assert not result["failures"]
         assert writes == [
             "test.goe_energy_target",
+            "test.goe_charge_energy_limit",
             "test.goe_stop_time",
             "test.goe_current_limit",
             "test.goe_phase_mode",
@@ -767,6 +787,436 @@ def test_baselines_restore_values_before_their_enabling_modes() -> None:
         assert not baselines
 
     asyncio.run(exercise())
+
+
+def test_default_charge_disables_pv_surplus_restriction() -> None:
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+    commands = adapter._default_charge_commands(
+        current_entity="number.goe_amp",
+        current_a=13,
+        pv_surplus_entity="switch.goe_fup",
+        allow_pause_entity="switch.goe_acp",
+        phase_mode_entity="select.goe_psm",
+        phase_mode="2",
+        logic_mode_entity="select.goe_lmo",
+    )
+    assert commands == (
+        ("number.goe_amp", 13),
+        ("switch.goe_fup", False),
+        ("switch.goe_acp", True),
+        ("select.goe_psm", "2"),
+        ("select.goe_lmo", "3"),
+    )
+
+
+def test_goe_energy_limit_discovers_sibling_entities_from_the_same_charger(monkeypatch) -> None:
+    lmo_entry = SimpleNamespace(
+        platform="goecharger_api2",
+        device_id="device-a",
+        config_entry_id="config-a",
+    )
+    dwo_entry = SimpleNamespace(
+        platform="goecharger_api2",
+        device_id="device-a",
+        config_entry_id="config-a",
+        domain="number",
+        unique_id="goecharger_api2.goe_123_dwo",
+        entity_id="number.custom_energy_cap",
+    )
+    wh_entry = SimpleNamespace(
+        platform="goecharger_api2",
+        device_id="device-a",
+        config_entry_id="config-a",
+        domain="sensor",
+        unique_id="goecharger_api2.goe_123_wh",
+        entity_id="sensor.goe_123_wh",
+    )
+    other_dwo = SimpleNamespace(
+        platform="goecharger_api2",
+        device_id="device-b",
+        config_entry_id="config-b",
+        domain="number",
+        unique_id="goecharger_api2.goe_456_dwo",
+        entity_id="number.goe_456_dwo",
+    )
+
+    class FakeRegistry:
+        def async_get(self, entity_id):
+            return lmo_entry if entity_id == "select.goe_123_lmo" else None
+
+    monkeypatch.setattr(actuator_module.er, "async_get", lambda hass: FakeRegistry())
+    monkeypatch.setattr(
+        actuator_module.er,
+        "async_entries_for_config_entry",
+        lambda registry, config_entry_id: [dwo_entry, wh_entry, other_dwo],
+    )
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(
+            options={"goe_logic_mode_entity": "select.goe_123_lmo"},
+            history=SimpleNamespace(),
+        ),
+    )
+    assert adapter._goe_energy_limit_entities() == (
+        "number.custom_energy_cap",
+        "sensor.goe_123_wh",
+    )
+    assert adapter._is_goe_energy_limit_entity("number.custom_energy_cap")
+
+
+def test_goe_dwo_number_limits_normalise_kwh_step_and_wh_target() -> None:
+    dwo_state = SimpleNamespace(
+        state="unknown",
+        attributes={
+            "unit_of_measurement": "kWh",
+            "min": 0.0,
+            "max": 1000.0,
+            "step": 10.0,
+        },
+    )
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(
+            states=SimpleNamespace(
+                get=lambda entity_id: dwo_state if entity_id == "number.custom_dwo" else None
+            )
+        ),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+    adapter._goe_energy_limit_entity_id = "number.custom_dwo"
+
+    assert adapter._number_limits("number.custom_dwo") == (0.0, 1000.0, 0.01)
+    assert adapter._goe_energy_limit_state_value("number.custom_dwo", 7_000.0) == 7.0
+
+
+def test_goe_dwo_baseline_restore_converts_captured_energy_unit() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        state = SimpleNamespace(
+            state="6500",
+            attributes={"unit_of_measurement": "Wh", "min": 0, "max": 1_000_000, "step": 10},
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
+        baselines = {
+            "goe_charge_energy_limit": {
+                "entity_id": "number.custom_dwo",
+                "domain": "number",
+                "value": 7.0,
+                "unit": "kWh",
+            }
+        }
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            remove_control_baselines=lambda roles: [
+                baselines.pop(role, None) for role in roles
+            ],
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: state)),
+            SimpleNamespace(options={}, history=history),
+        )
+        adapter._write_entity = AsyncMock(return_value=True)
+        result = await adapter.async_restore_originals(
+            roles={"goe_charge_energy_limit"},
+            skip_default_mode_guard=True,
+        )
+        assert result["restored"] == ["goe_charge_energy_limit"]
+        adapter._write_entity.assert_awaited_once_with("number.custom_dwo", 7000.0)
+
+    asyncio.run(exercise())
+
+
+def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        dwo_state = SimpleNamespace(
+            state="unknown",
+            attributes={
+                "unit_of_measurement": "Wh",
+                "min": 0,
+                "max": 1_000_000,
+                "step": 10,
+            },
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
+        wh_state = SimpleNamespace(
+            state="2500",
+            attributes={"unit_of_measurement": "Wh"},
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
+        states = {
+            "number.goe_dwo": dwo_state,
+            "sensor.goe_wh": wh_state,
+        }
+        baselines = {}
+
+        def capture(role, **kwargs):
+            baselines[role] = dict(kwargs)
+
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            control_baseline=lambda role, entity_id: (
+                baselines.get(role)
+                if baselines.get(role, {}).get("entity_id") == entity_id
+                else None
+            ),
+            capture_control_baseline=capture,
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: states.get(entity_id))),
+            SimpleNamespace(options={}, history=history),
+        )
+        adapter._goe_energy_limit_entities = Mock(
+            return_value=("number.goe_dwo", "sensor.goe_wh")
+        )
+        adapter._write_entity = AsyncMock(return_value=True)
+        schedule = {"energy_wh": 4500.0}
+
+        first = await adapter._ensure_goe_default_energy_limit(
+            schedule=schedule,
+            now=now,
+            ev_soc=55.0,
+            ev_soc_age=900.0,
+        )
+        assert first["ok"]
+        assert first["energy_limit_wh"] == 7000.0
+        assert baselines["goe_charge_energy_limit"]["value"] == 0.0
+        assert baselines["goe_charge_energy_limit"]["session_start_wh"] == 2500.0
+        adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 7000.0)
+
+        # A normal HEMS poll does not keep moving the energy ceiling forward.
+        second = await adapter._ensure_goe_default_energy_limit(
+            schedule=schedule,
+            now=now + timedelta(seconds=15),
+            ev_soc=55.0,
+            ev_soc_age=915.0,
+        )
+        assert second["energy_limit_wh"] == 7000.0
+        adapter._write_entity.assert_awaited_once()
+
+        # Reaching DWO does not start another tranche from the same VW snapshot.
+        wh_state.state = "7000"
+        wh_state.last_reported = now + timedelta(minutes=10)
+        wh_state.last_updated = wh_state.last_reported
+        wh_state.last_changed = wh_state.last_reported
+        third = await adapter._ensure_goe_default_energy_limit(
+            schedule=schedule,
+            now=now + timedelta(minutes=10),
+            ev_soc=55.0,
+            ev_soc_age=1500.0,
+        )
+        assert third["status"] == "default_charge_waiting_for_soc"
+        assert third["ok"] is True
+        adapter._write_entity.assert_awaited_once()
+
+        # A genuinely newer SoC snapshot allows a new bounded energy tranche.
+        wh_state.last_reported = now + timedelta(minutes=11)
+        wh_state.last_updated = wh_state.last_reported
+        wh_state.last_changed = wh_state.last_reported
+        fourth = await adapter._ensure_goe_default_energy_limit(
+            schedule={"energy_wh": 3000.0},
+            now=now + timedelta(minutes=11),
+            ev_soc=60.0,
+            ev_soc_age=0.0,
+        )
+        assert fourth["ok"]
+        assert fourth["energy_limit_wh"] == 10_000.0
+        assert adapter._write_entity.await_count == 2
+        adapter._write_entity.assert_awaited_with("number.goe_dwo", 10_000.0)
+
+    asyncio.run(exercise())
+
+
+def test_goe_default_energy_limit_respects_existing_user_ceiling() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        dwo_state = SimpleNamespace(
+            state="6500",
+            attributes={"unit_of_measurement": "Wh", "min": 0, "max": 1_000_000, "step": 10},
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
+        wh_state = SimpleNamespace(
+            state="2000",
+            attributes={"unit_of_measurement": "Wh"},
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
+        baselines = {
+            "goe_charge_energy_limit": {
+                "entity_id": "number.goe_dwo",
+                "domain": "number",
+                "value": 6500.0,
+                "unit": "Wh",
+            }
+        }
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            control_baseline=lambda role, entity_id: baselines.get(role),
+            capture_control_baseline=Mock(),
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(
+                states=SimpleNamespace(
+                    get=lambda entity_id: {
+                        "number.goe_dwo": dwo_state,
+                        "sensor.goe_wh": wh_state,
+                    }.get(entity_id)
+                )
+            ),
+            SimpleNamespace(options={}, history=history),
+        )
+        adapter._goe_energy_limit_entities = Mock(
+            return_value=("number.goe_dwo", "sensor.goe_wh")
+        )
+        adapter._write_entity = AsyncMock(return_value=True)
+        result = await adapter._ensure_goe_default_energy_limit(
+            schedule={"energy_wh": 6000.0},
+            now=now,
+            ev_soc=55.0,
+            ev_soc_age=600.0,
+        )
+        assert result["ok"]
+        assert result["user_limit_restricts_target"]
+        assert result["energy_limit_wh"] == 6500.0
+        adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 6500.0)
+
+    asyncio.run(exercise())
+
+
+def test_dwo_baseline_is_not_disabled_until_goe_leaves_default_mode() -> None:
+    async def exercise() -> None:
+        baselines = {
+            "goe_charge_energy_limit": {
+                "entity_id": "number.goe_dwo",
+                "domain": "number",
+                "value": 0.0,
+                "unit": "Wh",
+                "session_target_wh": 7000.0,
+            },
+            "goe_logic_mode": {
+                "entity_id": "select.goe_lmo",
+                "domain": "select",
+                "value": "4",
+            },
+        }
+        writes = []
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            remove_control_baselines=lambda roles: [
+                baselines.pop(role, None) for role in roles
+            ],
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(
+                states=SimpleNamespace(
+                    get=lambda entity_id: (
+                        SimpleNamespace(
+                            state="unknown",
+                            attributes={"unit_of_measurement": "Wh"},
+                        )
+                        if entity_id == "number.goe_dwo"
+                        else None
+                    )
+                )
+            ),
+            SimpleNamespace(
+                options={"goe_logic_mode_entity": "select.goe_lmo"},
+                history=history,
+            ),
+        )
+        adapter._goe_applied_mode = "default_charge"
+
+        async def record_write(entity_id, value):
+            writes.append((entity_id, value))
+            return True
+
+        adapter._write_entity = record_write
+        result = await adapter.async_restore_originals()
+
+        assert not result["failures"]
+        assert writes[0] == ("select.goe_lmo", "4")
+        assert writes[1] == ("number.goe_dwo", 0.0)
+        assert writes[2] == ("select.goe_lmo", "4")
+        assert not baselines
+
+    asyncio.run(exercise())
+
+
+def test_dwo_baseline_restore_can_be_deferred_until_next_trip_is_selected() -> None:
+    async def exercise() -> None:
+        baselines = {
+            "goe_charge_energy_limit": {
+                "entity_id": "number.goe_dwo",
+                "domain": "number",
+                "value": 0.0,
+                "unit": "Wh",
+                "session_target_wh": 7000.0,
+            }
+        }
+        writes = []
+        history = SimpleNamespace(
+            control_baselines=baselines,
+            remove_control_baselines=lambda roles: [
+                baselines.pop(role, None) for role in roles
+            ],
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(
+                states=SimpleNamespace(
+                    get=lambda entity_id: (
+                        SimpleNamespace(
+                            state="unknown",
+                            attributes={"unit_of_measurement": "Wh"},
+                        )
+                        if entity_id == "number.goe_dwo"
+                        else None
+                    )
+                )
+            ),
+            SimpleNamespace(options={}, history=history),
+        )
+        adapter._goe_applied_mode = "default_charge"
+
+        async def record_write(entity_id, value):
+            writes.append((entity_id, value))
+            return True
+
+        adapter._write_entity = record_write
+        result = await adapter.async_restore_originals(
+            roles={"goe_charge_energy_limit"},
+            skip_default_mode_guard=True,
+        )
+        assert result["restored"] == ["goe_charge_energy_limit"]
+        assert writes == [("number.goe_dwo", 0.0)]
+
+    asyncio.run(exercise())
+
+
+def test_default_charge_waiting_statuses_are_recognised_as_owned_modes() -> None:
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+    adapter._goe_applied_mode = "default_charge_waiting_for_soc"
+    assert not adapter._should_restore_goe_schedule_baseline("default_charge")
+    assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
+    assert adapter._should_restore_goe_schedule_baseline("eco")
 
 
 def test_goe_entity_state_matching_accepts_native_readback() -> None:
@@ -1444,6 +1894,134 @@ def test_sensor_cleanup_removes_only_retired_or_unconfigured_hems_entities(
         "sensor.hems_battery_charge_power",
         "sensor.hems_ev_soc",
     ]
+
+
+def test_manual_trip_target_is_fixed_while_vehicle_soc_rises() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        plan = {
+            "departure_at": (now + timedelta(hours=4)).isoformat(),
+            "distance_km": 100.0,
+            "target_soc_pct": 82.0,
+        }
+        history = SimpleNamespace(
+            trip_plan=plan,
+            set_trip_plan=lambda value: setattr(history, "trip_plan", dict(value)),
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(),
+            SimpleNamespace(options={}, history=history),
+        )
+
+        first = await adapter._departure_target(now, 60.0)
+        second = await adapter._departure_target(now + timedelta(minutes=10), 66.0)
+
+        assert first["target_soc_pct"] == 82.0
+        assert second["target_soc_pct"] == 82.0
+        history.async_save.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_legacy_manual_trip_target_is_calculated_and_persisted_once() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        plan = {
+            "departure_at": (now + timedelta(hours=4)).isoformat(),
+            "distance_km": 100.0,
+        }
+        history = SimpleNamespace(
+            trip_plan=plan,
+            set_trip_plan=lambda value: setattr(history, "trip_plan", dict(value)),
+            async_save=AsyncMock(),
+        )
+        adapter = HEMSControlAdapter(
+            SimpleNamespace(),
+            SimpleNamespace(
+                options={
+                    "ev_battery_capacity_kwh": 77.0,
+                    "ev_consumption_kwh_per_100km": 20.0,
+                    "ev_target_soc_buffer_pct": 5.0,
+                },
+                history=history,
+            ),
+        )
+
+        first = await adapter._departure_target(now, 50.0)
+        second = await adapter._departure_target(now + timedelta(minutes=10), 55.0)
+
+        assert first["target_soc_pct"] == second["target_soc_pct"]
+        assert history.trip_plan["target_soc_pct"] == first["target_soc_pct"]
+        history.async_save.assert_awaited_once()
+
+    asyncio.run(exercise())
+
+
+def test_ev_control_summary_distinguishes_supervised_default_and_blocked_fallback() -> None:
+    assert _ev_control_summary(
+        {"status": "default_charge", "deadline_feasible": False}
+    ) == "Sofortladen aktiv – Ziel gefährdet, DWO begrenzt"
+    assert _ev_control_summary(
+        {"status": "eco", "default_fallback_blocked": True}
+    ) == "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"
+
+
+def test_trip_plan_button_stays_available_to_explain_missing_inputs() -> None:
+    button = object.__new__(HEMSPlanTripButton)
+    button.coordinator = SimpleNamespace(last_update_success=False)
+    assert HEMSPlanTripButton.available.fget(button) is True
+
+
+def test_trip_plan_button_reports_missing_vehicle_configuration() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        history = SimpleNamespace(
+            trip_draft={
+                "departure_at": (now + timedelta(days=1)).isoformat(),
+                "distance_km": 100.0,
+                "date_confirmed": True,
+                "time_confirmed": True,
+                "distance_confirmed": True,
+                "submitted": False,
+            }
+        )
+        button = object.__new__(HEMSPlanTripButton)
+        button.coordinator = SimpleNamespace(
+            history=history,
+            options={},
+            data={
+                "ev_soc_pct": 65.0,
+                "sensor_age_seconds": {"ev_soc": 10},
+            },
+        )
+
+        try:
+            await HEMSPlanTripButton.async_press(button)
+        except HomeAssistantError as err:
+            assert "battery capacity" in str(err).lower()
+        else:
+            raise AssertionError("Missing vehicle configuration must be reported.")
+
+    asyncio.run(exercise())
+
+
+def test_trip_plan_button_reports_incomplete_draft_when_pressed() -> None:
+    async def exercise() -> None:
+        button = object.__new__(HEMSPlanTripButton)
+        button.coordinator = SimpleNamespace(
+            history=SimpleNamespace(trip_draft={}),
+        )
+        try:
+            await HEMSPlanTripButton.async_press(button)
+        except HomeAssistantError as err:
+            message = str(err).lower()
+            assert "id.4 departure" in message
+            assert "trip distance" in message
+        else:
+            raise AssertionError("Incomplete trip input must be reported.")
+
+    asyncio.run(exercise())
 
 
 def test_rediscover_button_reloads_entry_to_rebuild_optional_entities() -> None:

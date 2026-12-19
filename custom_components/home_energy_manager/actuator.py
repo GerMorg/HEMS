@@ -64,8 +64,15 @@ EV_CONNECTION_MAX_AGE_SECONDS = 120
 EV_SOC_MAX_AGE_SECONDS = 1800
 GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
 GOE_WRITE_VERIFY_TIMEOUT_SECONDS = 3.0
+GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS = EV_SOC_MAX_AGE_SECONDS
+GOE_SESSION_ENERGY_MAX_AGE_SECONDS = 120
+GOE_CHARGE_ENERGY_LIMIT_ROLE = "goe_charge_energy_limit"
+GOE_LMO_DEFAULT = "3"
+GOE_LMO_ECO = "4"
+GOE_LMO_NEXT_TRIP = "5"
 BASELINE_RESTORE_PRIORITY = {
     "goe_energy_target": 10,
+    GOE_CHARGE_ENERGY_LIMIT_ROLE: 15,
     "goe_stop_time": 20,
     "goe_current_limit": 30,
     "goe_phase_mode": 40,
@@ -109,6 +116,7 @@ class HEMSControlAdapter:
         self._pv_last_sent = 0.0
         self._pv_last_error: str | None = None
         self._goe_config_entry_id: str | None = None
+        self._goe_energy_limit_entity_id: str | None = None
         self._pv_data_diagnostics: dict[str, Any] = {
             "status": "not_started",
             "reason": "No go-e PV telemetry has been sent yet.",
@@ -242,12 +250,330 @@ class HEMSControlAdapter:
                 )
         return None
 
+    def _goe_sibling_entity(self, domain: str, suffix: str) -> str | None:
+        """Resolve a sibling APIv2 entity on the exact charger that owns LMO."""
+        lmo_id = self._option(CONF_GOE_LOGIC_MODE_ENTITY)
+        registry = er.async_get(self.hass)
+        lmo_entry = registry.async_get(lmo_id) if lmo_id else None
+        if (
+            lmo_entry is None
+            or lmo_entry.platform != GOE_DOMAIN
+            or not lmo_entry.device_id
+            or not lmo_entry.config_entry_id
+        ):
+            return None
+        candidates = [
+            entry
+            for entry in er.async_entries_for_config_entry(
+                registry, lmo_entry.config_entry_id
+            )
+            if entry.platform == GOE_DOMAIN
+            and entry.device_id == lmo_entry.device_id
+            and entry.domain == domain
+            and entry.unique_id.endswith(f"_{suffix}")
+        ]
+        return candidates[0].entity_id if len(candidates) == 1 else None
+
+    def _is_goe_energy_limit_entity(self, entity_id: str | None) -> bool:
+        """Compare against the cached charger-specific DWO entity, resolving lazily."""
+        if not entity_id:
+            return False
+        if self._goe_energy_limit_entity_id is not None:
+            return entity_id == self._goe_energy_limit_entity_id
+        if not entity_id.endswith("_dwo"):
+            return False
+        dwo_id, _ = self._goe_energy_limit_entities()
+        return entity_id == dwo_id
+
+    def _goe_energy_limit_entities(self) -> tuple[str | None, str | None]:
+        """Resolve the charger-side energy cap and its plug-in session counter."""
+        dwo_id = self._goe_sibling_entity("number", "dwo")
+        self._goe_energy_limit_entity_id = dwo_id
+        return dwo_id, self._goe_sibling_entity("sensor", "wh")
+
+    def _goe_session_energy_wh(
+        self, entity_id: str | None, now: datetime
+    ) -> tuple[float | None, float | None, str | None]:
+        """Read fresh go-e energy since plug-in, always normalised to Wh."""
+        if not entity_id:
+            return None, None, "The go-e session energy counter (wh) is not mapped."
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            return None, None, "The go-e session energy counter is unavailable."
+        stamp = (
+            getattr(state, "last_reported", None)
+            or state.last_updated
+            or state.last_changed
+        )
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
+        age = max(0.0, (now - stamp).total_seconds())
+        if age > GOE_SESSION_ENERGY_MAX_AGE_SECONDS:
+            return (
+                None,
+                age,
+                "The go-e session energy counter is stale "
+                f"({age:.0f} seconds; maximum {GOE_SESSION_ENERGY_MAX_AGE_SECONDS}).",
+            )
+        try:
+            value = float(state.state)
+        except (TypeError, ValueError, OverflowError):
+            return None, age, "The go-e session energy counter is not numeric."
+        unit = state.attributes.get("unit_of_measurement")
+        if unit == "kWh":
+            value *= 1000
+        elif unit not in {"Wh", None}:
+            return None, age, f"Unsupported go-e session energy unit: {unit}."
+        if not isfinite(value) or value < 0 or value > 1_000_000:
+            return None, age, "The go-e session energy counter is outside its valid range."
+        return value, age, None
+
+    def _goe_energy_limit_state_value(
+        self, entity_id: str, target_wh: float
+    ) -> float | None:
+        """Convert a Wh target to the state unit exposed by the DWO number."""
+        state = self.hass.states.get(entity_id)
+        if state is None or state.state == "unavailable":
+            return None
+        unit = state.attributes.get("unit_of_measurement") or "Wh"
+        if unit == "Wh":
+            return target_wh
+        if unit == "kWh":
+            return target_wh / 1000
+        return None
+
+    async def _ensure_goe_default_energy_limit(
+        self,
+        *,
+        schedule: dict,
+        now: datetime,
+        ev_soc: float | None,
+        ev_soc_age: float | None,
+    ) -> dict:
+        """Apply and supervise a charger-side DWO cap for Default/Basic charging.
+
+        DWO is an absolute Wh ceiling against go-e's session counter (WH). It is
+        persisted as a control baseline, then kept fixed through normal 15-second
+        HEMS cycles. It is only extended after the VW SoC source reports a newer
+        snapshot and the previous DWO target has already been reached.
+        """
+        dwo_id, wh_id = self._goe_energy_limit_entities()
+        if not dwo_id or not wh_id:
+            return {
+                "ok": False,
+                "reason": (
+                    "GO-e Default/Basic fallback is blocked: the same charger must "
+                    "expose its native DWO energy-limit number and WH session-energy sensor."
+                ),
+            }
+        if (
+            ev_soc is None
+            or ev_soc_age is None
+            or ev_soc_age > GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS
+        ):
+            return {
+                "ok": False,
+                "reason": (
+                    "GO-e Default/Basic fallback is blocked because the ID.4 SoC "
+                    "snapshot is missing or older than 30 minutes."
+                ),
+            }
+
+        session_wh, session_age, session_error = self._goe_session_energy_wh(
+            wh_id, now
+        )
+        role = GOE_CHARGE_ENERGY_LIMIT_ROLE
+        if not await self._capture_baseline(role, dwo_id):
+            return {
+                "ok": False,
+                "reason": (
+                    "GO-e Default/Basic fallback is blocked because the original "
+                    "DWO energy-limit setting could not be captured."
+                ),
+            }
+        baseline = self.history.control_baseline(role, dwo_id)
+        if baseline is None:
+            return {"ok": False, "reason": "The stored go-e DWO baseline is unavailable."}
+        if baseline.get("unit", "Wh") not in {"Wh", "kWh"}:
+            return {
+                "ok": False,
+                "reason": "The stored go-e DWO baseline uses an unsupported unit.",
+            }
+
+        # If an earlier DWO target is already active, retain it unless the WH
+        # counter proves that it was reached and the VW SoC timestamp advances.
+        active_target = baseline.get("session_target_wh")
+        session_start = baseline.get("session_start_wh")
+        soc_age_at_set = baseline.get("soc_age_at_set")
+        new_session = (
+            isinstance(session_start, (int, float))
+            and session_wh is not None
+            and session_wh < float(session_start) - 25.0
+        )
+        if session_error and active_target is not None and not new_session:
+            return {
+                "ok": True,
+                "waiting": True,
+                "status": "default_charge_waiting_for_energy",
+                "reason": (
+                    "The existing GO-e energy ceiling remains active, but the live "
+                    f"session-energy readback is not current: {session_error}"
+                ),
+                "session_energy_wh": None,
+                "energy_limit_wh": float(active_target),
+                "session_energy_age_seconds": session_age,
+            }
+        if session_error or session_wh is None:
+            return {
+                "ok": False,
+                "reason": (
+                    "GO-e Default/Basic fallback is blocked because HEMS cannot "
+                    f"read a fresh WH session-energy counter: {session_error}"
+                ),
+            }
+
+        fresh_soc_snapshot = (
+            isinstance(soc_age_at_set, (int, float))
+            and ev_soc_age < float(soc_age_at_set)
+        )
+        if active_target is not None and not new_session:
+            try:
+                active_target_wh = float(active_target)
+            except (TypeError, ValueError, OverflowError):
+                return {
+                    "ok": False,
+                    "reason": "The stored GO-e DWO session target is invalid.",
+                }
+            if session_wh < active_target_wh - 25.0:
+                # A newer SoC snapshot may justify an earlier stop. It may never
+                # extend the original energy ceiling before the previous target.
+                if fresh_soc_snapshot and schedule.get("energy_wh") is not None:
+                    proposed = session_wh + float(schedule["energy_wh"])
+                    if proposed < active_target_wh - 10.0:
+                        active_target_wh = proposed
+                        should_write = True
+                    else:
+                        should_write = False
+                    # Remember this snapshot even when it does not justify
+                    # increasing the existing energy ceiling. A later extension
+                    # requires a still newer VW reading after DWO is reached.
+                    baseline["soc_age_at_set"] = float(ev_soc_age)
+                    baseline["soc_pct_at_set"] = float(ev_soc)
+                    await self.history.async_save(force=True)
+                else:
+                    should_write = False
+            elif fresh_soc_snapshot and schedule.get("energy_wh") is not None:
+                # The charger has reached the prior native energy ceiling. Only a
+                # newer vehicle snapshot can authorise another bounded tranche.
+                active_target_wh = session_wh + float(schedule["energy_wh"])
+                should_write = True
+            else:
+                return {
+                    "ok": True,
+                    "waiting": True,
+                    "status": "default_charge_waiting_for_soc",
+                    "reason": (
+                        "The GO-e energy ceiling has been reached. HEMS is waiting "
+                        "for a newer ID.4 SoC snapshot before authorising more energy."
+                    ),
+                    "session_energy_wh": session_wh,
+                    "energy_limit_wh": active_target_wh,
+                    "session_energy_age_seconds": session_age,
+                }
+        else:
+            active_target_wh = session_wh + float(schedule.get("energy_wh") or 0)
+            should_write = True
+
+        # Respect an already configured user DWO ceiling. HEMS may lower it for
+        # this trip but never silently raise or disable the user's manual limit.
+        try:
+            original_limit = float(baseline.get("value", 0) or 0)
+            if baseline.get("unit", "Wh") == "kWh":
+                original_limit *= 1000
+        except (TypeError, ValueError, OverflowError):
+            return {
+                "ok": False,
+                "reason": "The original user DWO limit is not a valid number.",
+            }
+        user_limit_restricts_target = original_limit > 0 and original_limit < active_target_wh
+        if original_limit > 0:
+            if original_limit <= session_wh + 10.0:
+                return {
+                    "ok": False,
+                    "reason": (
+                        "The pre-existing user GO-E energy limit has already been "
+                        "reached or is too close to the current session energy."
+                    ),
+                }
+            active_target_wh = min(active_target_wh, original_limit)
+
+        if active_target_wh <= session_wh + 10.0:
+            return {
+                "ok": False,
+                "reason": "The remaining trip energy is too small for a safe DWO tranche.",
+            }
+
+        dwo_state_value = self._goe_energy_limit_state_value(
+            dwo_id, active_target_wh
+        )
+        if dwo_state_value is None:
+            return {
+                "ok": False,
+                "reason": "The GO-E DWO number unit is not supported or available.",
+            }
+        if should_write:
+            self._goe_baseline_restore_pending = True
+            if not await self._write_entity(dwo_id, dwo_state_value):
+                rollback = await self.async_restore_originals(
+                    roles={GOE_CHARGE_ENERGY_LIMIT_ROLE}
+                )
+                self._goe_baseline_restore_pending = bool(rollback["failures"])
+                return {
+                    "ok": False,
+                    "reason": (
+                        "The GO-e native DWO energy ceiling could not be confirmed; "
+                        "the original DWO setting was restored where possible."
+                    ),
+                    "restore": rollback,
+                }
+            baseline["session_target_wh"] = round(active_target_wh, 1)
+            baseline["session_start_wh"] = round(
+                session_wh if new_session or session_start is None else float(session_start),
+                1,
+            )
+            baseline["soc_age_at_set"] = float(ev_soc_age)
+            baseline["soc_pct_at_set"] = float(ev_soc)
+            await self.history.async_save(force=True)
+
+        return {
+            "ok": True,
+            "waiting": False,
+            "status": "default_charge",
+            "reason": (
+                "GO-e Default/Basic is supervised by a native wallbox energy ceiling."
+                if not user_limit_restricts_target
+                else (
+                    "The user's existing GO-e energy limit is more restrictive "
+                    "than the calculated trip target."
+                )
+            ),
+            "session_energy_wh": session_wh,
+            "energy_limit_wh": round(active_target_wh, 1),
+            "session_energy_age_seconds": session_age,
+            "user_limit_restricts_target": user_limit_restricts_target,
+        }
+
     def _number_limits(self, entity_id: str | None) -> tuple[float, float, float] | None:
         """Read a number entity's current native min/max/step from HA state."""
         if not entity_id or entity_id.split(".", 1)[0] != "number":
             return None
         state = self.hass.states.get(entity_id)
-        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+        if state is None or state.state in {"unavailable", "none", ""}:
+            return None
+        if (
+            state.state == "unknown"
+            and not self._is_goe_energy_limit_entity(entity_id)
+        ):
             return None
         attributes = state.attributes
         try:
@@ -256,6 +582,13 @@ class HEMSControlAdapter:
             step = float(attributes["step"])
         except (KeyError, TypeError, ValueError, OverflowError):
             return None
+        if (
+            self._is_goe_energy_limit_entity(entity_id)
+            and state.attributes.get("unit_of_measurement") == "kWh"
+        ):
+            # GO-E DWO's native step is 10 Wh. HA's NumberEntity currently
+            # exposes that native step unchanged when a custom kWh unit is used.
+            step /= 1000
         if (
             not all(isfinite(value) for value in (minimum, maximum, step))
             or minimum > maximum
@@ -349,15 +682,39 @@ class HEMSControlAdapter:
                 )
                 return False
             state = self.hass.states.get(entity_id)
-            if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            is_energy_limit = (
+                role == GOE_CHARGE_ENERGY_LIMIT_ROLE
+                or self._is_goe_energy_limit_entity(entity_id)
+            )
+            if is_energy_limit:
+                self._goe_energy_limit_entity_id = entity_id
+            if state is None or state.state in {"unavailable", "none", ""}:
                 return False
             domain = entity_id.split(".", 1)[0]
-            value: object = state.state
-            if domain == "number":
-                try:
-                    value = float(state.state)
-                except (TypeError, ValueError, OverflowError):
+            if is_energy_limit and state.state == "unknown":
+                # go-e represents a disabled optional DWO value as null/unknown.
+                value: object = 0.0
+            else:
+                if state.state == "unknown":
                     return False
+                value = state.state
+            energy_limit_unit = None
+            if domain == "number":
+                if not (is_energy_limit and state.state == "unknown"):
+                    try:
+                        value = float(state.state)
+                    except (TypeError, ValueError, OverflowError):
+                        return False
+                if is_energy_limit:
+                    unit = state.attributes.get("unit_of_measurement") or "Wh"
+                    if unit not in {"Wh", "kWh"}:
+                        _LOGGER.error(
+                            "HEMS refuses the go-e DWO baseline because its unit "
+                            "%s is unsupported.",
+                            unit,
+                        )
+                        return False
+                    energy_limit_unit = unit
             elif domain == "switch":
                 if state.state not in {"on", "off"}:
                     return False
@@ -380,11 +737,29 @@ class HEMSControlAdapter:
             self.history.capture_control_baseline(
                 role, entity_id=entity_id, domain=domain, value=value
             )
+            if energy_limit_unit is not None:
+                self.history.control_baselines[role]["unit"] = energy_limit_unit
             await self.history.async_save(force=True)
             return True
 
-    def _entity_state_matches(self, state, domain: str, value: object) -> bool:
+    def _entity_state_matches(
+        self,
+        state,
+        domain: str,
+        value: object,
+        entity_id: str | None = None,
+    ) -> bool:
         """Compare a reported HA state with a normalized actuator setpoint."""
+        if (
+            self._is_goe_energy_limit_entity(entity_id)
+            and domain == "number"
+            and state is not None
+            and state.state == "unknown"
+        ):
+            try:
+                return abs(float(value)) <= 0.01
+            except (TypeError, ValueError, OverflowError):
+                return False
         if state is None or state.state in {"unknown", "unavailable", "none", ""}:
             return False
         if domain == "switch":
@@ -428,7 +803,7 @@ class HEMSControlAdapter:
                 new_state = event.data.get("new_state")
                 if (
                     not confirmation.done()
-                    and self._entity_state_matches(new_state, domain, value)
+                    and self._entity_state_matches(new_state, domain, value, entity_id)
                 ):
                     confirmation.set_result(True)
 
@@ -445,7 +820,9 @@ class HEMSControlAdapter:
             )
             if not verify_goe:
                 return True
-            if self._entity_state_matches(self.hass.states.get(entity_id), domain, value):
+            if self._entity_state_matches(
+                self.hass.states.get(entity_id), domain, value, entity_id
+            ):
                 return True
             try:
                 await asyncio.wait_for(
@@ -460,7 +837,7 @@ class HEMSControlAdapter:
                 )
                 return False
             return self._entity_state_matches(
-                self.hass.states.get(entity_id), domain, value
+                self.hass.states.get(entity_id), domain, value, entity_id
             )
         finally:
             if unsubscribe is not None:
@@ -472,7 +849,12 @@ class HEMSControlAdapter:
             return False
         domain = entity_id.split(".", 1)[0]
         state = self.hass.states.get(entity_id)
-        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+        is_energy_limit = (
+            domain == "number" and self._is_goe_energy_limit_entity(entity_id)
+        )
+        if state is None or state.state in {"unavailable", "none", ""}:
+            return False
+        if state.state == "unknown" and not is_energy_limit:
             return False
 
         if domain == "switch":
@@ -486,15 +868,21 @@ class HEMSControlAdapter:
 
         if domain == "number":
             try:
-                current = float(state.state)
+                current = (
+                    None
+                    if is_energy_limit and state.state == "unknown"
+                    else float(state.state)
+                )
                 requested = float(value)
             except (TypeError, ValueError, OverflowError):
                 return False
+            if is_energy_limit and current is None and abs(requested) <= 0.01:
+                return True
             limits = self._number_limits(entity_id)
             if limits is None:
                 # A matching reported value needs no write even while dynamic
                 # capability metadata is temporarily unavailable.
-                return abs(current - requested) <= 0.01
+                return current is not None and abs(current - requested) <= 0.01
             minimum, maximum, step = limits
             if requested < minimum - 1e-6 or requested > maximum + 1e-6:
                 _LOGGER.warning(
@@ -508,14 +896,17 @@ class HEMSControlAdapter:
                 or entity_id == self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
                 or entity_id == self._option(CONF_GOE_STOP_TIME_ENTITY)
             )
-            round_up = entity_id == self._option(CONF_GOE_ENERGY_TARGET_ENTITY)
+            round_up = (
+                entity_id == self._option(CONF_GOE_ENERGY_TARGET_ENTITY)
+                or is_energy_limit
+            )
             normalized = normalize_number_setpoint(
                 requested, minimum, maximum, step,
                 round_down=round_down, round_up=round_up,
             )
             if normalized is None:
                 return False
-            if abs(current - normalized) <= 0.01:
+            if current is not None and abs(current - normalized) <= 0.01:
                 return True
             return await self._call_entity_service(
                 entity_id, domain, normalized, "number", "set_value",
@@ -696,7 +1087,7 @@ class HEMSControlAdapter:
             }
         return plan
 
-    def _departure_target(self, now: datetime, ev_soc: float | None) -> dict:
+    async def _departure_target(self, now: datetime, ev_soc: float | None) -> dict:
         """Prefer a one-off user trip; otherwise use the learned mobility pattern."""
         manual = self.history.trip_plan
         if isinstance(manual, dict):
@@ -709,17 +1100,34 @@ class HEMSControlAdapter:
                 self.history.clear_trip_plan()
             else:
                 if departure.tzinfo is not None and departure > now:
+                    stored_target = manual.get("target_soc_pct")
                     if ev_soc is None:
                         return {
                             "status": "waiting_for_vehicle_soc",
                             "departure_at": departure,
                             "distance_km": distance_km,
-                            "target_soc_pct": None,
+                            "target_soc_pct": stored_target,
                             "source": "manual_trip",
                             "reason": (
                                 "The planned trip is saved, but the ID.4 SoC "
                                 "measurement is missing or older than 30 minutes."
                             ),
+                        }
+                    try:
+                        stored_target_value = float(stored_target)
+                    except (TypeError, ValueError, OverflowError):
+                        stored_target_value = None
+                    if (
+                        stored_target_value is not None
+                        and isfinite(stored_target_value)
+                        and 0 <= stored_target_value <= 100
+                    ):
+                        return {
+                            "status": "manual",
+                            "departure_at": departure,
+                            "distance_km": distance_km,
+                            "target_soc_pct": round(stored_target_value, 1),
+                            "source": "manual_trip",
                         }
                     try:
                         target = manual_trip_target_soc(
@@ -766,11 +1174,16 @@ class HEMSControlAdapter:
                             "source": "manual_trip",
                             "reason": reason,
                         }
+                    # Older persisted plans may predate the absolute target.
+                    # Calculate it once and store it; never move the goal as SoC rises.
+                    manual["target_soc_pct"] = round(float(target), 1)
+                    self.history.set_trip_plan(manual)
+                    await self.history.async_save(force=True)
                     return {
                         "status": "manual",
                         "departure_at": departure,
                         "distance_km": distance_km,
-                        "target_soc_pct": target,
+                        "target_soc_pct": round(float(target), 1),
                         "source": "manual_trip",
                     }
                 if departure.tzinfo is not None and departure <= now:
@@ -820,10 +1233,48 @@ class HEMSControlAdapter:
             "source": "mobility_history",
         }
 
+    @staticmethod
+    def _default_charge_commands(
+        *,
+        current_entity: str,
+        current_a: int,
+        pv_surplus_entity: str,
+        allow_pause_entity: str,
+        phase_mode_entity: str | None,
+        phase_mode: str | None,
+        logic_mode_entity: str,
+    ) -> tuple[tuple[str, object], ...]:
+        """Build the immediate-charging setpoints without the PV-only restriction."""
+        return (
+            (current_entity, current_a),
+            (pv_surplus_entity, False),
+            (allow_pause_entity, True),
+            *(
+                ((phase_mode_entity, phase_mode),)
+                if phase_mode_entity and phase_mode is not None
+                else ()
+            ),
+            (logic_mode_entity, GOE_LMO_DEFAULT),
+        )
+
     def _should_restore_goe_schedule_baseline(self, next_mode: str) -> bool:
         """Restore scheduled setpoints when leaving or recovering an uncertain Next Trip."""
-        return next_mode != "automatic_stop" and (
+        leaving_next_trip = (
             self._goe_applied_mode == "automatic_stop"
+            and next_mode != "automatic_stop"
+        )
+        default_modes = {
+            "default_charge",
+            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
+        }
+        leaving_default_charge = (
+            self._goe_applied_mode in default_modes
+            and next_mode not in default_modes | {"automatic_stop"}
+        )
+        return (
+            leaving_next_trip
+            or leaving_default_charge
             or self._goe_baseline_restore_pending
         )
 
@@ -883,7 +1334,7 @@ class HEMSControlAdapter:
         ev_power_age = sensor_ages.get("ev_charging_power")
         if ev_power_age is None or ev_power_age > 60:
             ev_power = None
-        trip = self._departure_target(now, ev_soc)
+        trip = await self._departure_target(now, ev_soc)
         departure = (
             trip.get("departure_at")
             if isinstance(trip.get("departure_at"), datetime)
@@ -1118,6 +1569,27 @@ class HEMSControlAdapter:
                 ),
             }
 
+        if schedule.get("mode") == "default_charge" and (
+            ev_soc is None
+            or ev_soc_age is None
+            or ev_soc_age > GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS
+        ):
+            age_text = (
+                "unavailable"
+                if ev_soc_age is None
+                else f"{ev_soc_age:.0f} seconds old"
+            )
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "default_fallback_blocked": True,
+                "reason": (
+                    "The departure target is at risk, but the supervised Default/Basic "
+                    "fallback needs an ID.4 SoC snapshot no older than 30 minutes. "
+                    f"The current SoC is {age_text}."
+                ),
+            }
+
         if (
             connected
             and departure is not None
@@ -1155,6 +1627,31 @@ class HEMSControlAdapter:
                 "status": "baseline_unavailable",
                 "reason": f"Could not capture the original phase mode of {phase_mode_id}.",
             }
+
+        default_energy_control = None
+        if schedule.get("mode") == "default_charge":
+            current_entity = self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
+            if not await self._capture_baseline("goe_current_limit", current_entity):
+                return {
+                    "status": "baseline_unavailable",
+                    "reason": (
+                        "Could not capture the original go-e current limit before "
+                        "starting supervised Default/Basic charging."
+                    ),
+                }
+            default_energy_control = await self._ensure_goe_default_energy_limit(
+                schedule=schedule,
+                now=now,
+                ev_soc=ev_soc,
+                ev_soc_age=ev_soc_age,
+            )
+            if not default_energy_control["ok"]:
+                schedule = {
+                    **schedule,
+                    "mode": "eco",
+                    "default_fallback_blocked": True,
+                    "reason": default_energy_control["reason"],
+                }
 
         if schedule.get("mode") == "automatic_stop":
             target_entities = (
@@ -1204,7 +1701,7 @@ class HEMSControlAdapter:
                     if phase_mode_id and schedule.get("phase_mode") is not None
                     else ()
                 ),
-                (lmo_id, "5"),
+                (lmo_id, GOE_LMO_NEXT_TRIP),
             )
             for entity_id, value in commands:
                 if not await self._write_entity(entity_id, value):
@@ -1225,31 +1722,162 @@ class HEMSControlAdapter:
                         "reason": "A go-e Automatic Stop setpoint could not be applied.",
                         "rollback": rollback,
                     }
-            self._goe_baseline_restore_pending = False
-        else:
-            # Restore the captured setpoints only on an actual transition out of
-            # Next Trip. Re-applying the manual baseline on every 15-second ECO
-            # evaluation creates needless writes and can race the next schedule
-            # decision. In steady ECO the user's original values are already in
-            # place and must remain untouched.
-            if self._should_restore_goe_schedule_baseline(schedule.get("mode")):
-                self._goe_baseline_restore_pending = True
-                restore = await self.async_restore_originals(
-                    roles={"goe_energy_target", "goe_stop_time", "goe_current_limit"}
+            # Next Trip is now confirmed by the LMO setpoint. Only then release
+            # the Default/Basic session energy ceiling so charging remains bounded
+            # throughout the mode transition.
+            if self._goe_applied_mode in {
+                "default_charge",
+                "default_charge_waiting_for_soc",
+                "default_charge_waiting_for_energy",
+            } and GOE_CHARGE_ENERGY_LIMIT_ROLE in self.history.control_baselines:
+                dwo_restore = await self.async_restore_originals(
+                    roles={GOE_CHARGE_ENERGY_LIMIT_ROLE},
+                    skip_default_mode_guard=True,
                 )
+                if dwo_restore["failures"]:
+                    return {
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "Next Trip is active, but the prior Default/Basic DWO "
+                            "energy ceiling could not be restored."
+                        ),
+                        "restore": dwo_restore,
+                    }
+            self._goe_baseline_restore_pending = False
+        elif schedule.get("mode") == "default_charge":
+            # DWO is a native charger-side Wh ceiling, based on the WH meter
+            # since plug-in. It stays fixed until reached; a newer VW snapshot
+            # is required before HEMS can authorise another energy tranche.
+            if default_energy_control is None or not default_energy_control["ok"]:
+                raise RuntimeError("The supervised GO-e DWO energy ceiling is not ready.")
+            was_restore_pending = self._goe_baseline_restore_pending
+            if self._should_restore_goe_schedule_baseline("default_charge"):
+                self._goe_baseline_restore_pending = True
+                restore_roles = {"goe_energy_target", "goe_stop_time"}
+                if was_restore_pending:
+                    restore_roles.add("goe_current_limit")
+                restore = await self.async_restore_originals(roles=restore_roles)
                 if restore.get("failures"):
                     return {
                         "status": "baseline_restore_failed",
                         "reason": (
-                            "Could not safely leave Next Trip because one or more "
-                            "captured go-e setpoints could not be restored."
+                            "Could not safely leave Next Trip for immediate charging "
+                            "because captured go-e setpoints could not be restored."
+                        ),
+                        "restore": restore,
+                    }
+                if was_restore_pending and "goe_current_limit" in restore["restored"]:
+                    if not await self._capture_baseline(
+                        "goe_current_limit",
+                        self._option(CONF_GOE_CURRENT_LIMIT_ENTITY),
+                    ):
+                        return {
+                            "status": "baseline_unavailable",
+                            "reason": (
+                                "Could not recapture the original go-e current limit "
+                                "after recovery."
+                            ),
+                        }
+                self._goe_baseline_restore_pending = False
+
+            current_entity = self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
+            if not await self._capture_baseline("goe_current_limit", current_entity):
+                return {
+                    "status": "baseline_unavailable",
+                    "reason": "Could not capture the original go-e current limit.",
+                }
+
+            commands = self._default_charge_commands(
+                current_entity=current_entity,
+                current_a=int(schedule["current_a"]),
+                pv_surplus_entity=fup_id,
+                allow_pause_entity=acp_id,
+                phase_mode_entity=phase_mode_id,
+                phase_mode=schedule.get("phase_mode"),
+                logic_mode_entity=lmo_id,
+            )
+            for entity_id, value in commands:
+                if not await self._write_entity(entity_id, value):
+                    rollback = await self.async_restore_originals(
+                        roles={
+                            "goe_logic_mode",
+                            "goe_pv_surplus",
+                            "goe_allow_pause",
+                            "goe_phase_mode",
+                            "goe_current_limit",
+                            "goe_energy_target",
+                            "goe_stop_time",
+                            GOE_CHARGE_ENERGY_LIMIT_ROLE,
+                        }
+                    )
+                    self._goe_baseline_restore_pending = bool(rollback["failures"])
+                    return {
+                        "status": "write_failed",
+                        "reason": (
+                            "A go-e Default/Basic immediate-charging setpoint could "
+                            "not be confirmed."
+                        ),
+                        "rollback": rollback,
+                    }
+            self._goe_baseline_restore_pending = False
+        else:
+            # Restore captured schedule values only on a real transition back to
+            # ECO. Steady ECO evaluations leave the user's manual values alone.
+            if self._should_restore_goe_schedule_baseline(schedule.get("mode")):
+                self._goe_baseline_restore_pending = True
+                restore_roles = {
+                    "goe_energy_target",
+                    "goe_stop_time",
+                    "goe_current_limit",
+                }
+                leaving_default = (
+                    self._goe_applied_mode in {
+                        "default_charge",
+                        "default_charge_waiting_for_soc",
+                        "default_charge_waiting_for_energy",
+                    }
+                    or GOE_CHARGE_ENERGY_LIMIT_ROLE in self.history.control_baselines
+                )
+                if leaving_default:
+                    # First switch off Default/Basic while its DWO ceiling is
+                    # still active. Only then may the original user DWO setting,
+                    # which may be disabled, be restored.
+                    if not await self._write_entity(lmo_id, GOE_LMO_ECO):
+                        return {
+                            "status": "baseline_restore_failed",
+                            "reason": (
+                                "Could not leave Default/Basic mode safely; its native "
+                                "energy ceiling remains active."
+                            ),
+                        }
+                    dwo_restore = await self.async_restore_originals(
+                        roles={GOE_CHARGE_ENERGY_LIMIT_ROLE},
+                        skip_default_mode_guard=True,
+                    )
+                    if dwo_restore["failures"]:
+                        return {
+                            "status": "baseline_restore_failed",
+                            "reason": (
+                                "ECO mode is selected but the original GO-e DWO "
+                                "energy limit could not be restored."
+                            ),
+                            "restore": dwo_restore,
+                        }
+                restore = await self.async_restore_originals(roles=restore_roles)
+                if restore.get("failures"):
+                    return {
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "Could not safely leave scheduled/default charging "
+                            "because one or more captured go-e setpoints could "
+                            "not be restored."
                         ),
                         "restore": restore,
                     }
                 self._goe_baseline_restore_pending = False
             commands = (
                 *(((phase_mode_id, "0"),) if phase_mode_id else ()),
-                (lmo_id, "4"),
+                (lmo_id, GOE_LMO_ECO),
                 (fup_id, True),
                 (acp_id, True),
             )
@@ -1273,13 +1901,19 @@ class HEMSControlAdapter:
             self._schedule_pv_data(data, now)
 
         return {
-            "status": "automatic_stop" if schedule.get("mode") == "automatic_stop" else "eco",
+            "status": (
+                "automatic_stop"
+                if schedule.get("mode") == "automatic_stop"
+                else default_energy_control.get("status", "default_charge")
+                if schedule.get("mode") == "default_charge" and default_energy_control
+                else "eco"
+            ),
             "source": trip.get("source", trip.get("status")),
             "departure_at": (
                 departure.isoformat() if departure is not None else trip.get("departure_at")
             ),
             "target_soc_pct": target_soc,
-            "reason": trip.get("reason") or schedule.get("reason"),
+            "reason": schedule.get("reason") or trip.get("reason"),
             "planning_status": trip.get("status"),
             "departure_support": trip.get("departure_support", 0),
             "completed_trip_support": trip.get("completed_trip_support", 0),
@@ -1293,6 +1927,43 @@ class HEMSControlAdapter:
             "estimated_charge_hours": schedule.get("estimated_charge_hours"),
             "grid_top_up_window_hours": schedule.get("grid_top_up_window_hours"),
             "available_headroom_w": schedule.get("headroom_w"),
+            "available_current_a": schedule.get("available_current_a"),
+            "goe_session_energy_wh": (
+                default_energy_control.get("session_energy_wh")
+                if default_energy_control
+                else None
+            ),
+            "goe_energy_limit_wh": (
+                default_energy_control.get("energy_limit_wh")
+                if default_energy_control
+                else None
+            ),
+            "goe_session_energy_age_seconds": (
+                default_energy_control.get("session_energy_age_seconds")
+                if default_energy_control
+                else None
+            ),
+            "goe_energy_limit_waiting": (
+                bool(default_energy_control.get("waiting"))
+                if default_energy_control
+                else False
+            ),
+            "goe_energy_limit_reason": (
+                default_energy_control.get("reason")
+                if default_energy_control
+                else None
+            ),
+            "goe_energy_limit_user_restricted": (
+                bool(default_energy_control.get("user_limit_restricts_target"))
+                if default_energy_control
+                else False
+            ),
+            "safe_current_limit_a": schedule.get("safe_current_limit_a"),
+            "safe_grid_import_limit_w": schedule.get("safe_grid_import_limit_w"),
+            "projected_non_ev_import_w": schedule.get("projected_non_ev_import_w"),
+            "configured_grid_limit_kw": schedule.get("grid_limit_kw"),
+            "safety_margin_pct": schedule.get("safety_margin_pct"),
+            "default_fallback_blocked": schedule.get("default_fallback_blocked", False),
             "connection_age_seconds": connection_age,
             "pv_data_error": self._pv_last_error,
             "goe_pv_telemetry": dict(self._pv_data_diagnostics),
@@ -1333,11 +2004,17 @@ class HEMSControlAdapter:
         self.hass.async_create_task(self._async_pv_tick(now))
 
     async def _async_pv_tick(self, now: datetime) -> None:
-        """Feed current grid/PV/battery values to go-e ECO and Next Trip."""
+        """Feed fresh grid/PV/battery values while HEMS owns the go-e mode."""
         if not self._control_active():
             self._set_pv_data_status("disabled", "HEMS is not in Active mode.", now=now)
             return
-        if self._last_ev_action.get("status") not in {"eco", "automatic_stop"}:
+        if self._last_ev_action.get("status") not in {
+            "eco",
+            "automatic_stop",
+            "default_charge",
+            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
+        }:
             self._set_pv_data_status(
                 "waiting_for_control",
                 "The go-e control loop has not confirmed ECO or Next Trip yet.",
@@ -1586,7 +2263,13 @@ class HEMSControlAdapter:
                 exc_info=(type(fronius_result), fronius_result, fronius_result.__traceback__),
             )
             fronius_result = {"status": "error", "reason": str(fronius_result)[:250]}
-        if ev_result.get("status") in {"eco", "automatic_stop"}:
+        if ev_result.get("status") in {
+            "eco",
+            "automatic_stop",
+            "default_charge",
+            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
+        }:
             self._goe_applied_mode = ev_result["status"]
             self._goe_baseline_restore_pending = False
         self._last_ev_action = ev_result
@@ -1647,7 +2330,10 @@ class HEMSControlAdapter:
         await self.coordinator.async_request_refresh()
 
     async def async_restore_originals(
-        self, *, roles: set[str] | None = None
+        self,
+        *,
+        roles: set[str] | None = None,
+        skip_default_mode_guard: bool = False,
     ) -> dict[str, Any]:
         """Restore device baselines in dependency order through capability checks.
 
@@ -1657,12 +2343,52 @@ class HEMSControlAdapter:
         """
         restored = []
         failures = []
+        restore_roles = set(roles) if roles is not None else set(
+            self.history.control_baselines
+        )
+        default_modes = {
+            "default_charge",
+            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
+        }
+        dwo_baseline = self.history.control_baselines.get(
+            GOE_CHARGE_ENERGY_LIMIT_ROLE
+        )
+        if isinstance(dwo_baseline, dict) and dwo_baseline.get("entity_id"):
+            self._goe_energy_limit_entity_id = dwo_baseline["entity_id"]
+        default_may_be_active = (
+            self._goe_applied_mode in default_modes
+            or (
+                isinstance(dwo_baseline, dict)
+                and dwo_baseline.get("session_target_wh") is not None
+            )
+        )
+        if (
+            GOE_CHARGE_ENERGY_LIMIT_ROLE in restore_roles
+            and default_may_be_active
+            and not skip_default_mode_guard
+        ):
+            lmo_id = self._option(CONF_GOE_LOGIC_MODE_ENTITY)
+            if not await self._write_entity(lmo_id, GOE_LMO_ECO):
+                failures.append(
+                    {
+                        "role": GOE_CHARGE_ENERGY_LIMIT_ROLE,
+                        "entity_id": dwo_baseline.get("entity_id")
+                        if isinstance(dwo_baseline, dict)
+                        else None,
+                        "error": (
+                            "Could not switch the charger to ECO before releasing "
+                            "its active Default/Basic energy ceiling."
+                        ),
+                    }
+                )
+                restore_roles.discard(GOE_CHARGE_ENERGY_LIMIT_ROLE)
         baselines = sorted(
             self.history.control_baselines.items(),
             key=lambda item: BASELINE_RESTORE_PRIORITY.get(item[0], 100),
         )
         for role, baseline in baselines:
-            if roles is not None and role not in roles:
+            if role not in restore_roles:
                 continue
             if not isinstance(baseline, dict):
                 failures.append(
@@ -1682,6 +2408,19 @@ class HEMSControlAdapter:
                     raise ValueError("The stored baseline is incomplete.")
                 if domain not in {"switch", "number", "select"}:
                     raise ValueError(f"Unsupported baseline domain: {domain}.")
+                if role == GOE_CHARGE_ENERGY_LIMIT_ROLE:
+                    stored_unit = baseline.get("unit", "Wh")
+                    current_state = self.hass.states.get(entity_id)
+                    current_unit = (
+                        current_state.attributes.get("unit_of_measurement")
+                        if current_state is not None
+                        else None
+                    ) or stored_unit
+                    if stored_unit not in {"Wh", "kWh"} or current_unit not in {"Wh", "kWh"}:
+                        raise ValueError("The stored DWO baseline uses an unsupported energy unit.")
+                    if stored_unit != current_unit:
+                        value_wh = float(value) * (1000 if stored_unit == "kWh" else 1)
+                        value = value_wh / 1000 if current_unit == "kWh" else value_wh
                 if not await self._write_entity(entity_id, value):
                     raise ValueError("The original value is not currently supported by the entity.")
                 restored.append(role)
