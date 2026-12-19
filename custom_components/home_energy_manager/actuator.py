@@ -826,8 +826,17 @@ class HEMSControlAdapter:
 
     def _should_restore_goe_schedule_baseline(self, next_mode: str) -> bool:
         """Restore scheduled setpoints when leaving or recovering an uncertain Next Trip."""
-        return next_mode != "automatic_stop" and (
-            self._goe_applied_mode in {"automatic_stop", "default_charge"}
+        leaving_next_trip = (
+            self._goe_applied_mode == "automatic_stop"
+            and next_mode != "automatic_stop"
+        )
+        leaving_default_charge = (
+            self._goe_applied_mode == "default_charge"
+            and next_mode not in {"automatic_stop", "default_charge"}
+        )
+        return (
+            leaving_next_trip
+            or leaving_default_charge
             or self._goe_baseline_restore_pending
         )
 
