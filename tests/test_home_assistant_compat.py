@@ -932,6 +932,9 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
 
         # Reaching DWO does not start another tranche from the same VW snapshot.
         wh_state.state = "7000"
+        wh_state.last_reported = now + timedelta(minutes=10)
+        wh_state.last_updated = wh_state.last_reported
+        wh_state.last_changed = wh_state.last_reported
         third = await adapter._ensure_goe_default_energy_limit(
             schedule=schedule,
             now=now + timedelta(minutes=10),
@@ -943,6 +946,9 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
         adapter._write_entity.assert_awaited_once()
 
         # A genuinely newer SoC snapshot allows a new bounded energy tranche.
+        wh_state.last_reported = now + timedelta(minutes=11)
+        wh_state.last_updated = wh_state.last_reported
+        wh_state.last_changed = wh_state.last_reported
         fourth = await adapter._ensure_goe_default_energy_limit(
             schedule={"energy_wh": 3000.0},
             now=now + timedelta(minutes=11),
@@ -960,7 +966,7 @@ def test_goe_default_energy_limit_respects_existing_user_ceiling() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
         dwo_state = SimpleNamespace(
-            state="8000",
+            state="6500",
             attributes={"unit_of_measurement": "Wh", "min": 0, "max": 1_000_000, "step": 10},
             last_reported=now,
             last_updated=now,
@@ -977,7 +983,7 @@ def test_goe_default_energy_limit_respects_existing_user_ceiling() -> None:
             "goe_charge_energy_limit": {
                 "entity_id": "number.goe_dwo",
                 "domain": "number",
-                "value": 8000.0,
+                "value": 6500.0,
                 "unit": "Wh",
             }
         }
@@ -1010,8 +1016,8 @@ def test_goe_default_energy_limit_respects_existing_user_ceiling() -> None:
         )
         assert result["ok"]
         assert result["user_limit_restricts_target"]
-        assert result["energy_limit_wh"] == 8000.0
-        adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 8000.0)
+        assert result["energy_limit_wh"] == 6500.0
+        adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 6500.0)
 
     asyncio.run(exercise())
 
