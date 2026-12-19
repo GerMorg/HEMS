@@ -202,15 +202,20 @@ def _read_numeric_state(
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=UTC)
         age_seconds = max(0.0, (now - stamp).total_seconds())
+        reported_at = stamp.isoformat()
         if age_seconds > max_age_seconds:
             return value, state.attributes.get("unit_of_measurement"), age_seconds, "stale", {
                 "raw_state": raw_state,
                 "friendly_name": state.attributes.get("friendly_name"),
+                "reported_at": reported_at,
             }
+    else:
+        reported_at = None
 
     return value, state.attributes.get("unit_of_measurement"), age_seconds, "ok", {
         "raw_state": raw_state,
         "friendly_name": state.attributes.get("friendly_name"),
+        "reported_at": reported_at,
     }
 
 
@@ -758,6 +763,17 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 )
         battery_soc = normalized.get(ROLE_BATTERY_SOC)
         ev_soc = normalized.get(ROLE_EV_SOC)
+        # Keep a separately validated last-known ID.4 snapshot even when its
+        # cloud timestamp exceeds the generic sensor freshness threshold.
+        ev_soc_last_known_pct, _ = _normalise_value(
+            ROLE_EV_SOC,
+            raw.get(ROLE_EV_SOC),
+            units.get(ROLE_EV_SOC),
+            max_power_w=max_power_w,
+        )
+        ev_soc_diagnostic = diagnostics.get(ROLE_EV_SOC, {})
+        ev_soc_snapshot_at = ev_soc_diagnostic.get("reported_at")
+        ev_soc_age_seconds = ev_soc_diagnostic.get("age_seconds")
         ev_charging_w = positive_power_w(normalized.get(ROLE_EV_CHARGING_POWER), ev_sign)
         ev_connected, ev_connected_age_seconds = _read_binary_state(
             self.hass,
@@ -841,7 +857,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "total_house_load_w": house_load_w,
                     "pv_power_w": pv_power_w,
                     "ev_charging_power_w": ev_charging_w,
-                    "ev_soc_pct": ev_soc,
+                    "ev_soc_pct": ev_soc_last_known_pct,
+                    "ev_soc_updated_at": ev_soc_snapshot_at,
+                    "ev_soc_age_seconds": ev_soc_age_seconds,
                     "ev_connected": ev_connected,
                     "battery_soc_pct": battery_soc,
                     "normalization_version": 4,
@@ -1315,6 +1333,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 max(0.0, -battery_power_w) if battery_power_w is not None else None
             ),
             "ev_soc_pct": ev_soc,
+            "ev_soc_last_known_pct": ev_soc_last_known_pct,
+            "ev_soc_snapshot_at": ev_soc_snapshot_at,
+            "ev_soc_age_seconds": ev_soc_age_seconds,
             "ev_charging_power_w": ev_charging_w,
             # Keep mapped external forecasts separate from the HEMS PV model.
             "pv_forecast_today_kwh": normalized.get(ROLE_PV_FORECAST_TODAY),
