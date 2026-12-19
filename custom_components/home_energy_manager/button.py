@@ -80,33 +80,8 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
 
     @property
     def available(self) -> bool:
-        """Disable submission until both input values have been explicitly edited."""
-        now = dt_util.now()
-        departure = trip_draft_departure(self.coordinator.history, now)
-        data = self.coordinator.data or {}
-        soc_age = (data.get("sensor_age_seconds") or {}).get("ev_soc")
-        soc_fresh = (
-            data.get("ev_soc_pct") is not None
-            and soc_age is not None
-            and soc_age <= 1800
-        )
-        try:
-            configuration_ready = (
-                float(self.coordinator.options.get("ev_battery_capacity_kwh", 0) or 0) > 0
-                and float(
-                    self.coordinator.options.get("ev_consumption_kwh_per_100km", 0) or 0
-                )
-                > 0
-            )
-        except (TypeError, ValueError, OverflowError):
-            configuration_ready = False
-        return (
-            super().available
-            and trip_draft_is_ready(self.coordinator.history)
-            and departure > now
-            and soc_fresh
-            and configuration_ready
-        )
+        """Keep the action clickable so missing preconditions can be explained."""
+        return super().available
 
     async def async_press(self) -> None:
         """Call the same validated service exposed in Developer Tools."""
@@ -115,10 +90,38 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
                 "Please set both the ID.4 departure and trip distance first."
             )
 
-        departure = trip_draft_departure(self.coordinator.history, dt_util.now())
+        now = dt_util.now()
+        departure = trip_draft_departure(self.coordinator.history, now)
         distance_km = trip_draft_distance(self.coordinator.history)
-        if departure <= dt_util.now():
+        if departure <= now:
             raise HomeAssistantError("The ID.4 departure must be in the future.")
+
+        try:
+            capacity = float(
+                self.coordinator.options.get("ev_battery_capacity_kwh", 0) or 0
+            )
+            consumption = float(
+                self.coordinator.options.get("ev_consumption_kwh_per_100km", 0) or 0
+            )
+        except (TypeError, ValueError, OverflowError):
+            capacity = consumption = 0.0
+        if capacity <= 0 or consumption <= 0:
+            raise HomeAssistantError(
+                "Please configure the ID.4 usable battery capacity and consumption "
+                "under HEMS → Configure → Control before planning a trip."
+            )
+
+        data = self.coordinator.data or {}
+        soc_age = (data.get("sensor_age_seconds") or {}).get("ev_soc")
+        if (
+            data.get("ev_soc_pct") is None
+            or soc_age is None
+            or soc_age > 1800
+        ):
+            raise HomeAssistantError(
+                "The ID.4 SoC is missing or older than 30 minutes. Refresh the "
+                "vehicle data and try again."
+            )
 
         await self.hass.services.async_call(
             DOMAIN,
