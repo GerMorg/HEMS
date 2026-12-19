@@ -81,7 +81,7 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
     @property
     def available(self) -> bool:
         """Keep the action clickable so missing preconditions can be explained."""
-        return super().available
+        return True
 
     async def async_press(self) -> None:
         """Call the same validated service exposed in Developer Tools."""
