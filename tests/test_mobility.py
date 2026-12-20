@@ -182,8 +182,9 @@ def test_mobility_learner_rejects_future_soc_report_timestamp() -> None:
         samples, now=departure + timedelta(hours=9), timezone_name="UTC"
     )
     assert plan["completed_trip_support"] == 0
-    assert plan["departure_soc_support_count"] == 0
-    assert plan["completed_trips_without_departure_soc_count"] == 1
+    assert plan["departure_soc_support_count"] == 1
+    assert plan["post_reconnect_soc_report_count"] == 0
+    assert plan["pending_return_soc_count"] == 1
 
 
 def test_manual_distance_converts_to_bounded_target_soc() -> None:
