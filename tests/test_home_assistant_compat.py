@@ -57,9 +57,9 @@ from custom_components.home_energy_manager.coordinator import (
 )
 from custom_components.home_energy_manager.select import HEMSModeSelect
 from custom_components.home_energy_manager.sensor import (
-    HEMSSensor,
     RETIRED_SENSOR_KEYS,
     SENSORS,
+    HEMSSensor,
     _active_sensor_descriptions,
     _cleanup_unneeded_sensor_entities,
     _ev_control_summary,
