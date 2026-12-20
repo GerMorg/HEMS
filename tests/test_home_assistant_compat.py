@@ -136,7 +136,7 @@ def test_trip_learning_support_is_visible_when_control_is_disabled() -> None:
     sensor = SimpleNamespace(
         entity_description=SimpleNamespace(key="ev_trip_plan_status"),
         coordinator=SimpleNamespace(
-        data={
+            data={
             "entity_map": {"ev_soc": "sensor.id4_soc"},
             "control_status": {"status": "disabled"},
             "mode": "shadow",

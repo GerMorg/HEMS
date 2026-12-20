@@ -206,7 +206,9 @@ def infer_next_trip_plan(
 
     matching_drops = [
         drop for stamp, drop in trip_drops
-        if ("weekday" if _is_weekday(stamp.astimezone(zone).date()) else "weekend") == departure_group
+        if (
+            "weekday" if _is_weekday(stamp.astimezone(zone).date()) else "weekend"
+        ) == departure_group
     ]
     if len(matching_drops) < minimum_support:
         matching_drops = [drop for _, drop in trip_drops[-12:]]
