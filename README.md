@@ -215,3 +215,8 @@ insufficient range, a saved plan that still requires Active mode, and a plan
 being handled by the EV controller. Device writes remain disabled in Monitor
 and Shadow. **Active** is required for actual go-e charging control. Clearing a
 manual trip returns planning priority to the learned mobility pattern.
+
+
+## System design and control logic
+
+Module map, priorities, learning conditions, safety gates and Mermaid flow diagrams: [`docs/SYSTEM_OVERVIEW.md`](docs/SYSTEM_OVERVIEW.md).

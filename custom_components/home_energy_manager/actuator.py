@@ -1181,7 +1181,13 @@ class HEMSControlAdapter:
             }
         return plan
 
-    async def _departure_target(self, now: datetime, ev_soc: float | None) -> dict:
+    async def _departure_target(
+        self,
+        now: datetime,
+        ev_soc: float | None,
+        *,
+        learned_plan: dict | None = None,
+    ) -> dict:
         """Prefer a one-off user trip; otherwise use the learned mobility pattern."""
         manual = self.history.trip_plan
         if isinstance(manual, dict):
@@ -1283,7 +1289,7 @@ class HEMSControlAdapter:
                 if departure.tzinfo is not None and departure <= now:
                     self.history.clear_trip_plan()
 
-        learned = infer_next_trip_plan(
+        learned = learned_plan if isinstance(learned_plan, dict) else infer_next_trip_plan(
             self.history.samples,
             now=now,
             timezone_name=self.hass.config.time_zone or "UTC",
@@ -1433,7 +1439,9 @@ class HEMSControlAdapter:
         ev_power_age = sensor_ages.get("ev_charging_power")
         if ev_power_age is None or ev_power_age > 60:
             ev_power = None
-        trip = await self._departure_target(now, ev_soc)
+        trip = await self._departure_target(
+            now, ev_soc, learned_plan=data.get("mobility_learning")
+        )
         departure = (
             trip.get("departure_at")
             if isinstance(trip.get("departure_at"), datetime)

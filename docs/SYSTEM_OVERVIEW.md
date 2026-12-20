@@ -1,0 +1,285 @@
+# HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
+
+**Version:** 0.6.13  
+**Geltungsbereich:** `custom_components/home_energy_manager`
+
+Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 1. Gesamtarchitektur
+
+```mermaid
+flowchart TD
+    A["Home Assistant Entitäten<br/>Fronius · go-e · ID.4 · Wetter/Kalender"] --> B["Coordinator<br/>Mapping · Zeitstempel · Einheiten · Freshness"]
+    B --> C["Energiebilanz<br/>PV + Netzbezug − Einspeisung − Batterieladung<br/>+ Batterieentladung"]
+    B --> H["Rohhistorie<br/>5-Minuten-Samples · 45 Tage"]
+    C --> H
+    H --> L1["Lastlernen<br/>15-Minuten-Profile · 730 Tage"]
+    H --> L2["Mobilitätslernen<br/>An-/Abstecken + echte SoC-Snapshots"]
+    W["Wetter-/PV-Quellen"] --> P["PV-Prognose<br/>Wetter → Einstrahlung → PV-Leistung"]
+    L1 --> F["Lastprognose<br/>P10 / P50 / P90 · 24 h bis 7 Tage"]
+    P --> F2["PV-Prognoseprofil<br/>24 h"]
+    F --> O["Batterie-Dispatch-Optimierer<br/>96 Zeitschritte · dynamische Programmierung"]
+    F2 --> O
+    L2 --> E["EV-Abfahrtsplaner"]
+    F --> E2["PV-Überschuss-/Solar-Overflow-Planer"]
+    F2 --> E2
+    E --> R["Prioritäts- und Sicherheitsentscheidung"]
+    E2 --> R
+    O --> D["Shadow-Ergebnis<br/>keine Gerätebefehle"]
+    R --> G["Guarded Control Adapter<br/>nur Active · Baselines · Readback"]
+    G --> GOE["go-e APIv2 Entitäten<br/>ECO / Next Trip / Default + DWO"]
+    G --> FR["Fronius Entitäten<br/>Entladeleistungsbegrenzung"]
+    H --> Q["Diagnose / Datenqualität"]
+    L2 --> Q
+    G --> Q
+    O --> Q
+```
+
+Der Coordinator normalisiert Eingaben. Die reinen Kernmodule unter `hem_core/` berechnen Lern- und Planungsergebnisse ohne HA-Geräteschreibzugriffe. Der `HEMSControlAdapter` ist die einzige HEMS-Schicht, die die freigegebenen GO-e-/Fronius-Entitäten schreibt.
+
+## 2. Modulverzeichnis
+
+| Modul | Aufgabe | Ergebnis / Schreibrecht |
+|---|---|---|
+| `coordinator.py` | Datenaufnahme, Normalisierung, Aggregation und Orchestrierung | Gemeinsamer Snapshot; kein Geräteprotokoll |
+| `discovery.py` | Vorschläge zur Sensorzuordnung | Vorschläge; automatische Zuordnung nur nach Opt-in |
+| `history.py` | Persistenz von Rohsamples, Netzintervallen, PV-Verifikation und Lastprofilen | HA Store; kein Aktor |
+| `hem_core/energy.py` | Einheiten, Energiebilanz, Peak-/Energie-Helfer | Reine Berechnungen |
+| `hem_core/learning.py` | Kalender-/Saison-bewusste Lastprognose | P10/P50/P90 über bis zu 672 Slots |
+| `hem_core/mobility.py` | Fahrtmuster, Abfahrtszeit, SoC-Verbrauch und manuelles Ziel | Mobilitätsplan und Evidenzzähler; read-only |
+| `forecast_provider.py` | PV-Wetterquellen, Cache und Abrufzeit | Wetterprofil und Quellenstatus |
+| `hem_core/solar.py` | PV-Physikmodell | AC-PV-Leistungsprognose |
+| `hem_core/forecast_metrics.py` | Nachträgliche Prognoseprüfung | MAE/RMSE/Bias/WAPE; diagnostisch |
+| `hem_core/control.py` | EV-Ladeplan, Solar-Overflow und Batterie-Entladeempfehlung | Begrenzte Sollwertentscheidung |
+| `hem_core/dispatch.py` | 24-h-Batterie-Kostenoptimierung | Shadow-Zeitplan; keine Gerätebefehle |
+| `actuator.py` | GO-e-/Fronius-Schreiben und Wiederherstellung | Einziger HEMS-Geräteschreiber |
+| `sensor.py` | Messwerte und aggregierte Diagnose | HA-Sensoren; keine Gerätebefehle |
+
+## 3. Betriebsmodi und Schreibrechte
+
+```mermaid
+flowchart TD
+    A["Coordinator-Update"] --> B{"Betriebsmodus?"}
+    B -->|"Monitor"| C["Messen · Historie · Lernen"]
+    B -->|"Shadow"| D["Messen · Lernen · Prognosen · Optimierung"]
+    B -->|"Active"| E["Control Adapter"]
+    C --> F["Keine Gerätebefehle"]
+    D --> F
+    E --> G{"Offene Baseline-Wiederherstellung?"}
+    G -->|"Ja"| H["Wiederherstellung versuchen"]
+    H --> I{"Alle Baselines bestätigt?"}
+    I -->|"Nein"| J["Active-Steuerung blockieren"]
+    I -->|"Ja"| K["EV-Regelkreis"]
+    G -->|"Nein"| K
+    K --> L["Fronius-Regelkreis<br/>mit bestätigtem EV-Ergebnis"]
+    L --> M["Schreiben nur mit Mapping,<br/>frischen Daten, Bereichsprüfung,<br/>Baseline und Readback"]
+```
+
+- **Monitor:** Messung und Lernen.
+- **Shadow:** zusätzlich nicht bindende Optimierungen; keine Geräteschreibvorgänge.
+- **Active:** explizite Freigabe. Bei fehlerhafter oder nicht wiederherstellbarer Baseline wird die Steuerung blockiert.
+- Das Fronius-Modul erhält das EV-Ergebnis im selben Coordinator-Zyklus.
+- Jeder kontrollierte Sollwert benötigt eine gespeicherte Original-Baseline. Beim Verlassen von Active, bei Moduswechseln und beim Entladen werden Baselines wiederhergestellt, soweit die Geräte erreichbar sind.
+
+## 4. Messdaten, Historie und Zeitstempel
+
+```mermaid
+flowchart TD
+    A["HA State"] --> B{"Verfügbar und parsebar?"}
+    B -->|"Nein"| X["null + Diagnosegrund"]
+    B -->|"Ja"| C["Quellzeitstempel und Alter bestimmen"]
+    C --> D{"Freshness-Grenze<br/>für Messrolle erfüllt?"}
+    D -->|"Nein"| Y["Wert für Live-Berechnung sperren<br/>Diagnose: stale"]
+    D -->|"Ja"| E["Einheit / Vorzeichen / Plausibilität"]
+    E --> F{"Normalisierung gültig?"}
+    F -->|"Nein"| X
+    F -->|"Ja"| G["Coordinator-Snapshot"]
+    G --> H["5-Minuten-Rohsample"]
+    H --> I["45-Tage-Rohhistorie"]
+    H --> J["15-Minuten-Lastprofil"]
+    J --> K["730-Tage-Profilhistorie"]
+```
+
+- Ungültige oder stale Messwerte werden nicht stillschweigend zu null Watt.
+- PV-Leistung bezeichnet Generatorleistung, nicht den gesamten Hybrid-Wechselrichter-AC-Ausgang.
+- Hausverbrauch: `PV + Netzbezug − Netzeinspeisung − Batterieladung + Batterieentladung`. Batteriefluss wird nur durch eine frische Messung oder einen ausdrücklich bestätigten Fronius-Standby-Zustand aufgelöst.
+- Die EV-Verbindungsentität wird für **historische Lernlabels** als zuletzt bekannter `on`-/`off`-Zustand verwendet. Ihr Alter wird mitprotokolliert. Das beeinflusst keine Live-Steuerfreigabe: `actuator.py` prüft die Verbindung weiterhin mit maximal 120 Sekunden Alter.
+- Lastprofile werden in UTC-15-Minuten-Buckets gesammelt und für lokale Prognosen in die HA-Zeitzone konvertiert. Tagesaggregation berücksichtigt 23-/24-/25-Stunden-Tage.
+
+## 5. Mobilitätslernen – ID.4
+
+```mermaid
+flowchart TD
+    A["Historische 5-Minuten-Samples"] --> B["Samples nach timestamp sortieren"]
+    B --> C["Letzten validen SoC-Snapshot merken"]
+    C --> D{"Übergang verbunden → getrennt?"}
+    D -->|"Ja"| E["Abfahrtszeit + letzten SoC<br/>vor Abstecken sichern<br/>max. 24 h alt"]
+    D -->|"Nein"| F{"Übergang getrennt → verbunden?"}
+    E --> F
+    F -->|"Ja, innerhalb 3 Tage"| G["Reconnect-Zeit merken"]
+    F -->|"Nein / zu spät"| C
+    G --> H{"Neuer SoC-Report<br/>mit report_at ≥ reconnect?"}
+    H -->|"Nein"| I["Fahrt bleibt offen<br/>pending_return_soc_count"]
+    I --> H
+    H -->|"Ja"| J["SoC-Differenz berechnen"]
+    J --> K{"Drop plausibel?<br/>1 bis 80 Prozentpunkte"}
+    K -->|"Ja"| L["Completed trip +1"]
+    K -->|"Nein"| M["Verwerfen + Diagnosezähler"]
+    L --> N{"3 abgeschlossene Fahrten<br/>+ 3 passende Abfahrten?"}
+    M --> N
+    N -->|"Nein"| O["warming_up<br/>Support anzeigen"]
+    N -->|"Ja"| P["Median-Verbrauch + Puffer<br/>als gelernter Zielwert"]
+```
+
+### 5.1 Lernbedingungen
+
+1. **Abfahrt:** Wechsel des GO-e-Verbindungszustands `on → off`. Verwendet wird der letzte valide ID.4-SoC-Snapshot vor dem Abstecken, höchstens 24 Stunden alt.
+2. **Rückkehr:** Wechsel `off → on` innerhalb von drei Tagen. Ein vor der Fahrt gecachter SoC-Wert zählt nicht.
+3. **Fahrtabschluss:** Erst ein valider, zeitgestempelter SoC-Report mit `reported_at >= reconnect_at` kann die Fahrt schließen. Die SoC-Abnahme muss zwischen 1 und 80 Prozentpunkten liegen.
+4. **Lernfreigabe:** Mindestens drei passende Abfahrten und drei abgeschlossene Fahrten. Bis dahin bleibt der Status `warming_up`; einzelne Fahrten werden trotzdem gezählt.
+5. **Supportdefinition:** `completed_trip_support` ist die Gesamtzahl abgeschlossener Fahrten. `matching_completed_trip_support` ist der Support für die erkannte Wochentags-/Wochenendgruppe.
+6. **Modusunabhängigkeit:** Mobilitätsauswertung und Diagnose laufen in Monitor, Shadow und Active. Nur die eigentliche Gerätesteuerung ist auf Active beschränkt.
+
+### 5.2 Diagnose am Sensor „ID.4-Fahrtplanung“
+
+Ausgegeben werden Lernstatus und Grund, Sampleanzahl, Abfahrts-/Reconnect-Übergänge, Abfahrten mit SoC, fehlende Abfahrts-SoC-Werte, neue Rückkehr-SoC-Reports, offene Rückkehrmessungen sowie verworfene SoC-Differenzen. So lässt sich erkennen, ob die Kette am Verbindungszustand oder am verzögerten VW-SoC-Report wartet.
+
+## 6. Lastlernen und Prognose
+
+```mermaid
+flowchart TD
+    A["Valide Hauslast-Samples"] --> B["UTC 15-Minuten-Profile"]
+    B --> C["HA lokale Kalenderklassifikation"]
+    C --> D["Pro Prognoseslot passende Historie suchen"]
+    D --> E["Gleiche Tagesklasse + Saison bevorzugen"]
+    E --> F["Fallback: Tagesklasse / Arbeitstagklasse / Wochentag"]
+    F --> G["Fallback: Slot aller Tage / global"]
+    G --> H["Recency-Gewichtung<br/>Saison: 120 d · breit: 45 d"]
+    H --> I["P10 / P50 / P90 + Support + Konfidenz"]
+    I --> J["24 h / 72 h / 7 Tage"]
+```
+
+Lastprofile und Basislast (ohne EV, falls konfiguriert) werden getrennt geführt. Tagesklassen berücksichtigen österreichische Feiertage, Bundesland, Schulferien/unterrichtsfreie Tage, Wochenenden, Brückentage und einen optionalen HA-Kalender. P10/P50/P90 sind empirische Quantile, keine statistisch kalibrierten Sicherheitsgarantien.
+
+## 7. PV-Prognose und Verifikation
+
+```mermaid
+flowchart TD
+    A["Wetterquelle Helios / GeoSphere"] --> B["Cache + Quellenalter prüfen"]
+    B --> C["GHI + Temperatur + Zeit"]
+    C --> D["Sonnenposition / Einstrahlung auf Dachfläche"]
+    D --> E["Zelltemperatur / Modulverluste"]
+    E --> F["PV-DC-Leistung → AC-Verluste / Inverterlimit"]
+    F --> G["Stundenprofil / P10-P50-P90"]
+    G --> H["Mit realen PV-Samples vergleichen"]
+    H --> I["MAE · RMSE · Bias · WAPE"]
+```
+
+Die PV-Prognose wird asynchron aktualisiert und darf den 15-Sekunden-Messzyklus nicht blockieren. Forecast-Metriken sind Diagnose-/Kalibrierungsgrundlage; automatische Residualkalibrierung ist noch nicht aktiv.
+
+## 8. EV-Ladeentscheidung und Prioritäten
+
+```mermaid
+flowchart TD
+    A["EV verbunden<br/>und Steuersignale frisch?"] --> B{"Manuelle Sonderfahrt?"}
+    B -->|"Ja"| C["Manuelle Fahrt hat höchste<br/>EV-Planungspriorität"]
+    B -->|"Nein"| D{"Gelernte Mobilitätsplanung?"}
+    D -->|"Ja"| E["Gelernte Abfahrt + SoC-Ziel"]
+    D -->|"Nein"| F{"Solar-Overflow-Prognose?"}
+    E --> G["Ladefenster / Energiebedarf"]
+    F -->|"Ja"| H["PV-Überschuss vorziehen<br/>oberhalb Batterie-Reserve"]
+    F -->|"Nein"| I["ECO / PV-Überschuss"]
+    H --> I
+    C --> J{"Manuelles Ladefenster<br/>erreicht?"}
+    J -->|"Nein"| I
+    J -->|"Ja"| K["Default/Basic + maximal<br/>verifizierter Wallbox-Strom"]
+    G --> L{"Genug Zeit + Netzheadroom?"}
+    L -->|"Ja"| M["Next Trip / Automatic Stop"]
+    L -->|"Nein"| N["Überwachtes Default nur<br/>mit DWO/WH-Schutz"]
+    I --> O["go-e ECO / PV-only"]
+    K --> P["DWO + WH Session Counter"]
+    N --> Q["DWO + WH Session Counter"]
+```
+
+### 8.1 Prioritätsreihenfolge
+
+1. **Harte Sicherheitsgrenzen:** Live-Wallbox-/Adaptergrenzen, Phasenkonfiguration, gültige Steuersignale, GO-e DWO-/WH-Schutz, Fronius-Reserve und Baseline-Wiederherstellung.
+2. **Manuelle Abfahrt:** höchste EV-Planungspriorität. Vor dem berechneten Startfenster bleibt HEMS in ECO, damit PV-Ladung genutzt wird. Im Fenster darf der konfigurierte HEMS-Netzbezugs-Zielwert übersteuert werden; elektrische Anschluss- und Sicherungsgrenzen bleiben unangetastet.
+3. **Gelernte Mobilitätsplanung:** Median-Abfahrtszeit und Median-SoC-Abnahme erst nach ausreichendem Support. Netzbewusst und nachrangig gegenüber einer manuellen Fahrt.
+4. **Solar-Overflow:** Nur bei prognostiziertem Überschuss nach Hauslast/Batterieladung; Batterie-Reserve/Schutzgrenze bleibt erhalten.
+5. **ECO:** Grundzustand, wenn kein gültiger Abfahrtsplan oder notwendiger Daten-/Steuerpfad vorliegt.
+
+### 8.2 Manual Priority und Wallbox-Schutz
+
+- Der manuelle Priority Override ignoriert im Zeitfenster nur den konfigurierten HEMS-Netzbezugs-Zielwert.
+- Maximalstrom wird aus dynamischen go-e NumberEntity-Grenzen gelesen; ein erkannter 16-A-Adapter begrenzt auf 16 A.
+- Wenn Phasenumschaltung bestätigt ist, wird im manuellen Priority-Fenster dreiphasig geladen; ohne sie gilt die konfigurierte Phasenzahl.
+- Wenn ID.4-SoC älter als 15 Minuten ist, wird die erste Default/Basic-Energietranche auf 5 kWh beschränkt. Weitere Tranchen setzen eine neuere VW-SoC-Meldung und eine erreichte GO-e-Energiekappe voraus.
+- DWO ist eine absolute Sitzungskappe gegen den GO-e-WH-Zähler seit dem Anstecken. GO-e-WH muss aktuell sein (maximal 120 Sekunden). Ohne DWO oder WH wird Default/Basic-Fallback blockiert.
+- Bis zu 24 Stunden alter SoC darf für Fahrtplanung / erste konservative Energietranche verwendet werden. Die 15-Minuten-Schwelle steuert die Größe der ersten Tranche und die Möglichkeit, später zu erweitern.
+
+## 9. Batterie- und Kostenoptimierung
+
+```mermaid
+flowchart TD
+    A["Opt-in: 24-h Shadow Economics"] --> B{"Modus Shadow oder Active?"}
+    B -->|"Nein"| X["Keine Berechnung"]
+    B -->|"Ja"| C["SoC ≤ 15 min<br/>Lastsample ≤ 1 h<br/>PV-Forecast ≤ 6 h"]
+    C --> D{"96 Last- und 96 PV-Slots<br/>chronologisch und ausgerichtet?"}
+    D -->|"Nein"| Y["Kein Plan + Fehlerstatus"]
+    D -->|"Ja"| E{"Konfidenz je Lastslot<br/>mindestens 40 %?"}
+    E -->|"Nein"| Z["warming_up"]
+    E -->|"Ja"| F["DP über Batterie-Energiezustände"]
+    F --> G["Leistung, Wirkungsgrad, Reserve,<br/>Verschleiß und End-SoC"]
+    G --> H["Kostenvergleich mit<br/>No-Battery-Baseline"]
+    H --> I["24-h Shadow-Zeitplan<br/>keine Geräteschreibvorgänge"]
+```
+
+Der Dispatch arbeitet mit 96 Viertelstunden-Slots und dynamischer Programmierung auf diskretisierten Energiezuständen. Er verlangt frische Batterie-SoC-, Last- und PV-Daten sowie ausreichende Lastprognose-Konfidenz. Der End-SoC darf nicht unter Start-SoC liegen; Reserve, maximale Lade-/Entladeleistung, Wirkungsgrad und Durchsatz-Verschleißkosten gehen ein.
+
+Import-/Exportpreise sind im aktuellen Modell über 24 Stunden konstant. Monatliche Leistungspreise, Steuer-/Abgabenstufen und dynamische Tarife sind nicht vollständig modelliert. Der Optimierer berechnet einen Schattenfahrplan. Er schreibt keine Fronius-Sollwerte. Die getrennte Fronius-Schutzsteuerung begrenzt ausschließlich Entladeleistung und ist kein Ausführer des DP-Fahrplans.
+
+## 10. Fronius-Batterie-Steuerpfad
+
+```mermaid
+flowchart TD
+    A["EV-Ergebnis aus demselben Zyklus"] --> B{"Manuelle Fahrtpriorität<br/>und Default/Basic aktiv?"}
+    B -->|"Ja"| C{"Batterie-SoC frisch<br/>über max(Reserve, Protect)?"}
+    C -->|"Ja"| D["Entladefreigabe 100 %<br/>Baseline sichern"]
+    C -->|"Nein"| E["Keine erzwungene Entladung;<br/>native Reserve maßgeblich"]
+    B -->|"Nein"| F{"Grid-Projektion, PV- und<br/>Lastprognose aktuell?"}
+    F -->|"Nein"| G["Fronius-Baseline wiederherstellen"]
+    F -->|"Ja"| H["Peak- / Forecast-Defizit-Logik"]
+    H --> I{"Peak nahe Netzlimit?"}
+    I -->|"Ja"| J["Entladegrenze 100 %"]
+    I -->|"Nein"| K{"PV-Defizit + SoC<br/>unter Schutz-Schwelle?"}
+    K -->|"Ja"| L["Konfigurierte Saver-Grenze"]
+    K -->|"Nein"| J
+```
+
+Manuelle EV-Priorität kann die Fronius-Entladeleistungsbegrenzung vorübergehend auf 100 % freigeben, aber nur oberhalb der höheren Grenze aus HEMS-Batteriereserve und Batterie-Schutz-SoC. Sie schaltet keine Backup-Funktion um und ändert weder native Batterie-Minimum-SoC- noch Netzladeparameter.
+
+## 11. Auditbefunde in Version 0.6.13
+
+| Befund | Auswirkung | Umsetzung |
+|---|---|---|
+| Mobilitätsauswertung lief bislang nur im Active-Steuerpfad | Monitor/Shadow konnten trotz vorhandener Evidenz `completed_trip_support = 0` anzeigen | Lern-Auswertung in den Coordinator verlagert; Support unabhängig von Geräteschreibrechten |
+| Historische Verbindung wurde mit 120-s-Live-Freshness gelesen, Lernsample entsteht aber nur alle 300 s und ein stabiler Binary-State kann viel länger unverändert bleiben | An-/Absteckzustände konnten als `None` gespeichert werden; Übergänge gingen verloren | Historische Samples übernehmen den zuletzt gemeldeten on/off-Zustand und speichern das Alter; Live-Steuerung bleibt streng bei 120 s |
+| Mobilitätsdiagnose zeigte zu wenig Gründe für fehlende Fahrtabschlüsse | Nicht erkennbar, ob Rückkehr-SoC aussteht oder Start-SoC bzw. Differenz ungültig war | Zähler für Übergänge, SoC-Evidenz, wartende Rückkehrmessung und verworfene Differenzen |
+| Lernfenster war mit 56 Tagen länger als die 45-Tage-Rohhistorie | irreführende Retention-Angabe | Mobilitäts-Lernfenster auf 45 Tage angeglichen |
+| Architekturtext nannte für manuelle Planung teils noch 30 Minuten | Widerspruch zur implementierten 24-h-Planungsregel | Architektur-Dokument aktualisiert |
+
+## 12. Nicht durch Softwaretests nachgewiesene Punkte
+
+Vor produktiver Active-Nutzung muss die konkrete Anlage praktisch geprüft werden:
+- ID.4: echte SoC-Aktualisierung nach dem Wiederanstecken; keine wiederholte Auswertung eines alten Cachewerts.
+- go-e: DWO ist eine absolute Wh-Sitzungskappe; WH startet pro Anstecken wie erwartet und bleibt aktuell.
+- go-e: dynamische Stromgrenzen, 16-A-Adaptererkennung und tatsächlicher Phasenwechsel entsprechen dem von HA gemeldeten Zustand.
+- Fronius: automatische Rückstellung/Wächterfunktion und Entladefreigabe funktionieren real; Schutz-/Backup-Reserve bleibt wirksam.
+- Leistungsfluss: PV, Batterie, Netzbezug und EV-Ladung werden gegen unabhängige Messwerte plausibilisiert.
+
+**CI-grün bedeutet Softwaretests bestanden; es bedeutet nicht Hardware-in-the-Loop validiert.**
+
+## 13. Relevante Quellmodule
+
+`coordinator.py` · `history.py` · `actuator.py` · `sensor.py` · `hem_core/mobility.py` · `hem_core/learning.py` · `hem_core/control.py` · `hem_core/dispatch.py` · `hem_core/solar.py` · `hem_core/forecast_metrics.py` · `hem_core/calendar_features.py`

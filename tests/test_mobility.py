@@ -123,6 +123,70 @@ def test_mobility_learner_ignores_cached_legacy_soc_after_reconnect() -> None:
     assert plan["completed_trip_support"] == 0
 
 
+def test_mobility_learner_counts_one_completed_trip_before_learning_threshold() -> None:
+    departure = datetime(2026, 12, 19, 7, 0, tzinfo=UTC)
+    samples = [
+        {"timestamp": departure.isoformat(), "ev_connected": True, "ev_soc_pct": 82,
+         "ev_soc_updated_at": departure.isoformat()},
+        {"timestamp": (departure + timedelta(minutes=5)).isoformat(), "ev_connected": False,
+         "ev_soc_pct": 82, "ev_soc_updated_at": departure.isoformat()},
+        {"timestamp": (departure + timedelta(hours=8)).isoformat(), "ev_connected": True,
+         "ev_soc_pct": 66, "ev_soc_updated_at": (departure + timedelta(hours=8)).isoformat()},
+    ]
+    plan = infer_next_trip_plan(
+        samples, now=departure + timedelta(hours=9), timezone_name="UTC"
+    )
+    assert plan["status"] == "warming_up"
+    assert plan["departure_support"] == 1
+    assert plan["completed_trip_support"] == 1
+    assert plan["departure_soc_support_count"] == 1
+    assert plan["reconnect_transition_count"] == 1
+    assert plan["post_reconnect_soc_report_count"] == 1
+    assert plan["pending_return_soc_count"] == 0
+
+
+def test_mobility_learner_exposes_pending_return_when_soc_is_still_cached() -> None:
+    departure = datetime(2026, 12, 19, 7, 0, tzinfo=UTC)
+    reconnect = departure + timedelta(hours=8)
+    samples = [
+        {"timestamp": departure.isoformat(), "ev_connected": True, "ev_soc_pct": 82,
+         "ev_soc_updated_at": departure.isoformat()},
+        {"timestamp": (departure + timedelta(minutes=5)).isoformat(), "ev_connected": False,
+         "ev_soc_pct": 82, "ev_soc_updated_at": departure.isoformat()},
+        {"timestamp": reconnect.isoformat(), "ev_connected": True, "ev_soc_pct": 82,
+         "ev_soc_updated_at": departure.isoformat()},
+        {"timestamp": (reconnect + timedelta(minutes=5)).isoformat(), "ev_connected": True,
+         "ev_soc_pct": 82, "ev_soc_updated_at": departure.isoformat()},
+    ]
+    plan = infer_next_trip_plan(
+        samples, now=reconnect + timedelta(hours=1), timezone_name="UTC"
+    )
+    assert plan["completed_trip_support"] == 0
+    assert plan["reconnect_transition_count"] == 1
+    assert plan["post_reconnect_soc_report_count"] == 0
+    assert plan["pending_return_soc_count"] == 1
+
+
+def test_mobility_learner_rejects_future_soc_report_timestamp() -> None:
+    departure = datetime(2026, 12, 19, 7, 0, tzinfo=UTC)
+    samples = [
+        {"timestamp": departure.isoformat(), "ev_connected": True, "ev_soc_pct": 82,
+         "ev_soc_updated_at": (departure + timedelta(minutes=5)).isoformat()},
+        {"timestamp": (departure + timedelta(minutes=5)).isoformat(), "ev_connected": False,
+         "ev_soc_pct": 82, "ev_soc_updated_at": (departure + timedelta(minutes=5)).isoformat()},
+        {"timestamp": (departure + timedelta(hours=8)).isoformat(), "ev_connected": True,
+         "ev_soc_pct": 66,
+         "ev_soc_updated_at": (departure + timedelta(hours=8, minutes=5)).isoformat()},
+    ]
+    plan = infer_next_trip_plan(
+        samples, now=departure + timedelta(hours=9), timezone_name="UTC"
+    )
+    assert plan["completed_trip_support"] == 0
+    assert plan["departure_soc_support_count"] == 1
+    assert plan["post_reconnect_soc_report_count"] == 0
+    assert plan["pending_return_soc_count"] == 1
+
+
 def test_manual_distance_converts_to_bounded_target_soc() -> None:
     target = manual_trip_target_soc(
         current_soc_pct=10,
