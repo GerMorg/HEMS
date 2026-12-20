@@ -51,6 +51,7 @@ from custom_components.home_energy_manager.coordinator import (
     _latest_total_load_sample_age_seconds,
     _max_age_for_role,
     _normalise_value,
+    _read_binary_state,
     _read_numeric_state,
     _resolve_battery_power,
 )
@@ -60,6 +61,7 @@ from custom_components.home_energy_manager.sensor import (
     SENSORS,
     _active_sensor_descriptions,
     _cleanup_unneeded_sensor_entities,
+    HEMSSensor,
     _ev_control_summary,
 )
 
@@ -109,6 +111,55 @@ def test_all_home_assistant_modules_import() -> None:
             f"custom_components.home_energy_manager.hem_core.{module}"
         )
         assert Path(imported.__file__).is_relative_to(INTEGRATION)
+
+
+def test_historical_ev_connection_state_is_retained_without_relaxing_live_freshness() -> None:
+    now = datetime.now(UTC)
+    changed_at = now - timedelta(hours=6)
+    state = SimpleNamespace(
+        state="off", last_reported=changed_at, last_updated=changed_at, last_changed=changed_at
+    )
+    hass = SimpleNamespace(
+        states=SimpleNamespace(
+            get=lambda entity_id: state if entity_id == "binary_sensor.ev_connected" else None
+        )
+    )
+    assert _read_binary_state(
+        hass, "binary_sensor.ev_connected", now, max_age_seconds=None
+    ) == (False, 21_600.0)
+    assert _read_binary_state(
+        hass, "binary_sensor.ev_connected", now, max_age_seconds=120
+    ) == (None, 21_600.0)
+
+
+def test_trip_learning_support_is_visible_when_control_is_disabled() -> None:
+    sensor = object.__new__(HEMSSensor)
+    sensor.entity_description = SimpleNamespace(key="ev_trip_plan_status")
+    sensor.coordinator = SimpleNamespace(
+        data={
+            "entity_map": {"ev_soc": "sensor.id4_soc"},
+            "control_status": {"status": "disabled"},
+            "mode": "shadow",
+            "mobility_learning": {
+                "status": "warming_up",
+                "reason": "Need more completed journeys.",
+                "departure_support": 2,
+                "completed_trip_support": 1,
+                "minimum_support": 3,
+                "connection_sample_count": 80,
+                "reconnect_transition_count": 1,
+                "post_reconnect_soc_report_count": 1,
+                "pending_return_soc_count": 0,
+            },
+        },
+        history=SimpleNamespace(trip_plan=None, trip_draft=None),
+        options={},
+    )
+    attributes = sensor.extra_state_attributes
+    assert attributes["completed_trip_support"] == 1
+    assert attributes["departure_support"] == 2
+    assert attributes["mobility_learning_status"] == "warming_up"
+    assert attributes["reconnect_transition_count"] == 1
 
 
 def test_upgrade_removes_only_the_retired_combined_trip_datetime_entity(

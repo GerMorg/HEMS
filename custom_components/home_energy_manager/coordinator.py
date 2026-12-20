@@ -88,6 +88,7 @@ from .hem_core.energy import (
     to_watts,
 )
 from .hem_core.learning import aggregate_load_forecast, predict_quarter_hour_load
+from .hem_core.mobility import infer_next_trip_plan
 from .history import EnergyHistory
 
 _LOGGER = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ def _read_binary_state(
     hass: HomeAssistant,
     entity_id: str | None,
     now: datetime,
-    max_age_seconds: int = 120,
+    max_age_seconds: int | None = 120,
 ) -> tuple[bool | None, float | None]:
     """Read a fresh on/off state without interpreting unknown as off."""
     if not entity_id:
@@ -122,7 +123,7 @@ def _read_binary_state(
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=UTC)
     age = max(0.0, (now - stamp).total_seconds())
-    if age > max_age_seconds:
+    if max_age_seconds is not None and age > max_age_seconds:
         return None, age
     return state.state == "on", age
 
@@ -351,6 +352,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
+        self._mobility_learning_cache: dict | None = None
+        self._last_mobility_learning_calculation = 0.0
         self._load_forecast_cache: list[dict] | None = None
         self._total_load_forecast_cache: list[dict] | None = None
         self._last_load_forecast_calculation = 0.0
@@ -410,6 +413,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             self._load_forecast_cache = None
             self._total_load_forecast_cache = None
             self._last_load_forecast_calculation = 0.0
+            self._mobility_learning_cache = None
+            self._last_mobility_learning_calculation = 0.0
             self._holiday_calendar_generation += 1
             if self._holiday_calendar_task is not None and not self._holiday_calendar_task.done():
                 self._holiday_calendar_task.cancel()
@@ -775,10 +780,13 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         ev_soc_snapshot_at = ev_soc_diagnostic.get("reported_at")
         ev_soc_age_seconds = ev_soc_diagnostic.get("age_seconds")
         ev_charging_w = positive_power_w(normalized.get(ROLE_EV_CHARGING_POWER), ev_sign)
+        # Historical learning retains the last on/off value; live control uses
+        # actuator._boolean_state with its separate strict 120-second limit.
         ev_connected, ev_connected_age_seconds = _read_binary_state(
             self.hass,
             self.options.get("ev_connected_entity"),
             now,
+            max_age_seconds=None,
         )
         pv_power_w = normalized.get(ROLE_PV_POWER)
 
@@ -849,6 +857,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if grid_power_signed_w is not None and grid_status == "ok":
             self.history.record_grid_sample(now, grid_power_signed_w)
 
+        learning_sample_added = False
         if now.timestamp() - self._last_learning_sample >= LEARNING_SAMPLE_SECONDS:
             self.history.add_learning_sample(
                 {
@@ -861,11 +870,28 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "ev_soc_updated_at": ev_soc_snapshot_at,
                     "ev_soc_age_seconds": ev_soc_age_seconds,
                     "ev_connected": ev_connected,
+                    "ev_connected_age_seconds": ev_connected_age_seconds,
                     "battery_soc_pct": battery_soc,
                     "normalization_version": 4,
                 }
             )
             self._last_learning_sample = now.timestamp()
+            learning_sample_added = True
+
+        # Calculate mobility evidence independently of Monitor/Shadow/Active.
+        if (
+            self._mobility_learning_cache is None
+            or learning_sample_added
+            or now.timestamp() - self._last_mobility_learning_calculation
+            >= LEARNING_SAMPLE_SECONDS
+        ):
+            self._mobility_learning_cache = infer_next_trip_plan(
+                self.history.samples,
+                now=now,
+                timezone_name=self.hass.config.time_zone or "UTC",
+                buffer_pct=float(self.options.get("ev_target_soc_buffer_pct", 5.0)),
+            )
+            self._last_mobility_learning_calculation = now.timestamp()
 
         timezone_name = self.hass.config.time_zone or "UTC"
         try:
@@ -1336,6 +1362,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "ev_soc_last_known_pct": ev_soc_last_known_pct,
             "ev_soc_snapshot_at": ev_soc_snapshot_at,
             "ev_soc_age_seconds": ev_soc_age_seconds,
+            "ev_connected_state_age_seconds": ev_connected_age_seconds,
+            "mobility_learning": dict(self._mobility_learning_cache or {}),
             "ev_charging_power_w": ev_charging_w,
             # Keep mapped external forecasts separate from the HEMS PV model.
             "pv_forecast_today_kwh": normalized.get(ROLE_PV_FORECAST_TODAY),
