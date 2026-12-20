@@ -238,6 +238,7 @@ def infer_next_trip_plan(
         **diagnostics,
     }
 
+
 def manual_trip_target_soc(
     *,
     current_soc_pct: float,

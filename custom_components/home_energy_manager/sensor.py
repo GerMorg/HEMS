@@ -608,8 +608,12 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "vehicle_soc_pct": data.get("ev_soc_pct"),
                 "vehicle_soc_last_known_pct": data.get("ev_soc_last_known_pct"),
                 "vehicle_soc_snapshot_at": data.get("ev_soc_snapshot_at"),
-                "vehicle_soc_age_seconds": data.get("ev_soc_age_seconds", sensor_ages.get("ev_soc")),
-                "vehicle_connection_state_age_seconds": data.get("ev_connected_state_age_seconds"),
+                "vehicle_soc_age_seconds": data.get(
+                    "ev_soc_age_seconds", sensor_ages.get("ev_soc")
+                ),
+                "vehicle_connection_state_age_seconds": data.get(
+                    "ev_connected_state_age_seconds"
+                ),
                 "draft_departure_at": draft.get("departure_at"),
                 "draft_distance_km": draft.get("distance_km"),
                 "draft_date_confirmed": bool(draft.get("date_confirmed")),
@@ -621,9 +625,15 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 ),
                 "mobility_learning_status": mobility.get("status"),
                 "mobility_learning_reason": mobility.get("reason"),
-                "departure_support": mobility.get("departure_support", ev_control.get("departure_support")),
-                "completed_trip_support": mobility.get("completed_trip_support", ev_control.get("completed_trip_support")),
-                "minimum_trip_support": mobility.get("minimum_support", ev_control.get("minimum_trip_support", 3)),
+                "departure_support": mobility.get(
+                    "departure_support", ev_control.get("departure_support")
+                ),
+                "completed_trip_support": mobility.get(
+                    "completed_trip_support", ev_control.get("completed_trip_support")
+                ),
+                "minimum_trip_support": mobility.get(
+                    "minimum_support", ev_control.get("minimum_trip_support", 3)
+                ),
                 "connection_sample_count": mobility.get("connection_sample_count"),
                 "departure_transition_count": mobility.get("departure_transition_count"),
                 "departure_soc_support_count": mobility.get("departure_soc_support_count"),
@@ -631,7 +641,9 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "reconnect_transition_count": mobility.get("reconnect_transition_count"),
                 "post_reconnect_soc_report_count": mobility.get("post_reconnect_soc_report_count"),
                 "pending_return_soc_count": mobility.get("pending_return_soc_count"),
-                "completed_trips_without_departure_soc_count": mobility.get("completed_trips_without_departure_soc_count"),
+                "completed_trips_without_departure_soc_count": mobility.get(
+                    "completed_trips_without_departure_soc_count"
+                ),
                 "rejected_trip_soc_changes_count": mobility.get("rejected_trip_soc_changes_count"),
                 "matching_completed_trip_support": mobility.get("matching_completed_trip_support"),
             }

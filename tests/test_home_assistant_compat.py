@@ -57,11 +57,11 @@ from custom_components.home_energy_manager.coordinator import (
 )
 from custom_components.home_energy_manager.select import HEMSModeSelect
 from custom_components.home_energy_manager.sensor import (
+    HEMSSensor,
     RETIRED_SENSOR_KEYS,
     SENSORS,
     _active_sensor_descriptions,
     _cleanup_unneeded_sensor_entities,
-    HEMSSensor,
     _ev_control_summary,
 )
 
@@ -133,9 +133,9 @@ def test_historical_ev_connection_state_is_retained_without_relaxing_live_freshn
 
 
 def test_trip_learning_support_is_visible_when_control_is_disabled() -> None:
-    sensor = object.__new__(HEMSSensor)
-    sensor.entity_description = SimpleNamespace(key="ev_trip_plan_status")
-    sensor.coordinator = SimpleNamespace(
+    sensor = SimpleNamespace(
+        entity_description=SimpleNamespace(key="ev_trip_plan_status"),
+        coordinator=SimpleNamespace(
         data={
             "entity_map": {"ev_soc": "sensor.id4_soc"},
             "control_status": {"status": "disabled"},
@@ -152,10 +152,11 @@ def test_trip_learning_support_is_visible_when_control_is_disabled() -> None:
                 "pending_return_soc_count": 0,
             },
         },
-        history=SimpleNamespace(trip_plan=None, trip_draft=None),
-        options={},
+            history=SimpleNamespace(trip_plan=None, trip_draft=None),
+            options={},
+        ),
     )
-    attributes = sensor.extra_state_attributes
+    attributes = HEMSSensor.extra_state_attributes.fget(sensor)
     assert attributes["completed_trip_support"] == 1
     assert attributes["departure_support"] == 2
     assert attributes["mobility_learning_status"] == "warming_up"
