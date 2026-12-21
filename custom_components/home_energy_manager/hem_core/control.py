@@ -282,12 +282,14 @@ def plan_ev_charge(
             if charge_time_budget_hours > 0
             else float("inf")
         )
-        step_count = (
-            max(0, ceil((required_current - minimum_current) / current_step - 1e-9))
-            if isfinite(required_current)
-            else 0
-        )
-        recommended_current_a = minimum_current + step_count * current_step
+        if charge_time_budget_hours <= 0:
+            recommended_current_a = maximum_supported_current + current_step
+        else:
+            step_count = max(
+                0,
+                ceil((required_current - minimum_current) / current_step - 1e-9),
+            )
+            recommended_current_a = minimum_current + step_count * current_step
         deadline_feasible = recommended_current_a <= maximum_supported_current
         selected_current_a = (
             min(recommended_current_a, maximum_supported_current)

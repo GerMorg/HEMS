@@ -365,6 +365,19 @@ def test_manual_trip_uses_three_phase_only_when_one_phase_is_too_slow() -> None:
     assert result["deadline_feasible"] is True
 
 
+def test_manual_trip_uses_supervised_fallback_inside_final_fifteen_minutes() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    result = plan_ev_charge_with_phase_control(
+        phase_control_available=True,
+        priority_override=True,
+        **_phase_plan_args(now, 0.1),
+    )
+
+    assert result["mode"] == "default_charge"
+    assert result["deadline_feasible"] is False
+    assert result["phases"] == 3
+
+
 def test_manual_trip_uses_only_a_supported_current_step_at_hardware_ceiling() -> None:
     now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
     args = _phase_plan_args(now, 1)
