@@ -1481,7 +1481,10 @@ class HEMSControlAdapter:
                 "priority_override": True,
                 "deadline_feasible": False,
                 "grid_limit_overridden": bool(
-                    schedule.get("grid_limit_overridden", previous.get("grid_limit_overridden", False))
+                    schedule.get(
+                        "grid_limit_overridden",
+                        previous.get("grid_limit_overridden", False),
+                    )
                 ),
             }
 
