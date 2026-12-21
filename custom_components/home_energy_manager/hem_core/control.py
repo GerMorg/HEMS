@@ -246,68 +246,124 @@ def plan_ev_charge(
     remaining_hours = seconds_to_departure / 3600
 
     if priority_override:
-        # A manually planned departure outranks the configured import target.
-        # Keep the charger and adapter limits, but do not throttle the car to
-        # preserve the contractual grid target once its charge window begins.
-        step_count = floor((current_limit - minimum_current) / current_step + 1e-9)
-        priority_amps = minimum_current + step_count * current_step
-        if priority_amps < minimum_current or priority_amps > current_limit:
-            return {**eco, "reason": "No valid charger current exists for trip priority."}
-        charge_power_w = 230.0 * phase_count * priority_amps
-        estimated_charge_hours = energy_wh / charge_power_w
+        # A manual trip is important, but it does not justify an immediate
+        # maximum-power charge. Calculate the minimum current that can meet the
+        # departure deadline with a 15% duration reserve and a 15-minute margin.
+        # Only the configured grid-import target may be overridden, and only
+        # when the calculated current actually needs that extra headroom.
+        safe_import_w = limit * 1000 * (1 - max(0.0, min(50.0, margin)) / 100)
+        projected_non_ev_w = None
+        available_current_a = None
+        if projected_quarter_net_import_kw is not None and current_ev_power_w is not None:
+            try:
+                projected_w = float(projected_quarter_net_import_kw) * 1000
+                ev_power_w = max(0.0, float(current_ev_power_w))
+                if isfinite(projected_w) and isfinite(ev_power_w):
+                    projected_non_ev_w = projected_w - ev_power_w
+                    available_current_a = max(
+                        0,
+                        floor((safe_import_w - projected_non_ev_w) / (230.0 * phase_count)),
+                    )
+            except (TypeError, ValueError, OverflowError):
+                available_current_a = None
+
+        max_power_w = 230.0 * phase_count * current_limit
+        max_power_hours = energy_wh / max_power_w
         start_window_hours = min(
             24.0,
-            max(float(lead_hours), estimated_charge_hours * 1.15 + 0.25),
+            max(float(lead_hours), max_power_hours * 1.15 + 0.25),
         )
-        if remaining_hours > start_window_hours:
-            return {
-                **eco,
-                "reason": (
-                    "Manual trip priority is armed. Keep PV charging for now; "
-                    "full-power charging starts inside the departure window."
-                ),
-                "priority_override": True,
-                "grid_limit_overridden": False,
-                "estimated_charge_hours": round(estimated_charge_hours, 2),
-                "grid_top_up_window_hours": round(start_window_hours, 2),
-                "supported_current_a": priority_amps,
-                "maximum_current_a": current_limit,
-            }
-        deadline_feasible = estimated_charge_hours <= remaining_hours
-        return {
-            "mode": "default_charge",
-            "reason": (
-                "Manual trip priority: start supervised Default/Basic charging "
-                "immediately at the maximum verified charger current. PV and "
-                "available battery power support the household first; grid import "
-                "may exceed the configured target to protect the departure."
-            ),
+        charge_time_budget_hours = max(0.0, (remaining_hours - 0.25) / 1.15)
+        required_current = (
+            energy_wh / (230.0 * phase_count * charge_time_budget_hours)
+            if charge_time_budget_hours > 0
+            else float("inf")
+        )
+        step_count = (
+            max(0, ceil((required_current - minimum_current) / current_step - 1e-9))
+            if isfinite(required_current)
+            else ceil((current_limit - minimum_current) / current_step)
+        )
+        recommended_current_a = minimum_current + step_count * current_step
+        deadline_feasible = recommended_current_a <= current_limit
+        selected_current_a = (
+            min(recommended_current_a, current_limit)
+            if deadline_feasible
+            else current_limit
+        )
+
+        common = {
             "target_soc_pct": round(target, 1),
             "energy_wh": energy_wh,
-            "current_a": int(priority_amps),
-            "stop_time_seconds": stop_at,
-            "headroom_w": None,
-            "safe_grid_import_limit_w": round(
-                limit * 1000 * (1 - max(0.0, min(50.0, margin)) / 100), 0
+            "current_a": int(selected_current_a),
+            "recommended_current_a": int(selected_current_a),
+            "available_current_a": available_current_a,
+            "safe_current_limit_a": available_current_a,
+            "safe_grid_import_limit_w": round(safe_import_w, 0),
+            "projected_non_ev_import_w": (
+                round(projected_non_ev_w, 0)
+                if projected_non_ev_w is not None
+                else None
             ),
-            "projected_non_ev_import_w": None,
-            "available_current_a": None,
-            "safe_current_limit_a": int(current_limit),
             "grid_limit_kw": round(limit, 3),
             "safety_margin_pct": round(margin, 1),
             "minimum_current_a": minimum_current,
             "maximum_current_a": current_limit,
             "current_step_a": current_step,
-            "estimated_charge_hours": round(estimated_charge_hours, 2),
+            "estimated_charge_hours": round(
+                energy_wh / (230.0 * phase_count * selected_current_a), 2
+            ),
+            "maximum_power_charge_hours": round(max_power_hours, 2),
             "grid_top_up_window_hours": round(start_window_hours, 2),
             "deadline_feasible": deadline_feasible,
+            "priority_override": True,
+            "grid_limit_overridden": (
+                available_current_a is not None
+                and selected_current_a > available_current_a
+            ),
             "crosses_midnight": (
                 now.astimezone(departure_at.tzinfo).date()
                 != departure_at.astimezone(departure_at.tzinfo).date()
             ),
-            "priority_override": True,
-            "grid_limit_overridden": True,
         }
+        if remaining_hours > start_window_hours:
+            return {
+                **eco,
+                **common,
+                "current_a": None,
+                "reason": (
+                    "Manual trip is armed. Keep PV-surplus charging in ECO; "
+                    "activate Next Trip only inside the calculated grid top-up window."
+                ),
+            }
+
+        if deadline_feasible:
+            return {
+                **common,
+                "mode": "automatic_stop",
+                "stop_time_seconds": stop_at,
+                "reason": (
+                    "Manual trip: Next Trip can meet the departure target. "
+                    "Use the lowest phase/current combination that meets the "
+                    "deadline with reserve; override the configured grid target "
+                    "only when the required current exceeds verified headroom."
+                ),
+            }
+
+        return {
+            **common,
+            "mode": "default_charge",
+            "current_a": int(current_limit),
+            "recommended_current_a": int(current_limit),
+            "reason": (
+                "Manual trip: even the maximum verified charger current cannot "
+                "meet the deadline through Next Trip with the required reserve. "
+                "Use supervised Default/Basic as a best-effort fallback, bounded "
+                "by the native GO-e DWO energy ceiling."
+            ),
+            "stop_time_seconds": stop_at,
+        }
+
 
     if projected_quarter_net_import_kw is None or current_ev_power_w is None:
         return {
@@ -426,34 +482,61 @@ def _use_default_charge_when_deadline_is_infeasible(
 def plan_ev_charge_with_phase_control(
     *,
     phase_control_available: bool,
+    preferred_phases: int | None = None,
     **plan_kwargs: Any,
 ) -> dict[str, Any]:
     """Plan a departure charge using native EVSE phase selection where mapped.
 
     PV charging remains under the go-e firmware's automatic phase logic (psm=0).
-    For grid top-up, prefer one phase if it can meet the departure deadline;
-    otherwise use three phases when the live grid headroom supports it. If
-    three-phase charging can safely wait longer, remain in ECO/automatic mode.
+    Manual trips select the lowest phase count and current that can meet the
+    departure deadline. A previously selected phase count is retained where
+    it remains feasible to prevent control oscillation.
     """
     configured_phases = int(plan_kwargs.get("phases", 3))
     if plan_kwargs.get("priority_override"):
-        # In a manual departure window, maximize useful AC power first.
-        # The go-e's own Automatic Stop may refuse a late start; supervised
-        # Default/Basic avoids that firmware deadline gate and is bounded by DWO.
-        priority_phases = 3 if phase_control_available else configured_phases
-        priority_plan = plan_ev_charge(
-            **{**plan_kwargs, "phases": priority_phases}
+        if not phase_control_available:
+            plan = plan_ev_charge(**{**plan_kwargs, "phases": configured_phases})
+            return {**plan, "phases": configured_phases, "phase_mode": None}
+
+        # Keep the already selected phase count for this same trip where possible.
+        # Otherwise prefer one phase and add three phases only when one phase
+        # cannot achieve the departure deadline within the live current ceiling.
+        candidates = []
+        if preferred_phases in {1, 3}:
+            candidates.append(int(preferred_phases))
+        candidates.extend(phase for phase in (1, 3) if phase not in candidates)
+
+        last_plan = None
+        for phase_count in candidates:
+            plan = plan_ev_charge(**{**plan_kwargs, "phases": phase_count})
+            last_plan = plan
+            if plan.get("deadline_feasible") is not False:
+                return {
+                    **plan,
+                    "phases": phase_count,
+                    "phase_mode": (
+                        "0"
+                        if plan.get("mode") == "eco"
+                        else "1"
+                        if phase_count == 1
+                        else "2"
+                    ),
+                }
+
+        # Neither phase configuration can meet the deadline. The supervised
+        # fallback uses three phases (or the configured fixed phase count
+        # where phase switching is unavailable).
+        fallback_phases = 3
+        fallback_plan = (
+            last_plan
+            if last_plan is not None and last_plan.get("phases") == fallback_phases
+            else plan_ev_charge(**{**plan_kwargs, "phases": fallback_phases})
         )
         return {
-            **priority_plan,
-            "phases": priority_phases,
-            "phase_mode": (
-                "2"
-                if phase_control_available and priority_plan.get("mode") == "default_charge"
-                else "0"
-                if phase_control_available
-                else None
-            ),
+            **fallback_plan,
+            "mode": "default_charge",
+            "phases": fallback_phases,
+            "phase_mode": "2",
         }
 
     if not phase_control_available:

@@ -344,7 +344,7 @@ def test_ev_uses_three_phase_default_charge_for_urgent_best_effort() -> None:
     assert result["current_a"] == result["safe_current_limit_a"]
 
 
-def test_manual_trip_priority_uses_full_live_current_and_three_phase_power() -> None:
+def test_manual_trip_priority_uses_lowest_current_on_three_phases_when_one_phase_is_too_slow() -> None:
     now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
     args = _phase_plan_args(now, 4)
     args["projected_quarter_net_import_kw"] = 9.8
@@ -355,13 +355,48 @@ def test_manual_trip_priority_uses_full_live_current_and_three_phase_power() -> 
         **args,
     )
 
-    assert result["mode"] == "default_charge"
+    assert result["mode"] == "automatic_stop"
     assert result["priority_override"] is True
     assert result["grid_limit_overridden"] is True
-    assert result["current_a"] == 16
+    assert result["current_a"] == 12
     assert result["maximum_current_a"] == 16
     assert result["phases"] == 3
     assert result["phase_mode"] == "2"
+    assert result["deadline_feasible"] is True
+
+
+def test_manual_trip_uses_single_phase_minimum_current_for_small_energy_target() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    args = _phase_plan_args(now, 6)
+    args["target_soc_pct"] = 56
+
+    result = plan_ev_charge_with_phase_control(
+        phase_control_available=True,
+        priority_override=True,
+        **args,
+    )
+
+    assert result["mode"] == "automatic_stop"
+    assert result["phases"] == 1
+    assert result["phase_mode"] == "1"
+    assert result["current_a"] == 6
+    assert result["deadline_feasible"] is True
+
+
+def test_manual_trip_keeps_pv_eco_until_calculated_charge_window() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    args = _phase_plan_args(now, 12)
+
+    result = plan_ev_charge_with_phase_control(
+        phase_control_available=True,
+        priority_override=True,
+        **args,
+    )
+
+    assert result["mode"] == "eco"
+    assert result["priority_override"] is True
+    assert result["grid_limit_overridden"] is False
+    assert result["phase_mode"] == "0"
     assert result["deadline_feasible"] is True
 
 
@@ -391,8 +426,8 @@ def test_manual_trip_priority_respects_hardware_cap_when_grid_limit_is_exceeded(
         **args,
     )
 
-    assert result["mode"] == "default_charge"
-    assert result["current_a"] == 13
+    assert result["mode"] == "automatic_stop"
+    assert result["current_a"] == 12
     assert result["maximum_current_a"] == 13
     assert result["grid_limit_overridden"] is True
 

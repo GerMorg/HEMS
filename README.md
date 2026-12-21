@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.6.11 alpha / opt-in guarded control (hardware validation pending)**
+> **Current status — v0.6.14 alpha / opt-in guarded control (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -24,29 +24,32 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 
 ## Manual departure priority
 
-A manually submitted ID.4 journey is a hard scheduling priority once its
-calculated charging window begins. Before that point, HEMS leaves native go-e
-ECO/PV-surplus operation in control. Inside the window, HEMS uses the maximum
-current accepted by the live charger/adapter limits and three-phase charging
-when the mapped go-e phase selector supports it. The configured grid-import
-target is intentionally not used to throttle this priority load; PV production
-is consumed first by the household, the Fronius battery may support the load
-above its configured protection reserve, and the remaining demand is supplied
-by the grid. This can exceed the configured import target, but never overrides
-the charger/adapter current ceiling or the configured battery protection
-reserve.
+A manually submitted ID.4 journey has the highest EV planning priority, but
+that does not mean charging immediately at maximum power. HEMS first calculates
+the remaining AC energy, the time to departure, the live charger/adapter current
+range and the available phase options. It prefers one phase and the lowest
+current that can reach the target with a 15% duration reserve and a 15-minute
+margin; it selects three phases only when one phase cannot meet the deadline.
+Before the calculated grid top-up window, native ECO/PV-surplus operation
+remains active. Inside the window, HEMS uses native go-e Next Trip / Automatic
+Stop wherever the deadline remains achievable. The configured grid-import
+target is exceeded only when the minimum current needed for the manual trip is
+higher than verified grid headroom. The go-e hardware/adapter current ceiling
+and configured Fronius battery protection reserve are never overridden.
 
-The urgent mode uses GO-e Default/Basic instead of relying on the wallbox's
-native Next Trip deadline estimator. It is bounded by the charger-side DWO
-energy ceiling and supervised against the ID.4 SoC. The vehicle's last valid
-cloud snapshot may be used for up to 24 hours; delayed updates do not block
-planning. If that snapshot is older than 15 minutes, the first DWO tranche is
-limited to 5 kWh and HEMS waits for a newer VW snapshot before extending it.
-The go-e session-energy counter must remain fresh. If the DWO/session-energy
-telemetry or a usable vehicle snapshot is unavailable, HEMS reports the
-specific blocking condition rather than silently claiming that charging is
-active. Learned trips retain the normal grid-aware strategy; the priority
-override is reserved for an explicitly submitted manual trip.
+GO-e Default/Basic is now an emergency best-effort fallback only: it is selected
+when even the maximum verified charger current and available phases cannot meet
+the requested deadline through Next Trip. It remains bounded by the charger-side
+DWO energy ceiling and supervised against the ID.4 SoC. The vehicle's last valid
+cloud snapshot may be used for up to 24 hours; if older than 15 minutes, the first
+DWO tranche is limited to 5 kWh and HEMS waits for a newer VW snapshot before
+extending it. The go-e session-energy counter must remain fresh. If DWO/session
+telemetry or a usable vehicle snapshot is unavailable, HEMS reports the specific
+blocking condition rather than claiming that charging is active. Once a manual
+trip enters Next Trip or the supervised fallback, the chosen mode and phase count
+are latched for that trip to prevent repeated ECO/Default/Next Trip switching.
+The latch ends when the target is reached, the trip expires or safety inputs
+become invalid.
 
 ## Design principles
 

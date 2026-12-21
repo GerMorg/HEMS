@@ -55,7 +55,12 @@ from .hem_core.control import (
     plan_solar_overflow_absorption,
     recommend_battery_discharge_limit,
 )
-from .hem_core.mobility import infer_next_trip_plan, manual_trip_target_soc
+from .hem_core.mobility import (
+    infer_next_trip_plan,
+    manual_trip_target_soc,
+    required_charge_energy_wh,
+    stop_time_seconds,
+)
 
 _LOGGER = logging.getLogger(__name__)
 GOE_DOMAIN = "goecharger_api2"
@@ -113,6 +118,7 @@ class HEMSControlAdapter:
         self.history = coordinator.history
         self.options = coordinator.options
         self._baseline_lock = asyncio.Lock()
+        self._apply_lock = asyncio.Lock()
         self._pv_task: asyncio.Task | None = None
         self._pv_unsub = None
         self._pv_last_sent = 0.0
@@ -1357,6 +1363,150 @@ class HEMSControlAdapter:
             (logic_mode_entity, GOE_LMO_DEFAULT),
         )
 
+    def _same_manual_trip(
+        self,
+        trip: dict,
+        departure: datetime | None,
+        target_soc: float | None,
+    ) -> bool:
+        """Return true only while the previously controlled one-off trip is unchanged."""
+        previous = self._last_ev_action
+        if (
+            trip.get("source") != "manual_trip"
+            or departure is None
+            or target_soc is None
+            or previous.get("source") != "manual_trip"
+        ):
+            return False
+        try:
+            previous_departure = datetime.fromisoformat(
+                str(previous["departure_at"]).replace("Z", "+00:00")
+            )
+            previous_target = float(previous["target_soc_pct"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return False
+        return (
+            previous_departure == departure
+            and abs(previous_target - float(target_soc)) < 0.1
+        )
+
+    def _stabilize_manual_trip_schedule(
+        self,
+        schedule: dict,
+        trip: dict,
+        *,
+        departure: datetime | None,
+        target_soc: float | None,
+        ev_soc: float | None,
+        now: datetime,
+        current_limit_a: int,
+        phase_control_available: bool,
+        timezone_name: str,
+        charging_efficiency_pct: float,
+    ) -> dict:
+        """Prevent mode/phase chatter while the same manual trip is still outstanding."""
+        previous = self._last_ev_action
+        if (
+            not self._same_manual_trip(trip, departure, target_soc)
+            or departure is None
+            or target_soc is None
+            or ev_soc is None
+            or target_soc <= ev_soc + 0.5
+            or departure <= now
+        ):
+            return schedule
+
+        previous_status = previous.get("status")
+        previous_phases = previous.get("charging_phases")
+        try:
+            previous_phases = int(previous_phases)
+        except (TypeError, ValueError, OverflowError):
+            previous_phases = None
+        if previous_phases not in {1, 3}:
+            previous_phases = int(schedule.get("phases") or 3)
+
+        energy_wh = required_charge_energy_wh(
+            current_soc_pct=float(ev_soc),
+            target_soc_pct=float(target_soc),
+            battery_capacity_kwh=float(
+                self._option(
+                    CONF_EV_BATTERY_CAPACITY_KWH,
+                    DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
+                )
+            ),
+            charging_efficiency_pct=charging_efficiency_pct,
+        )
+        if energy_wh is None:
+            return schedule
+
+        if previous_status in {
+            "default_charge",
+            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
+        } and schedule.get("mode") != "default_charge":
+            # Once the native Next Trip estimator has failed and the bounded
+            # fallback has started, do not toggle back and forth as a changing
+            # cloud SoC moves the calculated deadline across a threshold.
+            return {
+                **schedule,
+                "mode": "default_charge",
+                "reason": (
+                    "The same manual trip is already in supervised Default/Basic "
+                    "fallback. Keep that bounded strategy until its target is met "
+                    "or the trip expires."
+                ),
+                "energy_wh": energy_wh,
+                "current_a": int(current_limit_a),
+                "recommended_current_a": int(current_limit_a),
+                "stop_time_seconds": stop_time_seconds(departure, timezone_name),
+                "phases": previous_phases,
+                "phase_mode": (
+                    ("1" if previous_phases == 1 else "2")
+                    if phase_control_available
+                    else None
+                ),
+                "priority_override": True,
+                "deadline_feasible": False,
+                "grid_limit_overridden": True,
+            }
+
+        if (
+            previous_status == "automatic_stop"
+            and schedule.get("mode") == "eco"
+            and schedule.get("priority_override")
+        ):
+            # Once Next Trip is armed, a small SoC/time recalculation must not
+            # disarm it and then re-arm it on the next 15-second cycle.
+            current_a = schedule.get("recommended_current_a")
+            if current_a is None:
+                current_a = previous.get("scheduled_current_a")
+            try:
+                current_a = int(current_a)
+            except (TypeError, ValueError, OverflowError):
+                return schedule
+            if not 1 <= current_a <= current_limit_a:
+                return schedule
+            return {
+                **schedule,
+                "mode": "automatic_stop",
+                "reason": (
+                    "Keep the already armed Next Trip schedule for this manual "
+                    "journey; small SoC/time changes do not switch the charger "
+                    "back to ECO before the target is reached."
+                ),
+                "energy_wh": energy_wh,
+                "current_a": current_a,
+                "stop_time_seconds": stop_time_seconds(departure, timezone_name),
+                "phases": previous_phases,
+                "phase_mode": (
+                    ("1" if previous_phases == 1 else "2")
+                    if phase_control_available
+                    else None
+                ),
+                "priority_override": True,
+            }
+        return schedule
+
     def _should_restore_goe_schedule_baseline(self, next_mode: str) -> bool:
         """Restore scheduled setpoints when leaving or recovering an uncertain Next Trip."""
         leaving_next_trip = (
@@ -1604,8 +1754,20 @@ class HEMSControlAdapter:
                     "solar_overflow": overflow,
                 }
 
+        previous_phases = None
+        if self._same_manual_trip(trip, departure, target_soc):
+            previous_status = self._last_ev_action.get("status")
+            if previous_status in {
+                "automatic_stop",
+                "default_charge",
+                "default_charge_waiting_for_soc",
+                "default_charge_waiting_for_energy",
+            }:
+                previous_phases = self._last_ev_action.get("charging_phases")
+
         schedule = plan_ev_charge_with_phase_control(
             phase_control_available=phase_control_available,
+            preferred_phases=previous_phases,
             priority_override=trip.get("source") == "manual_trip",
             connected=connected,
             ev_soc_pct=ev_soc,
@@ -1658,6 +1820,23 @@ class HEMSControlAdapter:
                     )
                 )
             ),
+            charging_efficiency_pct=float(
+                self._option(
+                    CONF_EV_CHARGING_EFFICIENCY_PCT,
+                    DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
+                )
+            ),
+        )
+        schedule = self._stabilize_manual_trip_schedule(
+            schedule,
+            trip,
+            departure=departure,
+            target_soc=target_soc,
+            ev_soc=ev_soc,
+            now=now,
+            current_limit_a=effective_current_cap_a,
+            phase_control_available=phase_control_available,
+            timezone_name=self.hass.config.time_zone or "UTC",
             charging_efficiency_pct=float(
                 self._option(
                     CONF_EV_CHARGING_EFFICIENCY_PCT,
@@ -2094,19 +2273,20 @@ class HEMSControlAdapter:
             )
 
     async def async_update_mode(self) -> None:
-        """Synchronize the live keepalive and baselines with the selected mode."""
-        if self._control_active():
-            if not self._baseline_recovery_blocked:
-                await self.async_start()
-            else:
-                await self.async_stop()
-            return
-        await self.async_stop()
-        if self.history.control_baselines:
-            restore = await self.async_restore_originals()
-            if not restore["failures"]:
-                self._goe_applied_mode = None
-                self._goe_baseline_restore_pending = False
+        """Serialize mode changes against the active control loop."""
+        async with self._apply_lock:
+            if self._control_active():
+                if not self._baseline_recovery_blocked:
+                    await self.async_start()
+                else:
+                    await self.async_stop()
+                return
+            await self.async_stop()
+            if self.history.control_baselines:
+                restore = await self.async_restore_originals()
+                if not restore["failures"]:
+                    self._goe_applied_mode = None
+                    self._goe_baseline_restore_pending = False
 
     @callback
     def _handle_pv_tick(self, now: datetime) -> None:
@@ -2308,6 +2488,11 @@ class HEMSControlAdapter:
             _LOGGER.warning("HEMS go-e PV data update failed: %s", err)
 
     async def async_apply(self, data: dict, now: datetime) -> dict:
+        """Serialize device decisions so overlapping refreshes cannot race setpoints."""
+        async with self._apply_lock:
+            return await self._async_apply_locked(data, now)
+
+    async def _async_apply_locked(self, data: dict, now: datetime) -> dict:
         """Apply the two coordinated control loops when explicitly enabled."""
         if not self._control_active():
             await self.async_stop()
