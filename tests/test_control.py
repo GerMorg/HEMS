@@ -344,7 +344,7 @@ def test_ev_uses_three_phase_default_charge_for_urgent_best_effort() -> None:
     assert result["current_a"] == result["safe_current_limit_a"]
 
 
-def test_manual_trip_priority_uses_lowest_current_on_three_phases_when_one_phase_is_too_slow() -> None:
+def test_manual_trip_uses_three_phase_only_when_one_phase_is_too_slow() -> None:
     now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
     args = _phase_plan_args(now, 4)
     args["projected_quarter_net_import_kw"] = 9.8
