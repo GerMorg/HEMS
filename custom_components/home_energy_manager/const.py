@@ -10,7 +10,7 @@ DOMAIN = "home_energy_manager"
 # last valid snapshot for planning, while bounding how long it may be reused.
 EV_SOC_PLANNING_MAX_AGE_SECONDS = 24 * 60 * 60
 NAME = "Home Energy Manager"
-VERSION = "0.6.13"
+VERSION = "0.6.14"
 PLATFORMS = (
     Platform.SENSOR,
     Platform.SELECT,

@@ -358,8 +358,6 @@ def plan_ev_charge(
         return {
             **common,
             "mode": "default_charge",
-            "current_a": int(current_limit),
-            "recommended_current_a": int(current_limit),
             "reason": (
                 "Manual trip: even the maximum verified charger current cannot "
                 "meet the deadline through Next Trip with the required reserve. "
