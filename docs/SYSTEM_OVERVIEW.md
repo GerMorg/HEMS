@@ -1,6 +1,6 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.6.13  
+**Version:** 0.6.14  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
@@ -182,39 +182,41 @@ Die PV-Prognose wird asynchron aktualisiert und darf den 15-Sekunden-Messzyklus 
 ```mermaid
 flowchart TD
     A["EV verbunden<br/>und Steuersignale frisch?"] --> B{"Manuelle Sonderfahrt?"}
-    B -->|"Ja"| C["Manuelle Fahrt hat höchste<br/>EV-Planungspriorität"]
+    B -->|"Ja"| C["Restenergie + Abfahrtszeit<br/>+ Strom/Phasen berechnen"]
     B -->|"Nein"| D{"Gelernte Mobilitätsplanung?"}
     D -->|"Ja"| E["Gelernte Abfahrt + SoC-Ziel"]
     D -->|"Nein"| F{"Solar-Overflow-Prognose?"}
-    E --> G["Ladefenster / Energiebedarf"]
+    E --> G["Netzbewusstes Ladefenster"]
     F -->|"Ja"| H["PV-Überschuss vorziehen<br/>oberhalb Batterie-Reserve"]
     F -->|"Nein"| I["ECO / PV-Überschuss"]
     H --> I
-    C --> J{"Manuelles Ladefenster<br/>erreicht?"}
+    C --> J{"Ladefenster<br/>erreicht?"}
     J -->|"Nein"| I
-    J -->|"Ja"| K["Default/Basic + maximal<br/>verifizierter Wallbox-Strom"]
-    G --> L{"Genug Zeit + Netzheadroom?"}
+    J -->|"Ja"| K["Niedrigste passende Stromstärke<br/>1 Phase bevorzugt"]
+    K --> L{"Next Trip kann Ziel<br/>rechtzeitig erreichen?"}
     L -->|"Ja"| M["Next Trip / Automatic Stop"]
-    L -->|"Nein"| N["Überwachtes Default nur<br/>mit DWO/WH-Schutz"]
-    I --> O["go-e ECO / PV-only"]
-    K --> P["DWO + WH Session Counter"]
+    L -->|"Nein"| N["Default/Basic<br/>nur als Notfall-Fallback"]
+    G --> O{"Genug Zeit + Netzheadroom?"}
+    O -->|"Ja"| M
+    O -->|"Nein"| N
+    I --> P["go-e ECO / PV-only"]
     N --> Q["DWO + WH Session Counter"]
 ```
 
 ### 8.1 Prioritätsreihenfolge
 
 1. **Harte Sicherheitsgrenzen:** Live-Wallbox-/Adaptergrenzen, Phasenkonfiguration, gültige Steuersignale, GO-e DWO-/WH-Schutz, Fronius-Reserve und Baseline-Wiederherstellung.
-2. **Manuelle Abfahrt:** höchste EV-Planungspriorität. Vor dem berechneten Startfenster bleibt HEMS in ECO, damit PV-Ladung genutzt wird. Im Fenster darf der konfigurierte HEMS-Netzbezugs-Zielwert übersteuert werden; elektrische Anschluss- und Sicherungsgrenzen bleiben unangetastet.
+2. **Manuelle Abfahrt:** höchste EV-Planungspriorität, aber keine pauschale Volllast. HEMS wählt die niedrigste Stromstärke und Phasenzahl, die das Ziel mit Zeitreserve erreicht; eine Überschreitung des konfigurierten HEMS-Netzbezugs-Zielwerts erfolgt nur, wenn sie rechnerisch nötig ist.
 3. **Gelernte Mobilitätsplanung:** Median-Abfahrtszeit und Median-SoC-Abnahme erst nach ausreichendem Support. Netzbewusst und nachrangig gegenüber einer manuellen Fahrt.
 4. **Solar-Overflow:** Nur bei prognostiziertem Überschuss nach Hauslast/Batterieladung; Batterie-Reserve/Schutzgrenze bleibt erhalten.
 5. **ECO:** Grundzustand, wenn kein gültiger Abfahrtsplan oder notwendiger Daten-/Steuerpfad vorliegt.
 
 ### 8.2 Manual Priority und Wallbox-Schutz
 
-- Der manuelle Priority Override ignoriert im Zeitfenster nur den konfigurierten HEMS-Netzbezugs-Zielwert.
+- Der manuelle Priority Override ignoriert den konfigurierten HEMS-Netzbezugs-Zielwert nur insoweit, wie der berechnete Mindeststrom zur rechtzeitigen Zielerreichung die verifizierte Netzreserve übersteigt.
 - Maximalstrom wird aus dynamischen go-e NumberEntity-Grenzen gelesen; ein erkannter 16-A-Adapter begrenzt auf 16 A.
-- Wenn Phasenumschaltung bestätigt ist, wird im manuellen Priority-Fenster dreiphasig geladen; ohne sie gilt die konfigurierte Phasenzahl.
-- Wenn ID.4-SoC älter als 15 Minuten ist, wird die erste Default/Basic-Energietranche auf 5 kWh beschränkt. Weitere Tranchen setzen eine neuere VW-SoC-Meldung und eine erreichte GO-e-Energiekappe voraus.
+- Bei manuellen Fahrten wird einphasig begonnen; drei Phasen werden nur gewählt, wenn einphasiges Laden die Abfahrt mit Zeitreserve nicht mehr absichern kann. Die Stromstärke wird aus Restenergie und verbleibender Zeit berechnet, statt pauschal auf den Wallbox-Maximalwert zu springen.
+- Default/Basic wird nur verwendet, wenn Next Trip das Ziel selbst mit maximalem verifiziertem Strom nicht mehr rechtzeitig erreichen kann. Wenn ID.4-SoC älter als 15 Minuten ist, wird die erste Default/Basic-Energietranche auf 5 kWh beschränkt. Weitere Tranchen setzen eine neuere VW-SoC-Meldung und eine erreichte GO-e-Energiekappe voraus.
 - DWO ist eine absolute Sitzungskappe gegen den GO-e-WH-Zähler seit dem Anstecken. GO-e-WH muss aktuell sein (maximal 120 Sekunden). Ohne DWO oder WH wird Default/Basic-Fallback blockiert.
 - Bis zu 24 Stunden alter SoC darf für Fahrtplanung / erste konservative Energietranche verwendet werden. Die 15-Minuten-Schwelle steuert die Größe der ersten Tranche und die Möglichkeit, später zu erweitern.
 
@@ -259,13 +261,14 @@ flowchart TD
 
 Manuelle EV-Priorität kann die Fronius-Entladeleistungsbegrenzung vorübergehend auf 100 % freigeben, aber nur oberhalb der höheren Grenze aus HEMS-Batteriereserve und Batterie-Schutz-SoC. Sie schaltet keine Backup-Funktion um und ändert weder native Batterie-Minimum-SoC- noch Netzladeparameter.
 
-## 11. Auditbefunde in Version 0.6.13
+## 11. Auditbefunde in Version 0.6.14
 
 | Befund | Auswirkung | Umsetzung |
 |---|---|---|
 | Mobilitätsauswertung lief bislang nur im Active-Steuerpfad | Monitor/Shadow konnten trotz vorhandener Evidenz `completed_trip_support = 0` anzeigen | Lern-Auswertung in den Coordinator verlagert; Support unabhängig von Geräteschreibrechten |
 | Historische Verbindung wurde mit 120-s-Live-Freshness gelesen, Lernsample entsteht aber nur alle 300 s und ein stabiler Binary-State kann viel länger unverändert bleiben | An-/Absteckzustände konnten als `None` gespeichert werden; Übergänge gingen verloren | Historische Samples übernehmen den zuletzt gemeldeten on/off-Zustand und speichern das Alter; Live-Steuerung bleibt streng bei 120 s |
 | Mobilitätsdiagnose zeigte zu wenig Gründe für fehlende Fahrtabschlüsse | Nicht erkennbar, ob Rückkehr-SoC aussteht oder Start-SoC bzw. Differenz ungültig war | Zähler für Übergänge, SoC-Evidenz, wartende Rückkehrmessung und verworfene Differenzen |
+| Manuelle Fahrt wechselte zu früh auf Default/Basic und hohe Ladeleistung | unnötige Volllast und wiederholtes Umschalten zwischen Ladezuständen | dynamische Mindeststrom-/Phasenwahl, Next Trip als Standard, Default nur bei nachgewiesener Deadline-Unterdeckung, Modus-/Phasen-Latch und serialisierte Steuerdurchläufe |
 | Lernfenster war mit 56 Tagen länger als die 45-Tage-Rohhistorie | irreführende Retention-Angabe | Mobilitäts-Lernfenster auf 45 Tage angeglichen |
 | Architekturtext nannte für manuelle Planung teils noch 30 Minuten | Widerspruch zur implementierten 24-h-Planungsregel | Architektur-Dokument aktualisiert |
 
