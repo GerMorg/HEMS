@@ -365,6 +365,25 @@ def test_manual_trip_priority_uses_lowest_current_on_three_phases_when_one_phase
     assert result["deadline_feasible"] is True
 
 
+def test_manual_trip_uses_only_a_supported_current_step_at_hardware_ceiling() -> None:
+    now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
+    args = _phase_plan_args(now, 1)
+    args["max_current_a"] = 13
+    args["current_step_a"] = 2
+
+    result = plan_ev_charge_with_phase_control(
+        phase_control_available=True,
+        priority_override=True,
+        **args,
+    )
+
+    assert result["mode"] == "default_charge"
+    assert result["phases"] == 3
+    assert result["current_a"] == 12
+    assert result["maximum_current_a"] == 12
+    assert result["current_step_a"] == 2
+
+
 def test_manual_trip_uses_single_phase_minimum_current_for_small_energy_target() -> None:
     now = datetime(2026, 12, 18, 7, 0, tzinfo=UTC)
     args = _phase_plan_args(now, 6)

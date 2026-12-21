@@ -1664,7 +1664,16 @@ class HEMSControlAdapter:
             )
         )
         effective_current_cap_a = (
-            min(configured_current_cap_a, current_max_a)
+            int(
+                normalize_number_setpoint(
+                    min(configured_current_cap_a, current_max_a),
+                    current_min_a,
+                    current_max_a,
+                    current_step_a,
+                    round_down=True,
+                )
+                or 0
+            )
             if current_limits is not None
             else 0
         )

@@ -267,7 +267,10 @@ def plan_ev_charge(
             except (TypeError, ValueError, OverflowError):
                 available_current_a = None
 
-        max_power_w = 230.0 * phase_count * current_limit
+        maximum_supported_current = minimum_current + floor(
+            (current_limit - minimum_current) / current_step + 1e-9
+        ) * current_step
+        max_power_w = 230.0 * phase_count * maximum_supported_current
         max_power_hours = energy_wh / max_power_w
         start_window_hours = min(
             24.0,
@@ -282,14 +285,14 @@ def plan_ev_charge(
         step_count = (
             max(0, ceil((required_current - minimum_current) / current_step - 1e-9))
             if isfinite(required_current)
-            else ceil((current_limit - minimum_current) / current_step)
+            else 0
         )
         recommended_current_a = minimum_current + step_count * current_step
-        deadline_feasible = recommended_current_a <= current_limit
+        deadline_feasible = recommended_current_a <= maximum_supported_current
         selected_current_a = (
-            min(recommended_current_a, current_limit)
+            min(recommended_current_a, maximum_supported_current)
             if deadline_feasible
-            else current_limit
+            else maximum_supported_current
         )
 
         common = {
@@ -308,7 +311,7 @@ def plan_ev_charge(
             "grid_limit_kw": round(limit, 3),
             "safety_margin_pct": round(margin, 1),
             "minimum_current_a": minimum_current,
-            "maximum_current_a": current_limit,
+            "maximum_current_a": maximum_supported_current,
             "current_step_a": current_step,
             "estimated_charge_hours": round(
                 energy_wh / (230.0 * phase_count * selected_current_a), 2
