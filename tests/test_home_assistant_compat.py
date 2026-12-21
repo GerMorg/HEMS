@@ -761,7 +761,13 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
 
     adapter._last_ev_action["status"] = "default_charge"
     fallback = adapter._stabilize_manual_trip_schedule(
-        {"mode": "automatic_stop", "phases": 1, "current_a": 6},
+        {
+            "mode": "automatic_stop",
+            "phases": 1,
+            "current_a": 6,
+            "recommended_current_a": 9,
+            "grid_limit_overridden": False,
+        },
         trip,
         departure=departure,
         target_soc=60.0,
@@ -773,9 +779,10 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
         charging_efficiency_pct=90.0,
     )
     assert fallback["mode"] == "default_charge"
-    assert fallback["current_a"] == 16
+    assert fallback["current_a"] == 9
     assert fallback["phases"] == 3
     assert fallback["phase_mode"] == "2"
+    assert fallback["grid_limit_overridden"] is False
 
 
 def test_active_control_pass_is_serialized() -> None:

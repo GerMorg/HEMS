@@ -1446,7 +1446,20 @@ class HEMSControlAdapter:
         } and schedule.get("mode") != "default_charge":
             # Once the native Next Trip estimator has failed and the bounded
             # fallback has started, do not toggle back and forth as a changing
-            # cloud SoC moves the calculated deadline across a threshold.
+            # cloud SoC moves the calculated deadline across a threshold. Still
+            # reduce the fallback current when a newer SoC snapshot proves less
+            # energy is needed.
+            if current_limit_a < 1:
+                return schedule
+            current_a = schedule.get("recommended_current_a")
+            if current_a is None:
+                current_a = previous.get("scheduled_current_a")
+            try:
+                current_a = int(current_a)
+            except (TypeError, ValueError, OverflowError):
+                current_a = int(current_limit_a)
+            if not 1 <= current_a <= current_limit_a:
+                current_a = int(current_limit_a)
             return {
                 **schedule,
                 "mode": "default_charge",
@@ -1456,8 +1469,8 @@ class HEMSControlAdapter:
                     "or the trip expires."
                 ),
                 "energy_wh": energy_wh,
-                "current_a": int(current_limit_a),
-                "recommended_current_a": int(current_limit_a),
+                "current_a": current_a,
+                "recommended_current_a": current_a,
                 "stop_time_seconds": stop_time_seconds(departure, timezone_name),
                 "phases": previous_phases,
                 "phase_mode": (
@@ -1467,7 +1480,9 @@ class HEMSControlAdapter:
                 ),
                 "priority_override": True,
                 "deadline_feasible": False,
-                "grid_limit_overridden": True,
+                "grid_limit_overridden": bool(
+                    schedule.get("grid_limit_overridden", previous.get("grid_limit_overridden", False))
+                ),
             }
 
         if (
