@@ -1369,43 +1369,23 @@ class HEMSControlAdapter:
             )
 
         sensor_ages = data.get("sensor_age_seconds", {})
-        ev_soc_age = data.get("ev_soc_age_seconds", sensor_ages.get("ev_soc"))
-        ev_soc = data.get("ev_soc_pct")
-        if ev_soc is None:
-            ev_soc = data.get("ev_soc_last_known_pct")
-        if (
-            ev_soc_age is None
-            or not 0 <= ev_soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
-        ):
-            ev_soc = None
+        # The EV charging-power input is accepted only from the mapped GO-E
+        # charger. Coordinator validation rejects vehicle-cloud power sources.
         ev_power = data.get("ev_charging_power_w")
         ev_power_age = sensor_ages.get("ev_charging_power")
         if ev_power_age is None or ev_power_age > 60:
             ev_power = None
         trip = await self._departure_target(
-            now, ev_soc, learned_plan=data.get("mobility_learning")
+            now, learned_plan=data.get("mobility_learning")
         )
         departure = (
             trip.get("departure_at")
             if isinstance(trip.get("departure_at"), datetime)
             else None
         )
-        target_soc = trip.get("target_soc_pct")
-        if not isinstance(target_soc, (int, float)):
-            target_soc = None
-
-        # A manually planned journey has priority. Otherwise, when the
-        # forecast predicts PV export after the battery fills, consume some
-        # of the stored energy in the connected EV before that surplus arrives.
-        solar_current_limit_a = None
-        battery_power = data.get("battery_power_w")
-        battery_power_age = sensor_ages.get("battery_power")
-        max_battery_discharge_kw = float(
-            self._option(
-                CONF_BATTERY_MAX_DISCHARGE,
-                DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
-            )
-        )
+        target_energy_wh = trip.get("required_energy_wh")
+        if not isinstance(target_energy_wh, (int, float)):
+            target_energy_wh = None
         phases = int(
             self._option(CONF_EV_CHARGING_PHASES, DEFAULTS[CONF_EV_CHARGING_PHASES])
         )
@@ -1470,99 +1450,14 @@ class HEMSControlAdapter:
             if current_limits is not None
             else 0
         )
-        if (
-            trip.get("source") != "manual_trip"
-            and self._option(CONF_EV_SOLAR_OVERFLOW_ENABLED, True)
-            and ev_soc is not None
-            and data.get("battery_soc_pct") is not None
-            and battery_power is not None
-            and battery_power_age is not None
-            and battery_power_age <= 60
-            and ev_power is not None
-            and max_battery_discharge_kw > 0
-            and phases in {1, 3}
-            and current_limits is not None
-        ):
-            current_battery_discharge_w = max(0.0, -float(battery_power))
-            other_battery_discharge_w = max(
-                0.0, current_battery_discharge_w - max(0.0, float(ev_power))
-            )
-            battery_headroom_w = max(
-                0.0,
-                max_battery_discharge_kw * 1000 - other_battery_discharge_w,
-            )
-            # With active psm control, the later departure planner may select
-            # three phases. Keep this battery-derived current cap conservative
-            # for that maximum phase count rather than the static fallback.
-            solar_phases = 3 if phase_control_available else phases
-            solar_current_limit_a = int(
-                battery_headroom_w // (230.0 * solar_phases)
-            )
-            overflow = plan_solar_overflow_absorption(
-                pv_profile=data.get("pv_forecast_profile_24h", []),
-                load_profile=data.get("learning_total_load_profile_24h", []),
-                battery_soc_pct=data.get("battery_soc_pct"),
-                battery_capacity_kwh=float(
-                    self._option(CONF_BATTERY_CAPACITY, DEFAULTS[CONF_BATTERY_CAPACITY])
-                ),
-                battery_reserve_soc_pct=max(
-                    float(self._option(
-                        CONF_BATTERY_RESERVE_SOC,
-                        DEFAULTS[CONF_BATTERY_RESERVE_SOC],
-                    )),
-                    float(self._option(
-                        CONF_BATTERY_PROTECT_SOC_PCT,
-                        DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
-                    )),
-                ),
-                ev_soc_pct=ev_soc,
-                ev_battery_capacity_kwh=float(
-                    self._option(
-                        CONF_EV_BATTERY_CAPACITY_KWH,
-                        DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
-                    )
-                ),
-                ev_charging_efficiency_pct=float(
-                    self._option(
-                        CONF_EV_CHARGING_EFFICIENCY_PCT,
-                        DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
-                    )
-                ),
-                ev_max_target_soc_pct=float(
-                    self._option(
-                        CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
-                        DEFAULTS[CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT],
-                    )
-                ),
-            )
-            if (
-                overflow.get("status") == "shift_available"
-                and solar_current_limit_a >= current_min_a
-            ):
-                deadline = datetime.fromisoformat(overflow["deadline_at"])
-                if target_soc is None or overflow["target_soc_pct"] > target_soc:
-                    target_soc = overflow["target_soc_pct"]
-                if departure is None or deadline < departure:
-                    departure = deadline
-                trip = {
-                    **trip,
-                    "source": (
-                        "solar_overflow"
-                        if trip.get("source") != "mobility_history"
-                        else "mobility_history"
-                    ),
-                    "departure_at": departure,
-                    "target_soc_pct": target_soc,
-                    "solar_overflow": overflow,
-                }
-
         previous_phases = None
-        if self._same_manual_trip(trip, departure, target_soc):
+        previous_phases = None
+        if self._same_trip(trip, departure, target_energy_wh):
             previous_status = self._last_ev_action.get("status")
             if previous_status in {
                 "automatic_stop",
                 "default_charge",
-                "default_charge_waiting_for_soc",
+                "default_charge_target_reached",
                 "default_charge_waiting_for_energy",
             }:
                 previous_phases = self._last_ev_action.get("charging_phases")
@@ -1572,17 +1467,13 @@ class HEMSControlAdapter:
             preferred_phases=previous_phases,
             priority_override=trip.get("source") == "manual_trip",
             connected=connected,
-            ev_soc_pct=ev_soc,
-            target_soc_pct=target_soc,
+            ev_soc_pct=None,
+            target_soc_pct=None,
             departure_at=departure,
             now=now,
             timezone_name=self.hass.config.time_zone or "UTC",
-            battery_capacity_kwh=float(
-                self._option(
-                    CONF_EV_BATTERY_CAPACITY_KWH,
-                    DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
-                )
-            ),
+            battery_capacity_kwh=0.0,
+            required_energy_wh=target_energy_wh,
             projected_quarter_net_import_kw=data.get(
                 "projected_quarter_net_import_kw"
             ),
@@ -1593,33 +1484,14 @@ class HEMSControlAdapter:
             safety_margin_pct=float(
                 self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
             ),
-            max_current_a=(
-                min(effective_current_cap_a, solar_current_limit_a)
-                if trip.get("solar_overflow") and solar_current_limit_a is not None
-                else effective_current_cap_a
-            ),
+            max_current_a=effective_current_cap_a,
             min_current_a=current_min_a,
             current_step_a=current_step_a,
             phases=phases,
-            schedule_lead_hours=(
-                min(
-                    24,
-                    max(
-                        int(
-                            self._option(
-                                CONF_EV_SCHEDULE_LEAD_HOURS,
-                                DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
-                            )
-                        ),
-                        int(max(1, (departure - now).total_seconds() // 3600 + 1)),
-                    ),
-                )
-                if trip.get("solar_overflow") and departure is not None
-                else int(
-                    self._option(
-                        CONF_EV_SCHEDULE_LEAD_HOURS,
-                        DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
-                    )
+            schedule_lead_hours=int(
+                self._option(
+                    CONF_EV_SCHEDULE_LEAD_HOURS,
+                    DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
                 )
             ),
             charging_efficiency_pct=float(
@@ -1629,22 +1501,15 @@ class HEMSControlAdapter:
                 )
             ),
         )
-        schedule = self._stabilize_manual_trip_schedule(
+        schedule = self._stabilize_trip_schedule(
             schedule,
             trip,
             departure=departure,
-            target_soc=target_soc,
-            ev_soc=ev_soc,
+            target_energy_wh=target_energy_wh,
             now=now,
             current_limit_a=effective_current_cap_a,
             phase_control_available=phase_control_available,
             timezone_name=self.hass.config.time_zone or "UTC",
-            charging_efficiency_pct=float(
-                self._option(
-                    CONF_EV_CHARGING_EFFICIENCY_PCT,
-                    DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
-                )
-            ),
         )
 
         pv_telemetry_issue = self._pv_telemetry_issue(data)
@@ -1658,31 +1523,10 @@ class HEMSControlAdapter:
                 ),
             }
 
-        if schedule.get("mode") == "default_charge" and (
-            ev_soc is None
-            or ev_soc_age is None
-            or not 0 <= ev_soc_age <= GOE_DEFAULT_FALLBACK_MAX_SOC_AGE_SECONDS
-        ):
-            age_text = (
-                "unavailable"
-                if ev_soc_age is None
-                else f"{ev_soc_age:.0f} seconds old"
-            )
-            schedule = {
-                **schedule,
-                "mode": "eco",
-                "default_fallback_blocked": True,
-                "reason": (
-                    "The departure target is at risk, but supervised Default/Basic "
-                    "charging needs a valid ID.4 SoC snapshot from the last 24 hours. "
-                    f"The current SoC is {age_text}."
-                ),
-            }
-
         if (
             connected
             and departure is not None
-            and target_soc is not None
+            and target_energy_wh is not None
             and current_limits is None
         ):
             schedule = {
@@ -1731,8 +1575,7 @@ class HEMSControlAdapter:
             default_energy_control = await self._ensure_goe_default_energy_limit(
                 schedule=schedule,
                 now=now,
-                ev_soc=ev_soc,
-                ev_soc_age=ev_soc_age,
+                trip_key=str(trip.get("trip_key") or ""),
             )
             if not default_energy_control["ok"]:
                 schedule = {
@@ -2001,7 +1844,9 @@ class HEMSControlAdapter:
             "departure_at": (
                 departure.isoformat() if departure is not None else trip.get("departure_at")
             ),
-            "target_soc_pct": target_soc,
+            "target_soc_pct": None,
+            "target_energy_wh": target_energy_wh,
+            "trip_key": trip.get("trip_key"),
             "reason": schedule.get("reason") or trip.get("reason"),
             "planning_status": trip.get("status"),
             "departure_support": trip.get("departure_support", 0),
@@ -2058,7 +1903,7 @@ class HEMSControlAdapter:
             "connection_age_seconds": connection_age,
             "pv_data_error": self._pv_last_error,
             "goe_pv_telemetry": dict(self._pv_data_diagnostics),
-            "solar_overflow": trip.get("solar_overflow"),
+            "energy_target_source": trip.get("source", trip.get("status")),
         }
 
 
@@ -2386,49 +2231,33 @@ class HEMSControlAdapter:
         *,
         departure: datetime,
         distance_km: float,
-        current_soc_pct: float,
-        current_soc_updated_at: str | None = None,
-        current_soc_age_seconds: float | None = None,
     ) -> dict:
-        """Persist a one-off trip plan expressed as distance and departure."""
+        """Persist a one-off distance/departure plan without requesting vehicle SoC."""
         if departure.tzinfo is None:
             raise ValueError("Departure must include a timezone.")
         if departure <= datetime.now(departure.tzinfo):
             raise ValueError("Departure must be in the future.")
-        target = manual_trip_target_soc(
-            current_soc_pct=float(current_soc_pct),
+        energy_wh = required_trip_charge_energy_wh(
             distance_km=float(distance_km),
-            battery_capacity_kwh=float(
-                self._option(
-                    CONF_EV_BATTERY_CAPACITY_KWH,
-                    DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
-                )
-            ),
-            consumption_kwh_per_100km=float(
-                self._option(
-                    CONF_EV_CONSUMPTION_KWH_PER_100KM,
-                    DEFAULTS[CONF_EV_CONSUMPTION_KWH_PER_100KM],
-                )
-            ),
-            buffer_pct=float(
-                self._option(
-                    CONF_EV_TARGET_SOC_BUFFER_PCT,
-                    DEFAULTS[CONF_EV_TARGET_SOC_BUFFER_PCT],
-                )
-            ),
+            consumption_kwh_per_100km=float(self._option(
+                CONF_EV_CONSUMPTION_KWH_PER_100KM,
+                DEFAULTS[CONF_EV_CONSUMPTION_KWH_PER_100KM],
+            )),
+            charging_efficiency_pct=float(self._option(
+                CONF_EV_CHARGING_EFFICIENCY_PCT,
+                DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
+            )),
+            buffer_pct=float(self._option(
+                CONF_EV_TARGET_SOC_BUFFER_PCT,
+                DEFAULTS[CONF_EV_TARGET_SOC_BUFFER_PCT],
+            )),
         )
+        if energy_wh is None:
+            raise ValueError("Trip distance or energy settings are outside safe limits.")
         plan = {
             "source": "manual_trip",
             "departure_at": departure.isoformat(),
             "distance_km": round(float(distance_km), 1),
-            "target_soc_pct": target,
-            "initial_soc_pct": round(float(current_soc_pct), 1),
-            "initial_soc_updated_at": current_soc_updated_at,
-            "initial_soc_age_seconds": (
-                round(float(current_soc_age_seconds), 1)
-                if current_soc_age_seconds is not None
-                else None
-            ),
             "created_at": datetime.now(UTC).isoformat(),
         }
         self.history.set_trip_plan(plan)
