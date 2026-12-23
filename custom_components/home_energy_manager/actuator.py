@@ -1225,6 +1225,9 @@ class HEMSControlAdapter:
         data: dict,
         now: datetime,
         journey_ac_energy_wh: float | None,
+        *,
+        connected: bool = False,
+        charging_power_w: float | None = None,
     ) -> dict:
         """Freeze one planning-only ID.4 SoC snapshot into a persistent GO-E Wh target."""
         trip_key = trip.get("trip_key")
@@ -1241,6 +1244,28 @@ class HEMSControlAdapter:
             and existing.get("status") == "ready"
         ):
             return dict(existing)
+
+        # Never sample ID.4 cloud data once a connected charging session has
+        # started. A learned trip without a prior snapshot stays ECO until a
+        # later trip-planning event can safely create one.
+        if connected:
+            if charging_power_w is not None and charging_power_w > 150:
+                return {
+                    "status": "waiting_for_energy_estimate",
+                    "reason": "A charging session is already active; ID.4 SoC is not used as live feedback.",
+                }
+            _, wh_entity_id = self._goe_energy_limit_entities()
+            session_wh, _, session_error = self._goe_session_energy_wh(
+                wh_entity_id, now
+            )
+            if session_error or session_wh is None or session_wh > 100:
+                return {
+                    "status": "waiting_for_energy_estimate",
+                    "reason": (
+                        "GO-E does not confirm a fresh, empty charging session. "
+                        "A new ID.4 planning snapshot is not read during charging."
+                    ),
+                }
 
         try:
             capacity_kwh = float(self._option(
@@ -1615,6 +1640,8 @@ class HEMSControlAdapter:
             data,
             now,
             float(target_energy_wh) if target_energy_wh is not None else None,
+            connected=connected,
+            charging_power_w=ev_power,
         )
         control_energy_wh = (
             float(energy_plan["charge_energy_shortfall_wh"])
@@ -2452,9 +2479,20 @@ class HEMSControlAdapter:
         }
         self.history.set_trip_plan(plan)
         self.history.clear_ev_energy_plan()
+        trip = {
+            "trip_key": f"manual_trip|{departure.isoformat()}|{float(distance_km):.1f}",
+            "source": "manual_trip",
+            "distance_km": round(float(distance_km), 1),
+        }
+        energy_plan = await self._get_or_create_ev_energy_plan(
+            trip,
+            self.coordinator.data if isinstance(self.coordinator.data, dict) else {},
+            datetime.now(UTC),
+            float(energy_wh),
+        )
         await self.history.async_save(force=True)
         await self.coordinator.async_request_refresh()
-        return plan
+        return {**plan, "energy_plan_status": energy_plan.get("status")}
 
     async def async_clear_trip(self) -> None:
         """Remove a pending manual trip plan."""
