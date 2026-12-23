@@ -2449,7 +2449,7 @@ class HEMSControlAdapter:
         departure: datetime,
         distance_km: float,
     ) -> dict:
-        """Persist a one-off distance/departure plan without requesting vehicle SoC."""
+        """Persist a one-off trip and freeze its planning-only ID.4 SoC snapshot."""
         if departure.tzinfo is None:
             raise ValueError("Departure must include a timezone.")
         if departure <= datetime.now(departure.tzinfo):
