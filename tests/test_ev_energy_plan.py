@@ -1,6 +1,6 @@
+import asyncio
 from datetime import datetime
 from types import SimpleNamespace
-import asyncio
 
 from custom_components.home_energy_manager.actuator import HEMSControlAdapter
 from custom_components.home_energy_manager.const import (
