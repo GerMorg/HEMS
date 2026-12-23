@@ -967,7 +967,13 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 probatio.Optional(CONF_EV_ODOMETER_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="sensor")
                 ),
-                probatio.Optional(CONF_EV_PLANNING_SOC_ENTITY): selector.EntitySelector(
+                probatio.Optional(
+                    CONF_EV_PLANNING_SOC_ENTITY,
+                    default=self._options.get(
+                        CONF_EV_PLANNING_SOC_ENTITY,
+                        self._options.get("ev_soc_entity"),
+                    ),
+                ): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="sensor")
                 ),
                 probatio.Optional(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY): selector.EntitySelector(
