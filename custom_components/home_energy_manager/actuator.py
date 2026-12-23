@@ -367,7 +367,10 @@ class HEMSControlAdapter:
             }
         baseline = self.history.control_baseline(role, dwo_id)
         if baseline is None or baseline.get("unit", "Wh") not in {"Wh", "kWh"}:
-            return {"ok": False, "reason": "The stored GO-e DWO baseline is unavailable or invalid."}
+            return {
+                "ok": False,
+                "reason": "The stored GO-e DWO baseline is unavailable or invalid.",
+            }
         if session_error or session_wh is None:
             return {
                 "ok": False,
@@ -378,7 +381,10 @@ class HEMSControlAdapter:
                 "session_energy_age_seconds": session_age,
             }
         if not trip_key:
-            return {"ok": False, "reason": "A stable trip identity is required for bounded charging."}
+            return {
+                "ok": False,
+                "reason": "A stable trip identity is required for bounded charging.",
+            }
 
         active_target = baseline.get("session_target_wh")
         session_start = baseline.get("session_start_wh")
@@ -428,9 +434,15 @@ class HEMSControlAdapter:
             if baseline.get("unit", "Wh") == "kWh":
                 original_limit *= 1000
         except (TypeError, ValueError, OverflowError):
-            return {"ok": False, "reason": "The GO-e energy target or original user DWO limit is invalid."}
+            return {
+                "ok": False,
+                "reason": "The GO-e energy target or original user DWO limit is invalid.",
+            }
         if not isfinite(requested_energy_wh) or not 100 <= requested_energy_wh <= 200_000:
-            return {"ok": False, "reason": "The requested GO-e session-energy target is outside safe bounds."}
+            return {
+                "ok": False,
+                "reason": "The requested GO-e session-energy target is outside safe bounds.",
+            }
 
         active_target_wh = session_wh + requested_energy_wh
         user_limit_restricts_target = original_limit > 0 and original_limit < active_target_wh
@@ -438,15 +450,24 @@ class HEMSControlAdapter:
             if original_limit <= session_wh + 10:
                 return {
                     "ok": False,
-                    "reason": "The original user DWO limit has already been reached or is too close.",
+                    "reason": (
+                        "The original user DWO limit has already been reached "
+                        "or is too close."
+                    ),
                 }
             active_target_wh = min(active_target_wh, original_limit)
         if active_target_wh <= session_wh + 10:
-            return {"ok": False, "reason": "The remaining energy is too small for a safe DWO tranche."}
+            return {
+                "ok": False,
+                "reason": "The remaining energy is too small for a safe DWO tranche.",
+            }
 
         dwo_state_value = self._goe_energy_limit_state_value(dwo_id, active_target_wh)
         if dwo_state_value is None:
-            return {"ok": False, "reason": "The GO-E DWO number unit is not supported or available."}
+            return {
+                "ok": False,
+                "reason": "The GO-E DWO number unit is not supported or available.",
+            }
         self._goe_baseline_restore_pending = True
         if not await self._write_entity(dwo_id, dwo_state_value):
             rollback = await self.async_restore_originals(roles={GOE_CHARGE_ENERGY_LIMIT_ROLE})
@@ -471,7 +492,10 @@ class HEMSControlAdapter:
                 "GO-e Default/Basic is supervised only by the fresh GO-e WH "
                 "session counter and native DWO energy ceiling."
                 if not user_limit_restricts_target
-                else "The user's existing GO-e energy limit is more restrictive than the calculated trip target."
+                else (
+                    "The user's existing GO-e energy limit is more restrictive "
+                    "than the calculated trip target."
+                )
             ),
             "session_energy_wh": session_wh,
             "energy_limit_wh": round(active_target_wh, 1),
@@ -1081,7 +1105,9 @@ class HEMSControlAdapter:
         manual = self.history.trip_plan
         if isinstance(manual, dict):
             try:
-                departure = datetime.fromisoformat(str(manual["departure_at"]).replace("Z", "+00:00"))
+                departure = datetime.fromisoformat(
+                    str(manual["departure_at"]).replace("Z", "+00:00")
+                )
                 distance_km = float(manual["distance_km"])
             except (KeyError, TypeError, ValueError, OverflowError):
                 self.history.clear_trip_plan()
@@ -1108,7 +1134,10 @@ class HEMSControlAdapter:
                             "departure_at": departure,
                             "distance_km": distance_km,
                             "source": "manual_trip",
-                            "reason": "Trip distance, consumption, charging efficiency or energy buffer is outside its safe range.",
+                            "reason": (
+                                "Trip distance, consumption, charging efficiency or "
+                                "energy buffer is outside its safe range."
+                            ),
                         }
                     trip_key = f"manual_trip|{departure.isoformat()}|{distance_km:.1f}"
                     return {
@@ -1138,11 +1167,19 @@ class HEMSControlAdapter:
             return learned
         try:
             departure = datetime.fromisoformat(str(learned["departure_at"]).replace("Z", "+00:00"))
-            distance_km = float(learned.get("target_distance_km", learned.get("median_trip_distance_km")))
+            distance_km = float(
+                learned.get("target_distance_km", learned.get("median_trip_distance_km"))
+            )
         except (KeyError, TypeError, ValueError, OverflowError):
-            return {"status": "warming_up", "reason": "The odometer-based mobility result is incomplete."}
+            return {
+                "status": "warming_up",
+                "reason": "The odometer-based mobility result is incomplete.",
+            }
         if departure.tzinfo is None or departure <= now:
-            return {"status": "warming_up", "reason": "The learned departure time is no longer in the future."}
+            return {
+                "status": "warming_up",
+                "reason": "The learned departure time is no longer in the future.",
+            }
 
         energy_wh = required_trip_charge_energy_wh(
             distance_km=distance_km,
@@ -1270,7 +1307,11 @@ class HEMSControlAdapter:
                 "recommended_current_a": current_a,
                 "stop_time_seconds": stop_time_seconds(departure, timezone_name),
                 "phases": previous_phases,
-                "phase_mode": ("1" if previous_phases == 1 else "2") if phase_control_available else None,
+                "phase_mode": (
+                    ("1" if previous_phases == 1 else "2")
+                    if phase_control_available
+                    else None
+                ),
             }
         if (
             previous_status == "automatic_stop"
@@ -1450,7 +1491,6 @@ class HEMSControlAdapter:
             if current_limits is not None
             else 0
         )
-        previous_phases = None
         previous_phases = None
         if self._same_trip(trip, departure, target_energy_wh):
             previous_status = self._last_ev_action.get("status")
