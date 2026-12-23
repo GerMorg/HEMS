@@ -143,7 +143,7 @@ flowchart TD
 
 ### 5.2 Diagnose am Sensor „ID.4-Fahrtplanung“
 
-Ausgegeben werden Lernstatus und Grund, Sampleanzahl, Abfahrts-/Reconnect-Übergänge, Abfahrten mit SoC, fehlende Abfahrts-Kilometerstand-Werte, neue Rückkehr-Kilometerstand-Reports, offene Rückkehrmessungen sowie verworfene Kilometerstandsdifferenzen. So lässt sich erkennen, ob die Kette am Verbindungszustand oder am verzögerten VW-Kilometerstands-Report wartet.
+Ausgegeben werden Lernstatus und Grund, Sampleanzahl, Abfahrts-/Reconnect-Übergänge, Abfahrten mit Kilometerstands-Startwert, fehlende Kilometerstands-Startwerte, neue Rückkehr-Kilometerstand-Reports, offene Rückkehrmessungen sowie verworfene Kilometerstandsdifferenzen. So lässt sich erkennen, ob die Kette am Verbindungszustand oder am verzögerten VW-Kilometerstands-Report wartet.
 
 ## 6. Lastlernen und Prognose
 
