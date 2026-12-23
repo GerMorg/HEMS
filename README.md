@@ -49,7 +49,7 @@ session energy (Wh) bound the fallback.
 
 **Fronius battery support:** HEMS may lower the battery discharge power limit when the conservative 24-hour PV outlook is below household demand and the battery SoC is below its protection target. It releases the limit for an imminent 15-minute grid peak. It never writes the inverter AC power limit, battery grid-charging mode, native minimum reserve or backup reserve. Active Fronius setpoints require the official integration's automatic-revert option; that integration already resends active limits on its 15-minute heartbeat.
 
-**Battery-to-EV solar-overflow shifting:** this feature is temporarily not dispatched by v0.6.15. It depends on knowing the vehicle's available stored energy, which cannot safely be inferred from a GO-E session counter alone. It will be re-enabled only after the HEMS-owned EV energy ledger is implemented and validated; ID.4 live SoC will not be reintroduced into the regulation loop.
+**Battery-to-EV solar-overflow shifting:** this feature is temporarily not dispatched by v0.6.15. It needs a separately validated energy-transfer plan that accounts for the frozen trip target, GO-E session Wh and battery reserve. The ordinary EV live-control loop does not read ID.4 SoC and this feature will not reintroduce live vehicle-cloud feedback.
 
 The original mapped device values are persisted before the first write and restored when the operating mode leaves Active or the integration unloads. Next Trip energy/time/current baselines are restored only when HEMS actually leaves Next Trip; Default/Basic's DWO ceiling is kept active until the charger has first switched back to ECO or Next Trip. Steady ECO evaluations no longer reapply manual values every 15 seconds. GO-e setpoint writes are confirmed against the corresponding Home Assistant entity state (up to three seconds); a missing readback is reported as a failed write and triggers rollback/recovery. The GO-e entity readback and WH session counter are device-reported API values, not a physical meter validation of energy delivered to the battery. Separately, the HEMS data-quality sensor exposes go-e PV telemetry status, latest payload, last send attempt, last acknowledgement and errors as attributes. The `set_pv_data` API acknowledgement confirms receipt of PV/grid/battery telemetry, not physical energy flow; compare the reported values with go-e diagnostics and live meter readings. The go-e service sends PV telemetry only while the vehicle is connected in WAN mode. Hardware-in-the-loop validation against the physical GEN24/Reserva/go-e installation remains outstanding.
 
@@ -86,11 +86,14 @@ trips, separates weekdays from weekends and uses median departure time and
 distance. Until sufficient evidence exists, its state remains
 `warming_up`; it does not invent a trip distance.
 
-The ID.4 odometer is used only for mobility learning. The ID.4 SoC,
-estimated range and vehicle-cloud power are not HEMS regulation inputs and are
-not sampled for trip planning. The mapped **vehicle-connected** binary sensor
-must come from the same GO-E APIv2 charger as the control entities; an
-ID.4/Volkswagen connection sensor is not accepted for active regulation. If a
+The ID.4 odometer is used only for mobility learning. For a new trip plan,
+the ID.4 SoC may be sampled once (maximum age 24 hours) together with the
+configured usable battery capacity to calculate whether a top-up is needed.
+That Wh target is persisted for the trip. Subsequent ID.4 SoC, range and
+vehicle-cloud power updates are never used as live charging feedback. The
+mapped **vehicle-connected** binary sensor must come from the same GO-E APIv2
+charger as the control entities; an ID.4/Volkswagen connection sensor is not
+accepted for active regulation. If a
 GO-E charging-power sensor is mapped, it must also belong to that same charger.
 GO-E session WH is energy delivered since plug-in; it is not the energy
 currently stored in the vehicle battery.
@@ -98,21 +101,27 @@ currently stored in the vehicle battery.
 For a one-off journey, HEMS provides native dashboard inputs:
 **ID.4 Abfahrtsdatum**, **ID.4 Abfahrtszeit**, **ID.4 Streckenlänge** (km),
 **ID.4-Fahrt planen**, **ID.4-Fahrtplan löschen** and the **ID.4 trip planning
-status** sensor. These controls are available without an ID.4 SoC entity.
-Configured consumption, charging efficiency and the energy buffer convert
-distance into journey AC energy in Wh. That is a journey requirement, not an
-instruction to add the same amount at the wallbox.
+status** sensor. The form remains available without an ID.4 SoC entity, but
+automatic scheduled grid top-up requires a fresh planning-only SoC snapshot
+and the exact usable battery capacity. Configured consumption and the energy
+buffer calculate the journey's battery-energy requirement; the snapshot then
+determines only the deficit to add at the wallbox.
 
-In v0.6.15, scheduled grid top-up is blocked until a persistent HEMS-owned EV
-energy ledger is initialized and has at least 80% confidence. Without that
-ledger, GO-E remains in ECO/PV-surplus mode; HEMS does not select Next Trip or
-Default/Basic from distance alone. The planned ledger will start from a
-user-entered available-energy value, then update from GO-E-delivered Wh and
-odometer-derived driving consumption. Public charging or other unobserved
-energy changes will require a manual correction. Battery-to-EV solar-overflow
-shifting is also disabled until it can use the same validated ledger. Device
-writes remain disabled in Monitor and Shadow; **Active** is required for
-actual go-e charging control.
+At the creation of a new trip energy plan, HEMS reads the planning-only
+ID.4 SoC snapshot and configured usable battery capacity once, calculates the
+battery-side shortfall and persists the resulting wallbox Wh target per trip.
+If the available energy already covers the planned journey, the GO-E target is
+0 Wh and HEMS leaves the charger in ECO rather than adding the full journey
+energy. A missing/stale snapshot (older than 24 hours) or an unset capacity
+blocks automatic grid top-up safely. During charging, the stored target is
+immutable; live control uses GO-E session energy, connection/current telemetry
+and HEMS grid/PV/battery measurements only. Default/Basic remains protected by
+a fresh GO-E WH session counter and native DWO ceiling. Public charging or
+other unobserved energy changes are not inferred from delayed vehicle cloud
+data; a new trip plan takes a new snapshot. Battery-to-EV solar-overflow
+shifting remains disabled pending separate validation. Device writes remain
+disabled in Monitor and Shadow; **Active** is required for actual go-e
+charging control.
 
 ## System design and control logic
 
