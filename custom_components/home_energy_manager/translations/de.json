@@ -34,7 +34,6 @@
           "pv_energy_total_entity": "Kumulierte PV-Energie (kWh)",
           "battery_soc_entity": "Speicher-Ladezustand",
           "battery_power_entity": "Batterie-Leistung (positiv = Laden, abhängig von Vorzeichenkonfiguration)",
-          "ev_soc_entity": "ID.4 Ladezustand",
           "ev_charging_power_entity": "go-e Ladeleistung",
           "pv_forecast_today_entity": "PV-Prognose heute (kWh)",
           "pv_forecast_tomorrow_entity": "PV-Prognose morgen (kWh)",
