@@ -158,7 +158,6 @@ ROLE_PV_ENERGY_TOTAL = "pv_energy_total"
 ROLE_HOUSE_LOAD_POWER = "house_load_power"  # Derived; no source entity is required
 ROLE_BATTERY_SOC = "battery_soc"
 ROLE_BATTERY_POWER = "battery_power"
-ROLE_EV_SOC = "ev_soc"
 ROLE_EV_CHARGING_POWER = "ev_charging_power"
 ROLE_PV_FORECAST_TODAY = "pv_forecast_today"
 ROLE_PV_FORECAST_TOMORROW = "pv_forecast_tomorrow"
@@ -173,7 +172,6 @@ ENTITY_ROLES = (
     ROLE_PV_ENERGY_TOTAL,
     ROLE_BATTERY_SOC,
     ROLE_BATTERY_POWER,
-    ROLE_EV_SOC,
     ROLE_EV_CHARGING_POWER,
     ROLE_PV_FORECAST_TODAY,
     ROLE_PV_FORECAST_TOMORROW,
