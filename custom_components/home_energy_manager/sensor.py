@@ -261,6 +261,7 @@ _OPTIONAL_SENSOR_ROLES = {
 RETIRED_SENSOR_KEYS = frozenset(
     {
         "battery_charge_power_w",
+        "ev_soc_pct",
         "battery_discharge_power_w",
         "pv_model_forecast_today_p10_kwh",
         "pv_model_forecast_today_p90_kwh",
