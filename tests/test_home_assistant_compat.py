@@ -1162,17 +1162,13 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
 
     asyncio.run(exercise())
 
-def test_goe_default_energy_limit_tightens_existing_target_when_soc_ages() -> None:
+
+def test_goe_default_energy_limit_requires_fresh_goe_session_wh() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
         dwo_state = SimpleNamespace(
-            state="unknown",
-            attributes={
-                "unit_of_measurement": "Wh",
-                "min": 0,
-                "max": 1_000_000,
-                "step": 10,
-            },
+            state="10500",
+            attributes={"unit_of_measurement": "Wh", "min": 0, "max": 1_000_000, "step": 10},
             last_reported=now,
             last_updated=now,
             last_changed=now,
@@ -1180,31 +1176,36 @@ def test_goe_default_energy_limit_tightens_existing_target_when_soc_ages() -> No
         wh_state = SimpleNamespace(
             state="2500",
             attributes={"unit_of_measurement": "Wh"},
-            last_reported=now,
-            last_updated=now,
-            last_changed=now,
+            last_reported=now - timedelta(minutes=5),
+            last_updated=now - timedelta(minutes=5),
+            last_changed=now - timedelta(minutes=5),
         )
-        states = {
-            "number.goe_dwo": dwo_state,
-            "sensor.goe_wh": wh_state,
+        baselines = {
+            "goe_charge_energy_limit": {
+                "entity_id": "number.goe_dwo",
+                "domain": "number",
+                "value": 0.0,
+                "unit": "Wh",
+                "session_target_wh": 10500.0,
+                "session_start_wh": 2500.0,
+                "active_trip_key": "trip-1",
+            }
         }
-        baselines = {}
-
-        def capture(role, **kwargs):
-            baselines[role] = dict(kwargs)
-
         history = SimpleNamespace(
             control_baselines=baselines,
-            control_baseline=lambda role, entity_id: (
-                baselines.get(role)
-                if baselines.get(role, {}).get("entity_id") == entity_id
-                else None
-            ),
-            capture_control_baseline=capture,
+            control_baseline=lambda role, entity_id: baselines.get(role),
+            capture_control_baseline=Mock(),
             async_save=AsyncMock(),
         )
         adapter = HEMSControlAdapter(
-            SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: states.get(entity_id))),
+            SimpleNamespace(
+                states=SimpleNamespace(
+                    get=lambda entity_id: {
+                        "number.goe_dwo": dwo_state,
+                        "sensor.goe_wh": wh_state,
+                    }.get(entity_id)
+                )
+            ),
             SimpleNamespace(options={}, history=history),
         )
         adapter._goe_energy_limit_entities = Mock(
@@ -1212,32 +1213,16 @@ def test_goe_default_energy_limit_tightens_existing_target_when_soc_ages() -> No
         )
         adapter._write_entity = AsyncMock(return_value=True)
 
-        first = await adapter._ensure_goe_default_energy_limit(
+        result = await adapter._ensure_goe_default_energy_limit(
             schedule={"energy_wh": 8000.0},
             now=now,
-            ev_soc=55.0,
-            ev_soc_age=0.0,
+            trip_key="trip-1",
         )
-        assert first["energy_limit_wh"] == 10_500.0
-
-        # A previously broad target is tightened once the same VW snapshot
-        # becomes older than 15 minutes, even if it came from an older release.
-        wh_state.state = "3000"
-        wh_state.last_reported = now + timedelta(minutes=20)
-        wh_state.last_updated = wh_state.last_reported
-        wh_state.last_changed = wh_state.last_reported
-        second = await adapter._ensure_goe_default_energy_limit(
-            schedule={"energy_wh": 8000.0},
-            now=now + timedelta(minutes=20),
-            ev_soc=55.0,
-            ev_soc_age=1200.0,
-        )
-
-        assert second["energy_limit_wh"] == 7500.0
-        adapter._write_entity.assert_awaited_with("number.goe_dwo", 7500.0)
+        assert result["ok"] is False
+        assert "fresh WH session-energy counter" in result["reason"]
+        adapter._write_entity.assert_not_awaited()
 
     asyncio.run(exercise())
-
 
 def test_goe_default_energy_limit_respects_existing_user_ceiling() -> None:
     async def exercise() -> None:
