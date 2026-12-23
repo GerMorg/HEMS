@@ -1,15 +1,16 @@
-"""Small, transparent EV mobility learner and charging schedule helpers."""
+"""Mileage-based, GO-E-boundary mobility learning and energy helpers."""
 
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time, timedelta
+from math import ceil, isfinite
 from statistics import median
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 def _timestamp(value: Any) -> datetime | None:
-    """Parse an aware ISO timestamp; naive values are not safe for scheduling."""
+    """Parse an aware ISO timestamp; naive values are not safe for learning."""
     if isinstance(value, datetime):
         return value if value.tzinfo is not None else None
     if not isinstance(value, str):
@@ -21,17 +22,27 @@ def _timestamp(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo is not None else None
 
 
-def _soc(value: Any) -> float | None:
-    """Return a valid state-of-charge percentage."""
+def _odometer(value: Any) -> float | None:
+    """Return a finite, non-negative kilometre reading."""
     try:
         parsed = float(value)
     except (TypeError, ValueError, OverflowError):
         return None
-    return parsed if 0 <= parsed <= 100 else None
+    return parsed if isfinite(parsed) and 0 <= parsed <= 2_000_000 else None
 
 
 def _is_weekday(value: date) -> bool:
     return value.weekday() < 5
+
+
+def _trip_distance(start: float | None, end: float | None) -> float | None:
+    """Reject missing, reversed, implausible or effectively unchanged mileage."""
+    if start is None or end is None:
+        return None
+    distance = end - start
+    if not 0.5 <= distance <= 1000:
+        return None
+    return round(distance, 1)
 
 
 def infer_next_trip_plan(
@@ -43,30 +54,31 @@ def infer_next_trip_plan(
     retention_days: int = 45,
     minimum_support: int = 3,
 ) -> dict[str, Any]:
-    """Infer trips only from plug transitions and timestamped ID.4 SoC snapshots.
+    """Learn departure patterns and journey distance from GO-E plug events + odometer.
 
-    The ID.4 cloud value may remain unchanged for hours. Cached values are not
-    new measurements: a trip is complete only after a SoC report at or after
-    the reconnect event. Evidence counters are returned in every learner state.
+    Vehicle SoC is intentionally ignored. A journey starts when the GO-E
+    connection signal changes from connected to disconnected and ends when it
+    reconnects. Only a genuinely newer, monotonically increasing odometer
+    reading can label the travelled distance. Delayed mileage reports may
+    arrive during the unplugged interval or after reconnecting.
     """
     diagnostics = {
         "connection_sample_count": 0,
         "departure_transition_count": 0,
-        "departure_soc_support_count": 0,
-        "departures_without_soc_count": 0,
+        "departure_odometer_support_count": 0,
+        "departures_without_odometer_count": 0,
         "reconnect_transition_count": 0,
-        "post_reconnect_soc_report_count": 0,
+        "odometer_update_count": 0,
         "completed_trip_support": 0,
-        "completed_trips_without_departure_soc_count": 0,
-        "rejected_trip_soc_changes_count": 0,
-        "pending_return_soc_count": 0,
+        "pending_return_odometer_count": 0,
+        "rejected_trip_distances_count": 0,
         "matching_completed_trip_support": 0,
     }
     if now.tzinfo is None:
         return {
             "status": "timezone_unavailable",
             "departure_at": None,
-            "target_soc_pct": None,
+            "target_distance_km": None,
             "departure_support": 0,
             "minimum_support": minimum_support,
             "reason": "A timezone-aware current time is required.",
@@ -83,110 +95,147 @@ def infer_next_trip_plan(
     for sample in samples:
         stamp = _timestamp(sample.get("timestamp"))
         connected = sample.get("ev_connected")
-        state_of_charge = _soc(sample.get("ev_soc_pct"))
-        soc_stamp = _timestamp(sample.get("ev_soc_updated_at"))
-        if stamp is None or stamp.astimezone(UTC) < cutoff or not isinstance(connected, bool):
+        mileage = _odometer(sample.get("ev_odometer_km"))
+        mileage_stamp = _timestamp(sample.get("ev_odometer_updated_at"))
+        if (
+            stamp is None
+            or stamp.astimezone(UTC) < cutoff
+            or not isinstance(connected, bool)
+        ):
             continue
         stamp_utc = stamp.astimezone(UTC)
-        soc_stamp_utc = soc_stamp.astimezone(UTC) if soc_stamp is not None else None
-        # Reject clock-skewed source timestamps that are materially in the future.
-        if soc_stamp_utc is not None and soc_stamp_utc > stamp_utc + timedelta(seconds=60):
-            soc_stamp_utc = None
-        ordered.append((stamp_utc, connected, state_of_charge, soc_stamp_utc))
+        mileage_stamp_utc = (
+            mileage_stamp.astimezone(UTC) if mileage_stamp is not None else None
+        )
+        if (
+            mileage_stamp_utc is not None
+            and mileage_stamp_utc > stamp_utc + timedelta(seconds=60)
+        ):
+            mileage_stamp_utc = None
+        ordered.append((stamp_utc, connected, mileage, mileage_stamp_utc))
     ordered.sort(key=lambda item: item[0])
     diagnostics["connection_sample_count"] = len(ordered)
 
-    departures: list[tuple[datetime, float | None]] = []
-    trip_drops: list[tuple[datetime, float]] = []
+    departures: list[datetime] = []
+    completed_trips: list[tuple[datetime, float]] = []
     previous_connected: bool | None = None
-    latest_soc: float | None = None
-    latest_soc_at: datetime | None = None
-    open_departure: tuple[datetime, float | None, datetime | None] | None = None
-    reconnect_at: datetime | None = None
+    latest_odometer: float | None = None
+    latest_odometer_at: datetime | None = None
+    open_trip: dict[str, Any] | None = None
 
-    for stamp, connected, state_of_charge, soc_stamp in ordered:
-        if (
-            state_of_charge is not None
-            and soc_stamp is not None
-            and (latest_soc_at is None or soc_stamp > latest_soc_at)
-        ):
-            latest_soc = state_of_charge
-            latest_soc_at = soc_stamp
+    def finish_trip() -> None:
+        nonlocal open_trip
+        if open_trip is None:
+            return
+        distance = _trip_distance(
+            open_trip.get("start_odometer_km"),
+            open_trip.get("end_odometer_km"),
+        )
+        if distance is None:
+            diagnostics["rejected_trip_distances_count"] += 1
+        else:
+            completed_trips.append((open_trip["departure_at"], distance))
+        open_trip = None
+
+    for stamp, connected, mileage, mileage_at in ordered:
+        new_odometer = False
+        if mileage is not None and mileage_at is not None:
+            if latest_odometer_at is None or mileage_at > latest_odometer_at:
+                if latest_odometer is None or mileage >= latest_odometer - 0.1:
+                    latest_odometer = mileage
+                    latest_odometer_at = mileage_at
+                    diagnostics["odometer_update_count"] += 1
+                    new_odometer = True
 
         if previous_connected is True and not connected:
-            departure_soc = latest_soc
-            departure_soc_at = latest_soc_at
-            if (
-                departure_soc_at is None
-                or departure_soc_at > stamp
-                or stamp - departure_soc_at > timedelta(hours=24)
-            ):
-                departure_soc = None
-            departures.append((stamp, departure_soc))
+            # A stale odometer remains a useful total mileage value while the
+            # car is parked. Bound it to the retained history, not to the VW
+            # cloud's short live-control freshness window.
+            start_is_valid = (
+                latest_odometer is not None
+                and latest_odometer_at is not None
+                and latest_odometer_at <= stamp + timedelta(seconds=60)
+                and stamp - latest_odometer_at <= timedelta(days=retention_days)
+            )
+            start_value = latest_odometer if start_is_valid else None
+            start_at = latest_odometer_at if start_is_valid else None
+            departures.append(stamp)
             diagnostics["departure_transition_count"] += 1
-            if departure_soc is None:
-                diagnostics["departures_without_soc_count"] += 1
+            if start_value is None:
+                diagnostics["departures_without_odometer_count"] += 1
             else:
-                diagnostics["departure_soc_support_count"] += 1
-            open_departure = (stamp, departure_soc, departure_soc_at)
-            reconnect_at = None
-        elif previous_connected is False and connected and open_departure is not None:
-            if timedelta(0) < stamp - open_departure[0] <= timedelta(days=3):
-                reconnect_at = stamp
+                diagnostics["departure_odometer_support_count"] += 1
+            open_trip = {
+                "departure_at": stamp,
+                "start_odometer_km": start_value,
+                "start_odometer_at": start_at,
+                "reconnect_at": None,
+                "end_odometer_km": None,
+                "end_odometer_at": None,
+            }
+        elif previous_connected is False and connected and open_trip is not None:
+            duration = stamp - open_trip["departure_at"]
+            if timedelta(0) < duration <= timedelta(days=3):
+                open_trip["reconnect_at"] = stamp
                 diagnostics["reconnect_transition_count"] += 1
+                if (
+                    latest_odometer is not None
+                    and latest_odometer_at is not None
+                    and open_trip.get("start_odometer_at") is not None
+                    and latest_odometer_at > open_trip["start_odometer_at"]
+                ):
+                    open_trip["end_odometer_km"] = latest_odometer
+                    open_trip["end_odometer_at"] = latest_odometer_at
+                if open_trip.get("end_odometer_km") is not None:
+                    finish_trip()
             else:
-                open_departure = None
-                reconnect_at = None
+                open_trip = None
 
-        # A cached pre-trip SoC cannot close the trip.
+        # Odometer may be reported while unplugged or several hours after
+        # reconnect. Store the latest genuine increment and close exactly once.
         if (
-            connected
-            and reconnect_at is not None
-            and open_departure is not None
-            and state_of_charge is not None
-            and soc_stamp is not None
-            and soc_stamp >= reconnect_at
+            open_trip is not None
+            and new_odometer
+            and open_trip.get("start_odometer_at") is not None
+            and latest_odometer_at is not None
+            and latest_odometer_at > open_trip["start_odometer_at"]
         ):
-            diagnostics["post_reconnect_soc_report_count"] += 1
-            departure_stamp, departure_soc, _ = open_departure
-            if departure_soc is None:
-                diagnostics["completed_trips_without_departure_soc_count"] += 1
-            else:
-                drop = departure_soc - state_of_charge
-                if 1.0 <= drop <= 80.0:
-                    trip_drops.append((departure_stamp, drop))
-                else:
-                    diagnostics["rejected_trip_soc_changes_count"] += 1
-            open_departure = None
-            reconnect_at = None
+            open_trip["end_odometer_km"] = latest_odometer
+            open_trip["end_odometer_at"] = latest_odometer_at
+            if open_trip.get("reconnect_at") is not None and connected:
+                finish_trip()
 
         previous_connected = connected
 
-    if open_departure is not None and reconnect_at is not None:
-        diagnostics["pending_return_soc_count"] = 1
-    diagnostics["completed_trip_support"] = len(trip_drops)
+    if open_trip is not None and open_trip.get("reconnect_at") is not None:
+        diagnostics["pending_return_odometer_count"] = 1
+    diagnostics["completed_trip_support"] = len(completed_trips)
 
     now_local = now.astimezone(zone)
     next_departure: datetime | None = None
     departure_support = 0
     departure_group: str | None = None
+    matching_departures: list[datetime] = []
     for day_offset in range(8):
         candidate_date = now_local.date() + timedelta(days=day_offset)
         group = "weekday" if _is_weekday(candidate_date) else "weekend"
-        matching = [
+        matching_departures = [
             stamp.astimezone(zone)
-            for stamp, _ in departures
-            if ("weekday" if _is_weekday(stamp.astimezone(zone).date()) else "weekend") == group
+            for stamp in departures
+            if ("weekday" if _is_weekday(stamp.astimezone(zone).date()) else "weekend")
+            == group
         ]
-        if len(matching) < minimum_support:
+        if len(matching_departures) < minimum_support:
             continue
-        minutes = [stamp.hour * 60 + stamp.minute for stamp in matching[-28:]]
+        minutes = [stamp.hour * 60 + stamp.minute for stamp in matching_departures[-28:]]
         typical_minute = int(median(minutes))
         hour, minute = divmod(typical_minute, 60)
-        candidate = datetime.combine(candidate_date, time(hour=hour, minute=minute), tzinfo=zone)
+        candidate = datetime.combine(
+            candidate_date, time(hour=hour, minute=minute), tzinfo=zone
+        )
         if candidate > now_local + timedelta(minutes=15):
             next_departure = candidate
-            departure_support = len(matching)
+            departure_support = len(matching_departures)
             departure_group = group
             break
 
@@ -194,115 +243,158 @@ def infer_next_trip_plan(
         return {
             "status": "warming_up",
             "departure_at": None,
-            "target_soc_pct": None,
+            "target_distance_km": None,
             "departure_support": len(departures),
             "minimum_support": minimum_support,
             "reason": (
-                "HEMS is still collecting repeated plug/unplug transitions. "
-                f"A stable departure pattern needs at least {minimum_support} matching departures."
+                "Mobility learning uses GO-E plug/unplug events and the ID.4 "
+                "odometer only. A stable departure pattern needs at least "
+                f"{minimum_support} matching departures."
             ),
             **diagnostics,
         }
 
-    matching_drops = [
-        drop for stamp, drop in trip_drops
+    matching_distances = [
+        distance
+        for stamp, distance in completed_trips
         if (
             "weekday" if _is_weekday(stamp.astimezone(zone).date()) else "weekend"
-        ) == departure_group
+        )
+        == departure_group
     ]
-    if len(matching_drops) < minimum_support:
-        matching_drops = [drop for _, drop in trip_drops[-12:]]
-    diagnostics["matching_completed_trip_support"] = len(matching_drops)
-    if len(matching_drops) < minimum_support:
+    if len(matching_distances) < minimum_support:
+        matching_distances = [distance for _, distance in completed_trips[-12:]]
+    diagnostics["matching_completed_trip_support"] = len(matching_distances)
+    if len(matching_distances) < minimum_support:
         return {
             "status": "warming_up",
             "departure_at": next_departure.isoformat(),
-            "target_soc_pct": None,
+            "target_distance_km": None,
             "departure_support": departure_support,
             "minimum_support": minimum_support,
             "reason": (
-                "HEMS has seen a departure pattern but needs at least "
-                f"{minimum_support} completed trips with a valid SoC report after reconnecting."
+                "A departure pattern is available, but mobility learning needs "
+                f"at least {minimum_support} completed trips with newer odometer "
+                "readings after GO-E reconnect."
             ),
             **diagnostics,
         }
 
-    typical_trip_soc = float(median(matching_drops[-12:]))
+    typical_distance = float(median(matching_distances[-12:]))
     return {
         "status": "learned",
         "source": "mobility_history",
         "departure_at": next_departure.isoformat(),
-        "target_soc_delta_pct": round(typical_trip_soc, 1),
-        "target_soc_buffer_pct": round(max(0.0, min(20.0, buffer_pct)), 1),
+        "target_distance_km": round(typical_distance, 1),
+        "median_trip_distance_km": round(typical_distance, 1),
         "departure_support": departure_support,
         "minimum_support": minimum_support,
         "day_group": departure_group,
+        "target_energy_buffer_pct": round(max(0.0, min(20.0, buffer_pct)), 1),
         **diagnostics,
     }
 
 
-def manual_trip_target_soc(
+def required_trip_charge_energy_wh(
     *,
-    current_soc_pct: float,
     distance_km: float,
-    battery_capacity_kwh: float,
     consumption_kwh_per_100km: float,
+    charging_efficiency_pct: float = 90.0,
     buffer_pct: float = 5.0,
-) -> float:
-    """Convert a manually planned distance into a conservative target SoC."""
-    values = (
-        current_soc_pct,
-        distance_km,
-        battery_capacity_kwh,
-        consumption_kwh_per_100km,
-        buffer_pct,
+) -> float | None:
+    """Convert journey distance to conservative AC wallbox energy, without SoC."""
+    try:
+        distance = float(distance_km)
+        consumption = float(consumption_kwh_per_100km)
+        efficiency = float(charging_efficiency_pct)
+        buffer = float(buffer_pct)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(isfinite(value) for value in (distance, consumption, efficiency, buffer)):
+        return None
+    if (
+        not 0 < distance <= 2000
+        or not 10 <= consumption <= 40
+        or not 80 <= efficiency <= 100
+        or not 0 <= buffer <= 20
+    ):
+        return None
+    battery_energy_wh = distance * consumption * 10.0
+    ac_energy_wh = battery_energy_wh * (1.0 + buffer / 100.0) / (
+        efficiency / 100.0
     )
-    if any(not isinstance(value, (int, float)) for value in values):
-        raise ValueError("Trip-planning inputs must be numeric.")
-    if not 0 <= current_soc_pct <= 100:
-        raise ValueError("Current EV SoC must be between 0 and 100 percent.")
-    if not 0 < distance_km <= 2000:
-        raise ValueError("Trip distance must be between 0 and 2000 km.")
-    if not 0 < battery_capacity_kwh <= 120:
-        raise ValueError("A valid usable EV battery capacity is required.")
-    if not 10 <= consumption_kwh_per_100km <= 40:
-        raise ValueError("Consumption must be between 10 and 40 kWh/100 km.")
-    if not 0 <= buffer_pct <= 20:
-        raise ValueError("The trip buffer must be between 0 and 20 percent.")
-
-    energy_kwh = distance_km * consumption_kwh_per_100km / 100
-    required_pct = energy_kwh / battery_capacity_kwh * 100
-    target_pct = required_pct + buffer_pct
-    if target_pct > 100:
-        raise ValueError(
-            "The planned distance exceeds the estimated full-battery range "
-            "including the configured safety buffer. Reduce the distance or "
-            "split the journey into multiple legs."
-        )
-    # The target is the SoC needed at departure, not current SoC plus trip
-    # energy. Never silently clamp an impossible trip to 100 percent.
-    return round(max(current_soc_pct, target_pct), 1)
+    return float(ceil(ac_energy_wh - 1e-9))
 
 
-def required_charge_energy_wh(
+def required_ev_charge_shortfall_wh(
     *,
-    current_soc_pct: float,
-    target_soc_pct: float,
-    battery_capacity_kwh: float,
+    journey_energy_wh: float,
+    available_energy_wh: float | None,
     charging_efficiency_pct: float = 90.0,
 ) -> float | None:
-    """Return AC wallbox energy required to reach a target vehicle SoC."""
-    if not 0 <= current_soc_pct <= 100 or not 0 <= target_soc_pct <= 100:
+    """Convert the battery-side journey shortfall into bounded GO-E AC energy.
+
+    Inputs are a planned journey's battery energy and the planning-only ID.4
+    battery snapshot. The caller must persist the result and never recalculate
+    it from vehicle telemetry during a live charging session.
+    """
+    values = (journey_energy_wh, available_energy_wh, charging_efficiency_pct)
+    if any(value is None or isinstance(value, bool) for value in values):
         return None
-    if not 0 < battery_capacity_kwh <= 120 or not 80 <= charging_efficiency_pct <= 100:
+    try:
+        journey, available, efficiency = (float(value) for value in values)
+    except (TypeError, ValueError, OverflowError):
         return None
-    stored_energy_wh = (
-        max(0.0, target_soc_pct - current_soc_pct)
-        / 100
-        * battery_capacity_kwh
-        * 1000
+    if not all(isfinite(value) for value in (journey, available, efficiency)):
+        return None
+    if (
+        not 0 < journey <= 200_000
+        or not 0 <= available <= 120_000
+        or not 80 <= efficiency <= 100
+    ):
+        return None
+    battery_shortfall_wh = max(0.0, journey - available)
+    return float(ceil(battery_shortfall_wh / (efficiency / 100.0) - 1e-9))
+
+
+def required_ev_charge_shortfall_ac_wh(
+    *,
+    journey_ac_energy_wh: float,
+    available_battery_energy_wh: float | None,
+    charging_efficiency_pct: float,
+) -> float | None:
+    """Return only the wallbox energy needed beyond the planning SoC snapshot.
+
+    Journey AC energy is converted back to estimated battery energy first.
+    The available battery energy is calculated from a one-time ID.4 SoC snapshot
+    and the configured usable capacity. The caller persists this result; it is
+    never recalculated from delayed vehicle telemetry during a live session.
+    """
+    if any(
+        isinstance(value, bool)
+        for value in (journey_ac_energy_wh, available_battery_energy_wh, charging_efficiency_pct)
+    ):
+        return None
+    try:
+        journey_ac = float(journey_ac_energy_wh)
+        available = float(available_battery_energy_wh)
+        efficiency = float(charging_efficiency_pct)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not all(isfinite(value) for value in (journey_ac, available, efficiency)):
+        return None
+    if (
+        not 100 <= journey_ac <= 200_000
+        or not 0 <= available <= 120_000
+        or not 80 <= efficiency <= 100
+    ):
+        return None
+    journey_battery_wh = journey_ac * efficiency / 100.0
+    return required_ev_charge_shortfall_wh(
+        journey_energy_wh=journey_battery_wh,
+        available_energy_wh=available,
+        charging_efficiency_pct=efficiency,
     )
-    return round(stored_energy_wh / (charging_efficiency_pct / 100), 0)
 
 
 def stop_time_seconds(departure: datetime, timezone_name: str) -> int | None:

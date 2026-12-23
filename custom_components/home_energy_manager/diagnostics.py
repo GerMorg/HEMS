@@ -87,7 +87,6 @@ async def async_get_config_entry_diagnostics(
             "house_load_power_w": data.get("house_load_power_w"),
             "house_base_load_power_w": data.get("house_base_load_power_w"),
             "battery_soc_pct": data.get("battery_soc_pct"),
-            "ev_soc_pct": data.get("ev_soc_pct"),
             "ev_charging_power_w": data.get("ev_charging_power_w"),
             "monthly_peak_import_kw": data.get("monthly_peak_import_kw"),
         },

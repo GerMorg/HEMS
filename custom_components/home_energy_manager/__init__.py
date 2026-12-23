@@ -13,7 +13,6 @@ from homeassistant.util import dt as dt_util
 
 from .const import (
     DOMAIN,
-    EV_SOC_PLANNING_MAX_AGE_SECONDS,
     PLATFORMS,
     SERVICE_CLEAR_TRIP,
     SERVICE_PLAN_TRIP,
@@ -49,28 +48,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HEMSConfigEntry) -> bool
             raise HomeAssistantError("Departure must be a valid date and time.")
         if departure.tzinfo is None:
             departure = dt_util.as_local(departure)
-        data = current.data or {}
-        soc = data.get("ev_soc_last_known_pct", data.get("ev_soc_pct"))
-        soc_age = data.get(
-            "ev_soc_age_seconds",
-            (data.get("sensor_age_seconds") or {}).get("ev_soc"),
-        )
-        if (
-            soc is None
-            or soc_age is None
-            or not 0 <= soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
-        ):
-            raise HomeAssistantError(
-                "A valid ID.4 SoC snapshot from the last 24 hours is required "
-                "to plan a trip. Check the vehicle integration."
-            )
         try:
             await current.control_adapter.async_plan_trip(
                 departure=departure,
                 distance_km=call.data["distance_km"],
-                current_soc_pct=float(soc),
-                current_soc_updated_at=data.get("ev_soc_snapshot_at"),
-                current_soc_age_seconds=float(soc_age),
             )
         except (ValueError, TypeError) as err:
             raise HomeAssistantError(str(err)) from err

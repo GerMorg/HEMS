@@ -11,7 +11,6 @@ from .const import (
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
-    ROLE_EV_SOC,
     ROLE_GRID_EXPORT_POWER,
     ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
@@ -58,12 +57,6 @@ _PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"(battery|batterie|akku).*(power|leistung)"),
         re.compile(r"(power|leistung).*(battery|batterie|akku)"),
     ),
-    ROLE_EV_SOC: (
-        re.compile(
-            r"(id.?4|volkswagen|vehicle|fahrzeug|vag).*(soc|state.?of.?charge|battery.?level)"
-        ),
-        re.compile(r"(soc|state.?of.?charge).*(id.?4|volkswagen|vehicle|fahrzeug|vag)"),
-    ),
     ROLE_EV_CHARGING_POWER: (
         re.compile(r"(go.?e|wallbox|charger|ladestation).*(power|leistung|charging)"),
         re.compile(r"(power|leistung).*(go.?e|wallbox|charger)"),
@@ -91,7 +84,7 @@ def _has_compatible_unit(role: str, state: State) -> bool:
         ROLE_EV_CHARGING_POWER,
     }:
         return unit in _POWER_UNITS
-    if role in {ROLE_BATTERY_SOC, ROLE_EV_SOC}:
+    if role == ROLE_BATTERY_SOC:
         return unit in _SOC_UNITS
     if role in {
         ROLE_PV_ENERGY_TOTAL,
@@ -117,10 +110,6 @@ def _score(role: str, state: State) -> int:
     ):
         return 0
     if role == ROLE_GRID_EXPORT_POWER and re.search(r"(import|bezug)", haystack):
-        return 0
-    if role == ROLE_EV_SOC and not re.search(
-        r"(id.?4|volkswagen|vehicle|fahrzeug|vag)", haystack
-    ):
         return 0
     if role == ROLE_PV_POWER and re.search(
         r"(inverter|wechselrichter).*(ac|output)|(ac|output).*(inverter|wechselrichter)",

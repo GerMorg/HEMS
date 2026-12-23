@@ -13,7 +13,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import HEMSConfigEntry
-from .const import DOMAIN, NAME, ROLE_EV_SOC, VERSION
+from .const import DOMAIN, NAME, VERSION
 from .coordinator import HEMSCoordinator
 from .trip_form import (
     MAX_TRIP_DISTANCE_KM,
@@ -28,10 +28,9 @@ async def async_setup_entry(
     entry: HEMSConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Expose the journey form only when vehicle SoC is mapped."""
+    """Expose the journey distance input without vehicle SoC."""
     coordinator: HEMSCoordinator = hass.data[DOMAIN][entry.entry_id]
-    if coordinator.entity_map.get(ROLE_EV_SOC):
-        async_add_entities([HEMSTripDistanceNumber(coordinator, entry)])
+    async_add_entities([HEMSTripDistanceNumber(coordinator, entry)])
 
 
 class HEMSTripDistanceNumber(CoordinatorEntity[HEMSCoordinator], NumberEntity):

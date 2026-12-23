@@ -1,7 +1,6 @@
 from datetime import UTC, date, datetime, time, timedelta
 from types import SimpleNamespace
 
-from custom_components.home_energy_manager.const import ROLE_EV_SOC
 from custom_components.home_energy_manager.sensor import _ev_trip_plan_status
 from custom_components.home_energy_manager.trip_form import (
     DEFAULT_TRIP_DISTANCE_KM,
@@ -127,7 +126,7 @@ def test_trip_plan_status_explains_active_mode_gate() -> None:
             "control_status": {},
         },
         history=history,
-        entity_map={ROLE_EV_SOC: "sensor.id4_soc"},
+        entity_map={},
     )
 
     assert _ev_trip_plan_status(coordinator) == (
@@ -135,7 +134,7 @@ def test_trip_plan_status_explains_active_mode_gate() -> None:
     )
 
 
-def test_trip_plan_status_waits_for_fresh_vehicle_soc() -> None:
+def test_trip_plan_status_does_not_wait_for_vehicle_soc() -> None:
     history = DraftHistory()
     history.trip_plan = {
         "departure_at": (datetime.now(UTC) + timedelta(days=1)).isoformat(),
@@ -144,12 +143,10 @@ def test_trip_plan_status_waits_for_fresh_vehicle_soc() -> None:
     coordinator = SimpleNamespace(
         data={
             "mode": "active",
-            "ev_soc_pct": 70,
-            "sensor_age_seconds": {"ev_soc": 1801},
             "control_status": {"ev": {"planning_status": "manual"}},
         },
         history=history,
-        entity_map={ROLE_EV_SOC: "sensor.id4_soc"},
+        entity_map={},
     )
 
-    assert _ev_trip_plan_status(coordinator) == "Warte auf aktuellen ID.4-Ladestand"
+    assert _ev_trip_plan_status(coordinator) == "Fahrt geplant – GO-e prüft Ladefenster"

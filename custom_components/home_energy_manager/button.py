@@ -16,10 +16,10 @@ from homeassistant.util import dt as dt_util
 
 from . import HEMSConfigEntry
 from .const import (
+    CONF_EV_CONNECTED_ENTITY,
+    CONF_EV_CONSUMPTION_KWH_PER_100KM,
     DOMAIN,
-    EV_SOC_PLANNING_MAX_AGE_SECONDS,
     NAME,
-    ROLE_EV_SOC,
     SERVICE_CLEAR_TRIP,
     SERVICE_PLAN_TRIP,
     VERSION,
@@ -40,7 +40,7 @@ async def async_setup_entry(
     """Set up maintenance and, when possible, journey-planning buttons."""
     coordinator: HEMSCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[ButtonEntity] = [HEMSRediscoverButton(coordinator, entry)]
-    if coordinator.entity_map.get(ROLE_EV_SOC):
+    if coordinator.options.get(CONF_EV_CONNECTED_ENTITY):
         entities.extend(
             [
                 HEMSPlanTripButton(coordinator, entry),
@@ -83,38 +83,23 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
 
     @property
     def available(self) -> bool:
-        """Enable planning only when the persisted form and live prerequisites are ready."""
+        """Enable planning when the draft is valid; ID.4 telemetry is not a prerequisite."""
         if not trip_draft_is_ready(self.coordinator.history):
             return False
-        now = dt_util.now()
-        departure = trip_draft_departure(self.coordinator.history, now)
-        if departure <= now:
-            return False
+        departure = trip_draft_departure(self.coordinator.history, dt_util.now())
         try:
-            capacity = float(
-                self.coordinator.options.get("ev_battery_capacity_kwh", 0) or 0
-            )
             consumption = float(
-                self.coordinator.options.get("ev_consumption_kwh_per_100km", 0) or 0
+                self.coordinator.options.get(
+                    CONF_EV_CONSUMPTION_KWH_PER_100KM, 0
+                )
+                or 0
             )
         except (TypeError, ValueError, OverflowError):
             return False
-        if (
-            not isfinite(capacity)
-            or not isfinite(consumption)
-            or capacity <= 0
-            or consumption <= 0
-        ):
-            return False
-        data = self.coordinator.data or {}
-        soc_age = data.get(
-            "ev_soc_age_seconds",
-            (data.get("sensor_age_seconds") or {}).get("ev_soc"),
-        )
         return bool(
-            data.get("ev_soc_last_known_pct", data.get("ev_soc_pct")) is not None
-            and soc_age is not None
-            and 0 <= soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
+            departure > dt_util.now()
+            and isfinite(consumption)
+            and 10 <= consumption <= 40
         )
 
     async def async_press(self) -> None:
@@ -131,33 +116,18 @@ class HEMSPlanTripButton(CoordinatorEntity[HEMSCoordinator], ButtonEntity):
             raise HomeAssistantError("The ID.4 departure must be in the future.")
 
         try:
-            capacity = float(
-                self.coordinator.options.get("ev_battery_capacity_kwh", 0) or 0
-            )
             consumption = float(
-                self.coordinator.options.get("ev_consumption_kwh_per_100km", 0) or 0
+                self.coordinator.options.get(
+                    CONF_EV_CONSUMPTION_KWH_PER_100KM, 0
+                )
+                or 0
             )
         except (TypeError, ValueError, OverflowError):
-            capacity = consumption = 0.0
-        if capacity <= 0 or consumption <= 0:
+            consumption = 0.0
+        if not isfinite(consumption) or not 10 <= consumption <= 40:
             raise HomeAssistantError(
-                "Please configure the ID.4 usable battery capacity and consumption "
-                "under HEMS → Configure → Control before planning a trip."
-            )
-
-        data = self.coordinator.data or {}
-        soc_age = data.get(
-            "ev_soc_age_seconds",
-            (data.get("sensor_age_seconds") or {}).get("ev_soc"),
-        )
-        if (
-            data.get("ev_soc_last_known_pct", data.get("ev_soc_pct")) is None
-            or soc_age is None
-            or not 0 <= soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
-        ):
-            raise HomeAssistantError(
-                "No valid ID.4 SoC snapshot is available within the last 24 hours. "
-                "Check the vehicle integration before planning the trip."
+                "Please configure a valid vehicle consumption estimate "
+                "(10–40 kWh/100 km) under HEMS → Configure → Control."
             )
 
         await self.hass.services.async_call(

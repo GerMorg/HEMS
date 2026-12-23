@@ -5,12 +5,12 @@ from typing import Any
 from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
+EV_SOC_PLANNING_MAX_AGE_SECONDS = 24 * 60 * 60
 
 # ID.4 cloud telemetry is event-driven and may be delayed for hours. Keep the
 # last valid snapshot for planning, while bounding how long it may be reused.
-EV_SOC_PLANNING_MAX_AGE_SECONDS = 24 * 60 * 60
 NAME = "Home Energy Manager"
-VERSION = "0.6.14"
+VERSION = "0.6.15"
 PLATFORMS = (
     Platform.SENSOR,
     Platform.SELECT,
@@ -70,6 +70,9 @@ CONF_BATTERY_WEAR_COST = "battery_wear_cost_eur_kwh"
 # Fronius/go-e entities; HEMS does not implement a second device protocol.
 CONF_AUTOMATIC_CONTROL_ENABLED = "automatic_control_enabled"  # Legacy migration only
 CONF_EV_CONNECTED_ENTITY = "ev_connected_entity"
+CONF_EV_ODOMETER_ENTITY = "ev_odometer_entity"
+CONF_EV_PLANNING_SOC_ENTITY = "ev_planning_soc_entity"
+CONF_EV_BATTERY_CAPACITY_KWH = "ev_battery_capacity_kwh"
 CONF_GOE_PV_SURPLUS_SWITCH_ENTITY = "goe_pv_surplus_switch_entity"
 CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY = "goe_charge_pause_switch_entity"
 CONF_GOE_LOGIC_MODE_ENTITY = "goe_logic_mode_entity"
@@ -79,20 +82,19 @@ CONF_GOE_STOP_TIME_ENTITY = "goe_stop_time_entity"
 CONF_GOE_CURRENT_LIMIT_ENTITY = "goe_current_limit_entity"
 CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY = "fronius_discharge_limit_entity"
 CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY = "fronius_discharge_limit_switch_entity"
-CONF_EV_BATTERY_CAPACITY_KWH = "ev_battery_capacity_kwh"
 CONF_EV_CONSUMPTION_KWH_PER_100KM = "ev_consumption_kwh_per_100km"
 CONF_EV_TARGET_SOC_BUFFER_PCT = "ev_target_soc_buffer_pct"
 CONF_EV_MAX_CHARGING_CURRENT_A = "ev_max_charging_current_a"
 CONF_EV_CHARGING_PHASES = "ev_charging_phases"
 CONF_EV_SCHEDULE_LEAD_HOURS = "ev_schedule_lead_hours"
 CONF_EV_CHARGING_EFFICIENCY_PCT = "ev_charging_efficiency_pct"
-CONF_EV_SOLAR_OVERFLOW_ENABLED = "ev_solar_overflow_enabled"
-CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT = "ev_solar_overflow_max_soc_pct"
 CONF_BATTERY_PROTECT_SOC_PCT = "battery_protect_soc_pct"
 CONF_BATTERY_SAVER_DISCHARGE_PCT = "battery_saver_discharge_pct"
 
 CONTROL_ENTITY_KEYS = (
     CONF_EV_CONNECTED_ENTITY,
+    CONF_EV_ODOMETER_ENTITY,
+    CONF_EV_PLANNING_SOC_ENTITY,
     CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_LOGIC_MODE_ENTITY,
@@ -156,7 +158,6 @@ ROLE_PV_ENERGY_TOTAL = "pv_energy_total"
 ROLE_HOUSE_LOAD_POWER = "house_load_power"  # Derived; no source entity is required
 ROLE_BATTERY_SOC = "battery_soc"
 ROLE_BATTERY_POWER = "battery_power"
-ROLE_EV_SOC = "ev_soc"
 ROLE_EV_CHARGING_POWER = "ev_charging_power"
 ROLE_PV_FORECAST_TODAY = "pv_forecast_today"
 ROLE_PV_FORECAST_TOMORROW = "pv_forecast_tomorrow"
@@ -171,7 +172,6 @@ ENTITY_ROLES = (
     ROLE_PV_ENERGY_TOTAL,
     ROLE_BATTERY_SOC,
     ROLE_BATTERY_POWER,
-    ROLE_EV_SOC,
     ROLE_EV_CHARGING_POWER,
     ROLE_PV_FORECAST_TODAY,
     ROLE_PV_FORECAST_TOMORROW,
@@ -223,8 +223,9 @@ DEFAULTS = {
     CONF_BATTERY_RESERVE_SOC: 20.0,
     CONF_BATTERY_ROUND_TRIP_EFFICIENCY: 90.0,
     CONF_BATTERY_WEAR_COST: 0.05,
-    # Active actuation is opt-in. The EV capacity is deliberately unset until
-    # the exact ID.4 battery variant is confirmed.
+    # The usable ID.4 battery capacity is deliberately unset until the exact variant is confirmed.
+    CONF_EV_ODOMETER_ENTITY: None,
+    CONF_EV_PLANNING_SOC_ENTITY: None,
     CONF_EV_BATTERY_CAPACITY_KWH: 0.0,
     CONF_GOE_PHASE_MODE_ENTITY: None,
     CONF_EV_CONSUMPTION_KWH_PER_100KM: 20.0,
@@ -233,8 +234,8 @@ DEFAULTS = {
     CONF_EV_CHARGING_PHASES: 3,
     CONF_EV_SCHEDULE_LEAD_HOURS: 6,
     CONF_EV_CHARGING_EFFICIENCY_PCT: 90.0,
-    CONF_EV_SOLAR_OVERFLOW_ENABLED: True,
-    CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT: 90.0,
+    # ID.4 SoC is planning-only: it seeds a persistent trip energy estimate and is
+    # never used as feedback during a live charging session.
     CONF_BATTERY_PROTECT_SOC_PCT: 55.0,
     CONF_BATTERY_SAVER_DISCHARGE_PCT: 25.0,
 }

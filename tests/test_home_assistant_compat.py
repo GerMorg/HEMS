@@ -320,10 +320,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
             "goe_current_limit_entity",
             "fronius_discharge_limit_entity",
             "fronius_discharge_limit_switch_entity",
-            "ev_battery_capacity_kwh",
             "ev_charging_efficiency_pct",
-            "ev_solar_overflow_enabled",
-            "ev_solar_overflow_max_soc_pct",
             "battery_protect_soc_pct",
             "battery_saver_discharge_pct",
         } <= options["control"]["data"].keys()
@@ -719,24 +716,22 @@ def test_control_adapter_synchronizes_keepalive_with_operating_mode() -> None:
     asyncio.run(exercise())
 
 
+
 def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_target() -> None:
     departure = datetime(2026, 12, 22, 6, 50, tzinfo=UTC)
-    trip = {"source": "manual_trip"}
-    coordinator = SimpleNamespace(
-        options={"ev_battery_capacity_kwh": 77.0, "ev_charging_efficiency_pct": 90.0},
-        history=SimpleNamespace(),
+    trip = {"source": "manual_trip", "trip_key": "trip-1"}
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
     )
-    adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
-
     adapter._last_ev_action = {
         "status": "automatic_stop",
-        "source": "manual_trip",
+        "trip_key": "trip-1",
         "departure_at": departure.isoformat(),
-        "target_soc_pct": 60.0,
         "scheduled_current_a": 8,
         "charging_phases": 3,
     }
-    schedule = adapter._stabilize_manual_trip_schedule(
+    schedule = adapter._stabilize_trip_schedule(
         {
             "mode": "eco",
             "priority_override": True,
@@ -746,13 +741,11 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
         },
         trip,
         departure=departure,
-        target_soc=60.0,
-        ev_soc=50.0,
+        target_energy_wh=8000.0,
         now=datetime(2026, 12, 21, 22, 0, tzinfo=UTC),
         current_limit_a=16,
         phase_control_available=True,
         timezone_name="UTC",
-        charging_efficiency_pct=90.0,
     )
     assert schedule["mode"] == "automatic_stop"
     assert schedule["phases"] == 3
@@ -760,7 +753,7 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
     assert schedule["current_a"] == 7
 
     adapter._last_ev_action["status"] = "default_charge"
-    fallback = adapter._stabilize_manual_trip_schedule(
+    fallback = adapter._stabilize_trip_schedule(
         {
             "mode": "automatic_stop",
             "phases": 1,
@@ -770,20 +763,17 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
         },
         trip,
         departure=departure,
-        target_soc=60.0,
-        ev_soc=50.0,
+        target_energy_wh=8000.0,
         now=datetime(2026, 12, 21, 22, 1, tzinfo=UTC),
         current_limit_a=16,
         phase_control_available=True,
         timezone_name="UTC",
-        charging_efficiency_pct=90.0,
     )
     assert fallback["mode"] == "default_charge"
     assert fallback["current_a"] == 9
     assert fallback["phases"] == 3
     assert fallback["phase_mode"] == "2"
     assert fallback["grid_limit_overridden"] is False
-
 
 def test_active_control_pass_is_serialized() -> None:
     async def exercise() -> None:
@@ -1079,6 +1069,7 @@ def test_goe_dwo_baseline_restore_converts_captured_energy_unit() -> None:
     asyncio.run(exercise())
 
 
+
 def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
@@ -1101,10 +1092,7 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
             last_updated=now,
             last_changed=now,
         )
-        states = {
-            "number.goe_dwo": dwo_state,
-            "sensor.goe_wh": wh_state,
-        }
+        states = {"number.goe_dwo": dwo_state, "sensor.goe_wh": wh_state}
         baselines = {}
 
         def capture(role, **kwargs):
@@ -1128,31 +1116,24 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
             return_value=("number.goe_dwo", "sensor.goe_wh")
         )
         adapter._write_entity = AsyncMock(return_value=True)
-        schedule = {"energy_wh": 8000.0}
+        schedule = {"energy_wh": 5000.0}
 
         first = await adapter._ensure_goe_default_energy_limit(
-            schedule=schedule,
-            now=now,
-            ev_soc=55.0,
-            ev_soc_age=901.0,
+            schedule=schedule, now=now, trip_key="trip-1"
         )
         assert first["ok"]
         assert first["energy_limit_wh"] == 7500.0
-        assert baselines["goe_charge_energy_limit"]["value"] == 0.0
         assert baselines["goe_charge_energy_limit"]["session_start_wh"] == 2500.0
         adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 7500.0)
 
-        # A normal HEMS poll does not keep moving the energy ceiling forward.
         second = await adapter._ensure_goe_default_energy_limit(
             schedule=schedule,
             now=now + timedelta(seconds=15),
-            ev_soc=55.0,
-            ev_soc_age=916.0,
+            trip_key="trip-1",
         )
         assert second["energy_limit_wh"] == 7500.0
         adapter._write_entity.assert_awaited_once()
 
-        # Reaching DWO does not start another tranche from the same VW snapshot.
         wh_state.state = "7500"
         wh_state.last_reported = now + timedelta(minutes=10)
         wh_state.last_updated = wh_state.last_reported
@@ -1160,42 +1141,31 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
         third = await adapter._ensure_goe_default_energy_limit(
             schedule=schedule,
             now=now + timedelta(minutes=10),
-            ev_soc=55.0,
-            ev_soc_age=1500.0,
+            trip_key="trip-1",
         )
-        assert third["status"] == "default_charge_waiting_for_soc"
+        assert third["status"] == "default_charge_target_reached"
         assert third["ok"] is True
         adapter._write_entity.assert_awaited_once()
 
-        # A genuinely newer SoC snapshot allows a new bounded energy tranche.
-        wh_state.last_reported = now + timedelta(minutes=11)
-        wh_state.last_updated = wh_state.last_reported
-        wh_state.last_changed = wh_state.last_reported
+        # A separate trip identity can authorise a new bounded session target.
         fourth = await adapter._ensure_goe_default_energy_limit(
             schedule={"energy_wh": 3000.0},
             now=now + timedelta(minutes=11),
-            ev_soc=60.0,
-            ev_soc_age=0.0,
+            trip_key="trip-2",
         )
         assert fourth["ok"]
         assert fourth["energy_limit_wh"] == 10_500.0
         assert adapter._write_entity.await_count == 2
-        adapter._write_entity.assert_awaited_with("number.goe_dwo", 10_500.0)
 
     asyncio.run(exercise())
 
 
-def test_goe_default_energy_limit_tightens_existing_target_when_soc_ages() -> None:
+def test_goe_default_energy_limit_requires_fresh_goe_session_wh() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
         dwo_state = SimpleNamespace(
-            state="unknown",
-            attributes={
-                "unit_of_measurement": "Wh",
-                "min": 0,
-                "max": 1_000_000,
-                "step": 10,
-            },
+            state="10500",
+            attributes={"unit_of_measurement": "Wh", "min": 0, "max": 1_000_000, "step": 10},
             last_reported=now,
             last_updated=now,
             last_changed=now,
@@ -1203,31 +1173,36 @@ def test_goe_default_energy_limit_tightens_existing_target_when_soc_ages() -> No
         wh_state = SimpleNamespace(
             state="2500",
             attributes={"unit_of_measurement": "Wh"},
-            last_reported=now,
-            last_updated=now,
-            last_changed=now,
+            last_reported=now - timedelta(minutes=5),
+            last_updated=now - timedelta(minutes=5),
+            last_changed=now - timedelta(minutes=5),
         )
-        states = {
-            "number.goe_dwo": dwo_state,
-            "sensor.goe_wh": wh_state,
+        baselines = {
+            "goe_charge_energy_limit": {
+                "entity_id": "number.goe_dwo",
+                "domain": "number",
+                "value": 0.0,
+                "unit": "Wh",
+                "session_target_wh": 10500.0,
+                "session_start_wh": 2500.0,
+                "active_trip_key": "trip-1",
+            }
         }
-        baselines = {}
-
-        def capture(role, **kwargs):
-            baselines[role] = dict(kwargs)
-
         history = SimpleNamespace(
             control_baselines=baselines,
-            control_baseline=lambda role, entity_id: (
-                baselines.get(role)
-                if baselines.get(role, {}).get("entity_id") == entity_id
-                else None
-            ),
-            capture_control_baseline=capture,
+            control_baseline=lambda role, entity_id: baselines.get(role),
+            capture_control_baseline=Mock(),
             async_save=AsyncMock(),
         )
         adapter = HEMSControlAdapter(
-            SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: states.get(entity_id))),
+            SimpleNamespace(
+                states=SimpleNamespace(
+                    get=lambda entity_id: {
+                        "number.goe_dwo": dwo_state,
+                        "sensor.goe_wh": wh_state,
+                    }.get(entity_id)
+                )
+            ),
             SimpleNamespace(options={}, history=history),
         )
         adapter._goe_energy_limit_entities = Mock(
@@ -1235,32 +1210,16 @@ def test_goe_default_energy_limit_tightens_existing_target_when_soc_ages() -> No
         )
         adapter._write_entity = AsyncMock(return_value=True)
 
-        first = await adapter._ensure_goe_default_energy_limit(
+        result = await adapter._ensure_goe_default_energy_limit(
             schedule={"energy_wh": 8000.0},
             now=now,
-            ev_soc=55.0,
-            ev_soc_age=0.0,
+            trip_key="trip-1",
         )
-        assert first["energy_limit_wh"] == 10_500.0
-
-        # A previously broad target is tightened once the same VW snapshot
-        # becomes older than 15 minutes, even if it came from an older release.
-        wh_state.state = "3000"
-        wh_state.last_reported = now + timedelta(minutes=20)
-        wh_state.last_updated = wh_state.last_reported
-        wh_state.last_changed = wh_state.last_reported
-        second = await adapter._ensure_goe_default_energy_limit(
-            schedule={"energy_wh": 8000.0},
-            now=now + timedelta(minutes=20),
-            ev_soc=55.0,
-            ev_soc_age=1200.0,
-        )
-
-        assert second["energy_limit_wh"] == 7500.0
-        adapter._write_entity.assert_awaited_with("number.goe_dwo", 7500.0)
+        assert result["ok"] is False
+        assert "fresh WH session-energy counter" in result["reason"]
+        adapter._write_entity.assert_not_awaited()
 
     asyncio.run(exercise())
-
 
 def test_goe_default_energy_limit_respects_existing_user_ceiling() -> None:
     async def exercise() -> None:
@@ -1311,8 +1270,7 @@ def test_goe_default_energy_limit_respects_existing_user_ceiling() -> None:
         result = await adapter._ensure_goe_default_energy_limit(
             schedule={"energy_wh": 6000.0},
             now=now,
-            ev_soc=55.0,
-            ev_soc_age=600.0,
+            trip_key="trip-1",
         )
         assert result["ok"]
         assert result["user_limit_restricts_target"]
@@ -1438,7 +1396,7 @@ def test_default_charge_waiting_statuses_are_recognised_as_owned_modes() -> None
         SimpleNamespace(),
         SimpleNamespace(options={}, history=SimpleNamespace()),
     )
-    adapter._goe_applied_mode = "default_charge_waiting_for_soc"
+    adapter._goe_applied_mode = "default_charge_waiting_for_energy"
     assert not adapter._should_restore_goe_schedule_baseline("default_charge")
     assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
     assert adapter._should_restore_goe_schedule_baseline("eco")
@@ -1667,6 +1625,7 @@ def test_goe_config_entry_is_resolved_from_all_mapped_controls(monkeypatch) -> N
             "number.goe_energy",
             "number.goe_stop",
             "number.goe_amp",
+            "binary_sensor.goe_connected",
         )
     }
 
@@ -1683,6 +1642,7 @@ def test_goe_config_entry_is_resolved_from_all_mapped_controls(monkeypatch) -> N
         "goe_energy_target_entity": "number.goe_energy",
         "goe_stop_time_entity": "number.goe_stop",
         "goe_current_limit_entity": "number.goe_amp",
+        "ev_connected_entity": "binary_sensor.goe_connected",
     }
     adapter = HEMSControlAdapter(
         SimpleNamespace(),
@@ -1940,7 +1900,7 @@ def test_final_options_submission_returns_create_entry_data() -> None:
         assert result["data"]["battery_capacity_kwh"] == 0.0
         assert result["data"]["battery_wear_cost_eur_kwh"] == 0.05
         assert CONF_AUTOMATIC_CONTROL_ENABLED not in result["data"]
-        assert result["data"]["ev_solar_overflow_enabled"] is True
+        assert "ev_solar_overflow_enabled" not in result["data"]
 
     asyncio.run(submit_options())
 
@@ -2004,7 +1964,6 @@ def test_sensor_inventory_is_lean_and_keeps_primary_outputs() -> None:
         "house_load_power_w",
         "battery_soc_pct",
         "battery_power_w",
-        "ev_soc_pct",
         "ev_trip_plan_status",
         "ev_charging_power_w",
         "pv_model_forecast_today_kwh",
@@ -2033,7 +1992,6 @@ def test_optional_sensors_are_registered_only_for_configured_sources() -> None:
     assert "battery_soc_pct" not in keys
     assert "battery_power_w" not in keys
     assert "ev_soc_pct" not in keys
-    assert "ev_trip_plan_status" not in keys
     assert "ev_charging_power_w" not in keys
     assert "pv_energy_total_kwh" not in keys
     assert "pv_forecast_today_kwh" not in keys
@@ -2043,7 +2001,6 @@ def test_optional_sensors_are_registered_only_for_configured_sources() -> None:
     coordinator.data["entity_map"] = {
         "battery_soc": "sensor.battery_soc",
         "battery_power": "sensor.battery_power",
-        "ev_soc": "sensor.ev_soc",
         "ev_charging_power": "sensor.ev_power",
         "pv_energy_total": "sensor.pv_energy",
         "pv_forecast_today": "sensor.pv_today",
@@ -2059,7 +2016,6 @@ def test_optional_sensors_are_registered_only_for_configured_sources() -> None:
     assert {
         "battery_soc_pct",
         "battery_power_w",
-        "ev_soc_pct",
         "ev_charging_power_w",
         "pv_energy_total_kwh",
         "pv_forecast_today_kwh",
@@ -2121,7 +2077,8 @@ def test_sensor_cleanup_removes_only_retired_or_unconfigured_hems_entities(
     ]
 
 
-def test_manual_trip_target_is_fixed_while_vehicle_soc_rises() -> None:
+
+def test_manual_trip_target_is_distance_energy_and_ignores_legacy_soc() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
         plan = {
@@ -2136,20 +2093,29 @@ def test_manual_trip_target_is_fixed_while_vehicle_soc_rises() -> None:
         )
         adapter = HEMSControlAdapter(
             SimpleNamespace(),
-            SimpleNamespace(options={}, history=history),
+            SimpleNamespace(
+                options={
+                    "ev_consumption_kwh_per_100km": 20.0,
+                    "ev_charging_efficiency_pct": 90.0,
+                    "ev_target_soc_buffer_pct": 5.0,
+                },
+                history=history,
+            ),
         )
 
-        first = await adapter._departure_target(now, 60.0)
-        second = await adapter._departure_target(now + timedelta(minutes=10), 66.0)
+        first = await adapter._departure_target(now)
+        second = await adapter._departure_target(now + timedelta(minutes=10))
 
-        assert first["target_soc_pct"] == 82.0
-        assert second["target_soc_pct"] == 82.0
+        assert first["required_energy_wh"] == 23_334
+        assert second["required_energy_wh"] == first["required_energy_wh"]
+        assert "target_soc_pct" not in first
+        assert history.trip_plan["target_soc_pct"] == 82.0  # legacy value is ignored
         history.async_save.assert_not_awaited()
 
     asyncio.run(exercise())
 
 
-def test_legacy_manual_trip_target_is_calculated_and_persisted_once() -> None:
+def test_manual_trip_energy_uses_configured_consumption_without_battery_capacity() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
         plan = {
@@ -2165,23 +2131,22 @@ def test_legacy_manual_trip_target_is_calculated_and_persisted_once() -> None:
             SimpleNamespace(),
             SimpleNamespace(
                 options={
-                    "ev_battery_capacity_kwh": 77.0,
                     "ev_consumption_kwh_per_100km": 20.0,
+                    "ev_charging_efficiency_pct": 90.0,
                     "ev_target_soc_buffer_pct": 5.0,
                 },
                 history=history,
             ),
         )
 
-        first = await adapter._departure_target(now, 50.0)
-        second = await adapter._departure_target(now + timedelta(minutes=10), 55.0)
+        result = await adapter._departure_target(now)
 
-        assert first["target_soc_pct"] == second["target_soc_pct"]
-        assert history.trip_plan["target_soc_pct"] == first["target_soc_pct"]
-        history.async_save.assert_awaited_once()
+        assert result["required_energy_wh"] == 23_334
+        assert result["source"] == "manual_trip"
+        assert "target_soc_pct" not in result
+        history.async_save.assert_not_awaited()
 
     asyncio.run(exercise())
-
 
 def test_ev_control_summary_distinguishes_supervised_default_and_blocked_fallback() -> None:
     assert _ev_control_summary(
@@ -2208,12 +2173,9 @@ def test_trip_plan_button_enables_after_form_and_live_prerequisites_are_ready() 
         last_update_success=False,
         history=history,
         options={
-            "ev_battery_capacity_kwh": 77.0,
             "ev_consumption_kwh_per_100km": 20.0,
         },
         data={
-            "ev_soc_pct": 65.0,
-            "sensor_age_seconds": {"ev_soc": 10},
         },
     )
     button = object.__new__(HEMSPlanTripButton)
@@ -2288,17 +2250,13 @@ def test_trip_plan_button_reports_missing_vehicle_configuration() -> None:
         button.coordinator = SimpleNamespace(
             history=history,
             options={},
-            data={
-                "ev_soc_pct": 65.0,
-                "ev_soc_age_seconds": 10,
-                "sensor_age_seconds": {"ev_soc": 10},
-            },
+            data={},
         )
 
         try:
             await HEMSPlanTripButton.async_press(button)
         except HomeAssistantError as err:
-            assert "battery capacity" in str(err).lower()
+            assert "consumption estimate" in str(err).lower()
         else:
             raise AssertionError("Missing vehicle configuration must be reported.")
 

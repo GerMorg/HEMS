@@ -28,6 +28,8 @@ from .const import (
     CONF_BATTERY_STANDBY_ENTITY,
     CONF_BATTERY_WEAR_COST,
     CONF_EV_CHARGING_POWER_SIGN,
+    CONF_EV_ODOMETER_ENTITY,
+    CONF_EV_PLANNING_SOC_ENTITY,
     CONF_EXPORT_COMPENSATION,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
     CONF_GRID_EXPORT_POWER_SIGN,
@@ -47,6 +49,7 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     ENTITY_ROLES,
+    EV_SOC_PLANNING_MAX_AGE_SECONDS,
     GRID_SIGN_NEGATIVE_FLOW,
     GRID_SIGN_NEGATIVE_IMPORT,
     HOUSE_LOAD_SIGN_NEGATIVE,
@@ -57,7 +60,6 @@ from .const import (
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
-    ROLE_EV_SOC,
     ROLE_GRID_EXPORT_POWER,
     ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
@@ -77,6 +79,7 @@ from .hem_core.dispatch import (
     MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
     MAX_DISPATCH_SOC_AGE_SECONDS,
     optimize_battery_dispatch,
+    reanchor_load_dispatch_profile,
 )
 from .hem_core.energy import (
     derive_house_load_power_w,
@@ -103,7 +106,7 @@ _POWER_ROLES = {
     ROLE_BATTERY_POWER,
     ROLE_EV_CHARGING_POWER,
 }
-_SOC_ROLES = {ROLE_BATTERY_SOC, ROLE_EV_SOC}
+_SOC_ROLES = {ROLE_BATTERY_SOC}
 _FORECAST_ROLES = {ROLE_PV_FORECAST_TODAY, ROLE_PV_FORECAST_TOMORROW}
 
 
@@ -126,6 +129,81 @@ def _read_binary_state(
     if max_age_seconds is not None and age > max_age_seconds:
         return None, age
     return state.state == "on", age
+
+
+def _read_odometer(
+    hass: HomeAssistant,
+    entity_id: str | None,
+    now: datetime,
+) -> tuple[float | None, str | None, float | None, str]:
+    """Read an odometer in kilometres and preserve its last actual value-change time."""
+    if not entity_id:
+        return None, None, None, "unmapped"
+    state = hass.states.get(entity_id)
+    if state is None or state.state.lower() in {"unknown", "unavailable", "none", ""}:
+        return None, None, None, "unavailable"
+    try:
+        value = float(state.state)
+    except (TypeError, ValueError, OverflowError):
+        return None, None, None, "invalid_number"
+    if not isfinite(value) or value < 0:
+        return None, None, None, "invalid_number"
+
+    unit = str(state.attributes.get("unit_of_measurement") or "").strip().lower()
+    if unit in {"km", "kilometer", "kilometers", "kilometre", "kilometres"}:
+        value_km = value
+    elif unit in {"mi", "mile", "miles"}:
+        value_km = value * 1.609344
+    else:
+        return None, None, None, "unsupported_unit"
+
+    # last_changed is intentional: last_reported/last_updated may advance on
+    # every cloud poll without a new mileage measurement. Duplicate reports of
+    # an unchanged odometer must never be treated as a completed drive.
+    stamp = state.last_changed or state.last_updated or getattr(state, "last_reported", None)
+    if stamp is None:
+        return None, None, None, "timestamp_unavailable"
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    age_seconds = (now - stamp).total_seconds()
+    if age_seconds < -60:
+        return None, stamp.isoformat(), age_seconds, "future_timestamp"
+    return round(value_km, 3), stamp.isoformat(), max(0.0, age_seconds), "ok"
+
+
+def _read_planning_soc(
+    hass: HomeAssistant,
+    entity_id: str | None,
+    now: datetime,
+) -> tuple[float | None, str | None, float | None, str]:
+    """Read an ID.4 SoC snapshot for trip planning only, with a 24-hour age bound."""
+    if not entity_id:
+        return None, None, None, "unmapped"
+    state = hass.states.get(entity_id)
+    if state is None or state.state.lower() in {"unknown", "unavailable", "none", ""}:
+        return None, None, None, "unavailable"
+    try:
+        raw = float(state.state)
+        soc = to_percent(raw, state.attributes.get("unit_of_measurement"))
+    except (TypeError, ValueError, OverflowError):
+        return None, None, None, "invalid_soc"
+    if soc is None:
+        return None, None, None, "invalid_soc"
+    stamp = (
+        getattr(state, "last_reported", None)
+        or state.last_updated
+        or state.last_changed
+    )
+    if stamp is None:
+        return None, None, None, "timestamp_unavailable"
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    age_seconds = (now - stamp).total_seconds()
+    if age_seconds < -60:
+        return None, stamp.isoformat(), age_seconds, "future_timestamp"
+    if age_seconds > EV_SOC_PLANNING_MAX_AGE_SECONDS:
+        return None, stamp.isoformat(), age_seconds, "stale"
+    return round(soc, 1), stamp.isoformat(), max(0.0, age_seconds), "ok"
 
 
 def _max_age_for_role(role: str, options: dict) -> int:
@@ -767,18 +845,6 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "power flow. HEMS safely substitutes 0 W."
                 )
         battery_soc = normalized.get(ROLE_BATTERY_SOC)
-        ev_soc = normalized.get(ROLE_EV_SOC)
-        # Keep a separately validated last-known ID.4 snapshot even when its
-        # cloud timestamp exceeds the generic sensor freshness threshold.
-        ev_soc_last_known_pct, _ = _normalise_value(
-            ROLE_EV_SOC,
-            raw.get(ROLE_EV_SOC),
-            units.get(ROLE_EV_SOC),
-            max_power_w=max_power_w,
-        )
-        ev_soc_diagnostic = diagnostics.get(ROLE_EV_SOC, {})
-        ev_soc_snapshot_at = ev_soc_diagnostic.get("reported_at")
-        ev_soc_age_seconds = ev_soc_diagnostic.get("age_seconds")
         ev_charging_w = positive_power_w(normalized.get(ROLE_EV_CHARGING_POWER), ev_sign)
         # Historical learning retains the last on/off value; live control uses
         # actuator._boolean_state with its separate strict 120-second limit.
@@ -787,6 +853,27 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             self.options.get("ev_connected_entity"),
             now,
             max_age_seconds=None,
+        )
+        (
+            ev_odometer_km,
+            ev_odometer_updated_at,
+            ev_odometer_age_seconds,
+            ev_odometer_status,
+        ) = _read_odometer(
+            self.hass,
+            self.options.get(CONF_EV_ODOMETER_ENTITY),
+            now,
+        )
+        (
+            ev_planning_soc_pct,
+            ev_planning_soc_updated_at,
+            ev_planning_soc_age_seconds,
+            ev_planning_soc_status,
+        ) = _read_planning_soc(
+            self.hass,
+            self.options.get(CONF_EV_PLANNING_SOC_ENTITY)
+            or self.options.get("ev_soc_entity"),
+            now,
         )
         pv_power_w = normalized.get(ROLE_PV_POWER)
 
@@ -866,9 +953,11 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "total_house_load_w": house_load_w,
                     "pv_power_w": pv_power_w,
                     "ev_charging_power_w": ev_charging_w,
-                    "ev_soc_pct": ev_soc_last_known_pct,
-                    "ev_soc_updated_at": ev_soc_snapshot_at,
-                    "ev_soc_age_seconds": ev_soc_age_seconds,
+                    # ID.4 SoC is excluded; odometer is used only for mobility learning.
+                    # Mobility labels use GO-E plug events plus odometer deltas.
+                    "ev_odometer_km": ev_odometer_km,
+                    "ev_odometer_updated_at": ev_odometer_updated_at,
+                    "ev_odometer_age_seconds": ev_odometer_age_seconds,
                     "ev_connected": ev_connected,
                     "ev_connected_age_seconds": ev_connected_age_seconds,
                     "battery_soc_pct": battery_soc,
@@ -1115,7 +1204,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if profile_dates:
             learning_history_days = (max(profile_dates) - min(profile_dates)).days + 1
 
-        planning_load_forecasts = total_load_forecast[:96]
+        # Re-anchor cached PV points to this cycle's quarter-hour boundary so
+        # PV and learned load profiles share the same rolling dispatch horizon.
+        dispatch_load_forecasts = reanchor_load_dispatch_profile(
+            total_load_forecast,
+            now=now,
+            slots=120,
+        )
+        dispatch_pv_profile = self.forecast_provider.dispatch_profile(
+            now=now, slots=120
+        )
 
         grid_limit = float(
             self.options.get(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
@@ -1200,13 +1298,13 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "watts": item.get("power_w"),
                     "confidence_pct": item.get("confidence_pct"),
                 }
-                for item in planning_load_forecasts
+                for item in dispatch_load_forecasts
             ]
             dispatch_generation = self._shadow_dispatch_generation
             dispatch_job = partial(
                 optimize_battery_dispatch,
                 load_profile,
-                pv_forecast.get("pv_forecast_profile_24h", []),
+                dispatch_pv_profile,
                 battery_soc_pct=battery_soc,
                 battery_soc_age_seconds=battery_soc_age_seconds,
                 load_data_age_seconds=latest_total_load_age_seconds,
@@ -1358,11 +1456,15 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "battery_discharge_power_w": (
                 max(0.0, -battery_power_w) if battery_power_w is not None else None
             ),
-            "ev_soc_pct": ev_soc,
-            "ev_soc_last_known_pct": ev_soc_last_known_pct,
-            "ev_soc_snapshot_at": ev_soc_snapshot_at,
-            "ev_soc_age_seconds": ev_soc_age_seconds,
             "ev_connected_state_age_seconds": ev_connected_age_seconds,
+            "ev_odometer_km": ev_odometer_km,
+            "ev_odometer_updated_at": ev_odometer_updated_at,
+            "ev_odometer_age_seconds": ev_odometer_age_seconds,
+            "ev_odometer_status": ev_odometer_status,
+            "ev_planning_soc_pct": ev_planning_soc_pct,
+            "ev_planning_soc_updated_at": ev_planning_soc_updated_at,
+            "ev_planning_soc_age_seconds": ev_planning_soc_age_seconds,
+            "ev_planning_soc_status": ev_planning_soc_status,
             "mobility_learning": dict(self._mobility_learning_cache or {}),
             "ev_charging_power_w": ev_charging_w,
             # Keep mapped external forecasts separate from the HEMS PV model.

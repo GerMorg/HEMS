@@ -28,7 +28,6 @@ from .const import (
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
-    ROLE_EV_SOC,
     ROLE_GRID_EXPORT_POWER,
     ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
@@ -121,13 +120,6 @@ SENSORS: tuple[HEMSSensorDescription, ...] = (
         icon="mdi:battery-charging",
         native_unit_of_measurement=UnitOfPower.WATT,
         device_class=SensorDeviceClass.POWER,
-        state_class=SensorStateClass.MEASUREMENT,
-    ),
-    HEMSSensorDescription(
-        key="ev_soc_pct",
-        name="Vehicle state of charge",
-        icon="mdi:car-electric",
-        native_unit_of_measurement=PERCENTAGE,
         state_class=SensorStateClass.MEASUREMENT,
     ),
     HEMSSensorDescription(
@@ -259,8 +251,6 @@ _OPTIONAL_SENSOR_ROLES = {
     "pv_energy_total_kwh": ROLE_PV_ENERGY_TOTAL,
     "battery_soc_pct": ROLE_BATTERY_SOC,
     "battery_power_w": ROLE_BATTERY_POWER,
-    "ev_soc_pct": ROLE_EV_SOC,
-    "ev_trip_plan_status": ROLE_EV_SOC,
     "ev_charging_power_w": ROLE_EV_CHARGING_POWER,
     "pv_forecast_today_kwh": ROLE_PV_FORECAST_TODAY,
     "pv_forecast_tomorrow_kwh": ROLE_PV_FORECAST_TOMORROW,
@@ -271,6 +261,7 @@ _OPTIONAL_SENSOR_ROLES = {
 RETIRED_SENSOR_KEYS = frozenset(
     {
         "battery_charge_power_w",
+        "ev_soc_pct",
         "battery_discharge_power_w",
         "pv_model_forecast_today_p10_kwh",
         "pv_model_forecast_today_p90_kwh",
@@ -318,7 +309,6 @@ _ROLE_BY_KEY = {
     "house_base_load_power_w": ROLE_HOUSE_LOAD_POWER,
     "battery_soc_pct": ROLE_BATTERY_SOC,
     "battery_power_w": ROLE_BATTERY_POWER,
-    "ev_soc_pct": ROLE_EV_SOC,
     "ev_charging_power_w": ROLE_EV_CHARGING_POWER,
     "pv_forecast_today_kwh": ROLE_PV_FORECAST_TODAY,
     "pv_forecast_tomorrow_kwh": ROLE_PV_FORECAST_TOMORROW,
@@ -380,12 +370,15 @@ def _cleanup_unneeded_sensor_entities(
 
 
 def _ev_control_summary(ev_control: dict) -> str | None:
-    """Summarise the confirmed EVSE mode and whether the departure target is feasible."""
+    """Summarise trip energy readiness and the confirmed GO-E operating mode."""
+    planning_status = ev_control.get("planning_status")
+    if planning_status == "waiting_for_energy_estimate":
+        return "Fahrtplanung wartet auf gültigen ID.4-SoC-Snapshot / Batteriekapazität"
+    if planning_status == "trip_energy_already_available":
+        return "Fahrtenergie bereits vorhanden – kein Netz-Nachladen erforderlich"
     status = ev_control.get("status")
     if ev_control.get("default_fallback_blocked"):
         return "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"
-    if status == "default_charge_waiting_for_soc":
-        return "Lade-Energielimit erreicht – warte auf neuen ID.4-SoC"
     if status == "default_charge_waiting_for_energy":
         return "Sofortladen pausiert – GO-e-Energierückmeldung fehlt"
     if (
@@ -428,11 +421,8 @@ def _ev_control_summary(ev_control: dict) -> str | None:
 
 
 def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
-    """Summarise manual-trip readiness without implying device control."""
+    """Summarise trip readiness using HEMS and GO-E data, never vehicle SoC."""
     data = coordinator.data or {}
-    if not coordinator.entity_map.get(ROLE_EV_SOC):
-        return "ID.4-Ladestand nicht zugeordnet"
-
     plan = coordinator.history.trip_plan
     now = dt_util.now()
     if isinstance(plan, dict):
@@ -441,25 +431,21 @@ def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
             return "Ungültiger Fahrtplan"
         if dt_util.as_local(departure) <= now:
             return "Abfahrt bereits vorbei"
-
-        sensor_ages = data.get("sensor_age_seconds") or {}
-        soc_age = sensor_ages.get("ev_soc")
-        if data.get("ev_soc_pct") is None or soc_age is None or soc_age > 1800:
-            return "Warte auf aktuellen ID.4-Ladestand"
         if data.get("mode") != "active":
             return "Plan gespeichert – Active für Ladesteuerung erforderlich"
-
         ev_control = (data.get("control_status") or {}).get("ev") or {}
         planning_status = ev_control.get("planning_status")
-        if planning_status in {"range_insufficient", "configuration_error"}:
+        if planning_status in {"configuration_error", "invalid_energy_target"}:
             return planning_status
-        if planning_status == "waiting_for_vehicle_soc":
-            return planning_status
+        if planning_status == "waiting_for_energy_estimate":
+            return "Warte auf HEMS-Energieabschätzung – kein blindes Nachladen"
+        if planning_status == "trip_energy_already_available":
+            return "Gelernter Fahrtbedarf ist bereits abgedeckt"
         summary = _ev_control_summary(ev_control)
         if summary:
             return summary
         if planning_status == "manual":
-            return "Fahrt geplant"
+            return "Fahrt geplant – GO-e prüft Ladefenster"
         return "Ladesteuerung prüft Fahrplan"
 
     if coordinator.history.trip_draft is None:
@@ -478,16 +464,14 @@ def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
         departure = trip_draft_departure(coordinator.history, now)
         if departure <= now:
             return "Abfahrt muss in der Zukunft liegen"
-        sensor_ages = data.get("sensor_age_seconds") or {}
-        soc_age = sensor_ages.get("ev_soc")
-        if data.get("ev_soc_pct") is None or soc_age is None or soc_age > 1800:
-            return "Warte auf aktuellen ID.4-Ladestand"
-        capacity = float(coordinator.options.get("ev_battery_capacity_kwh", 0) or 0)
         consumption = float(
             coordinator.options.get("ev_consumption_kwh_per_100km", 0) or 0
         )
-        if capacity <= 0 or consumption <= 0:
-            return "Fahrzeugkonfiguration unvollständig"
+        efficiency = float(
+            coordinator.options.get("ev_charging_efficiency_pct", 0) or 0
+        )
+        if consumption <= 0 or efficiency <= 0:
+            return "Fahrzeug-Energieparameter unvollständig"
         return "Eingabe vollständig – bereit zum Planen"
     return "Eingabe unvollständig"
 
@@ -548,17 +532,23 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
             control_status = data.get("control_status") or {}
             ev_control = control_status.get("ev") or {}
             mobility = data.get("mobility_learning") or {}
-            sensor_ages = data.get("sensor_age_seconds") or {}
             return {
                 "manual_plan_pending": isinstance(plan, dict),
                 "departure_at": plan.get("departure_at") if isinstance(plan, dict) else None,
                 "distance_km": plan.get("distance_km") if isinstance(plan, dict) else None,
-                "target_soc_at_creation_pct": (
-                    plan.get("target_soc_pct") if isinstance(plan, dict) else None
-                ),
                 "planning_status": ev_control.get("planning_status"),
                 "planning_reason": ev_control.get("reason"),
                 "required_energy_wh": ev_control.get("required_energy_wh"),
+                "charge_energy_shortfall_wh": ev_control.get("charge_energy_shortfall_wh"),
+                "available_vehicle_energy_wh": ev_control.get("available_vehicle_energy_wh"),
+                "journey_battery_energy_wh": ev_control.get("journey_battery_energy_wh"),
+                "planning_soc_pct": ev_control.get("planning_soc_pct"),
+                "planning_soc_updated_at": ev_control.get("planning_soc_updated_at"),
+                "planning_soc_age_seconds": ev_control.get("planning_soc_age_seconds"),
+                "planning_battery_capacity_kwh": ev_control.get("planning_battery_capacity_kwh"),
+                "energy_plan_created_at": ev_control.get("ev_energy_plan_created_at"),
+                "energy_plan_trip_key": ev_control.get("ev_energy_plan_trip_key"),
+                "goe_target_energy_wh": ev_control.get("goe_target_energy_wh"),
                 "scheduled_current_a": ev_control.get("scheduled_current_a"),
                 "charging_phases": ev_control.get("charging_phases"),
                 "phase_mode": ev_control.get("phase_mode"),
@@ -605,12 +595,6 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "goe_energy_limit_reason": ev_control.get("goe_energy_limit_reason"),
                 "operating_mode": data.get("mode"),
                 "active_control_enabled": data.get("mode") == "active",
-                "vehicle_soc_pct": data.get("ev_soc_pct"),
-                "vehicle_soc_last_known_pct": data.get("ev_soc_last_known_pct"),
-                "vehicle_soc_snapshot_at": data.get("ev_soc_snapshot_at"),
-                "vehicle_soc_age_seconds": data.get(
-                    "ev_soc_age_seconds", sensor_ages.get("ev_soc")
-                ),
                 "vehicle_connection_state_age_seconds": data.get(
                     "ev_connected_state_age_seconds"
                 ),
@@ -636,16 +620,27 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 ),
                 "connection_sample_count": mobility.get("connection_sample_count"),
                 "departure_transition_count": mobility.get("departure_transition_count"),
-                "departure_soc_support_count": mobility.get("departure_soc_support_count"),
-                "departures_without_soc_count": mobility.get("departures_without_soc_count"),
-                "reconnect_transition_count": mobility.get("reconnect_transition_count"),
-                "post_reconnect_soc_report_count": mobility.get("post_reconnect_soc_report_count"),
-                "pending_return_soc_count": mobility.get("pending_return_soc_count"),
-                "completed_trips_without_departure_soc_count": mobility.get(
-                    "completed_trips_without_departure_soc_count"
+                "departure_odometer_support_count": mobility.get(
+                    "departure_odometer_support_count"
                 ),
-                "rejected_trip_soc_changes_count": mobility.get("rejected_trip_soc_changes_count"),
-                "matching_completed_trip_support": mobility.get("matching_completed_trip_support"),
+                "departures_without_odometer_count": mobility.get(
+                    "departures_without_odometer_count"
+                ),
+                "reconnect_transition_count": mobility.get(
+                    "reconnect_transition_count"
+                ),
+                "odometer_update_count": mobility.get(
+                    "odometer_update_count"
+                ),
+                "pending_return_odometer_count": mobility.get(
+                    "pending_return_odometer_count"
+                ),
+                "rejected_trip_distances_count": mobility.get(
+                    "rejected_trip_distances_count"
+                ),
+                "matching_completed_trip_support": mobility.get(
+                    "matching_completed_trip_support"
+                ),
             }
 
         if role:

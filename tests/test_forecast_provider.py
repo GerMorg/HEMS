@@ -445,3 +445,24 @@ def test_empty_pv_conversion_has_distinct_status_and_diagnostics(monkeypatch) ->
         assert diagnostics["http_status"] == 200
 
     asyncio.run(exercise())
+
+
+def test_dispatch_profile_reanchors_cached_pv_to_current_quarter_hour() -> None:
+    provider = PVForecastProvider(SimpleNamespace())
+    original_start = datetime(2026, 12, 23, 8, 0, tzinfo=UTC)
+    provider._last_pv_points = [
+        {
+            "datetime": (original_start + timedelta(minutes=15 * index)).isoformat(),
+            "watts": 1200,
+        }
+        for index in range(160)
+    ]
+
+    current_time = original_start + timedelta(minutes=5)
+    profile = provider.dispatch_profile(now=current_time, slots=120)
+
+    assert len(profile) == 120
+    assert profile[0]["datetime"] == datetime(
+        2026, 12, 23, 8, 15, tzinfo=UTC
+    ).isoformat()
+    assert profile[0]["watts"] == 1200
