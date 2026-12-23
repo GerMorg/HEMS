@@ -146,7 +146,7 @@ def test_trip_plan_status_does_not_wait_for_vehicle_soc() -> None:
             "control_status": {"ev": {"planning_status": "manual"}},
         },
         history=history,
-        entity_map={ROLE_EV_SOC: "sensor.id4_soc"},
+        entity_map={},
     )
 
     assert _ev_trip_plan_status(coordinator) == "Fahrt geplant – GO-e prüft Ladefenster"
