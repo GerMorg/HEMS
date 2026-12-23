@@ -113,13 +113,13 @@ flowchart TD
     A["Historische 5-Minuten-Samples"] --> B["Samples nach timestamp sortieren"]
     B --> C["Letzten validen Kilometerstands-Update merken"]
     C --> D{"Übergang verbunden → getrennt?"}
-    D -->|"Ja"| E["Abfahrtszeit + letzten SoC<br/>vor Abstecken sichern<br/>max. 24 h alt"]
+    D -->|"Ja"| E["Abfahrtszeit + letzten Kilometerstand<br/>vor Abstecken sichern"]
     D -->|"Nein"| F{"Übergang getrennt → verbunden?"}
     E --> F
     F -->|"Ja, innerhalb 3 Tage"| G["Reconnect-Zeit merken"]
     F -->|"Nein / zu spät"| C
     G --> H{"Neuer Kilometerstands-Report<br/>mit report_at ≥ reconnect?"}
-    H -->|"Nein"| I["Fahrt bleibt offen<br/>pending_return_soc_count"]
+    H -->|"Nein"| I["Fahrt bleibt offen<br/>pending_return_odometer_count"]
     I --> H
     H -->|"Ja"| J["Kilometerstandsdifferenz berechnen"]
     J --> K{"Drop plausibel?<br/>1 bis 80 Prozentpunkte"}
@@ -133,12 +133,13 @@ flowchart TD
 
 ### 5.1 Lernbedingungen
 
-1. **Abfahrt:** Wechsel des GO-e-Verbindungszustands `on → off`. Verwendet wird der letzte valide ID.4-Kilometerstands-Update vor dem Abstecken, höchstens 24 Stunden alt.
-2. **Rückkehr:** Wechsel `off → on` innerhalb von drei Tagen. Ein vor der Fahrt gecachter SoC-Wert zählt nicht.
+1. **Abfahrt:** Wechsel des GO-e-Verbindungszustands `on → off`. Der letzte gültige Kilometerstand wird als Startwert gespeichert; sein Alter muss innerhalb der 45-Tage-Rohhistorie liegen.
+2. **Rückkehr:** Wechsel `off → on` innerhalb von drei Tagen. Ein alter oder vor der Rückkehr gespeicherter Kilometerstand zählt nur als Startwert, nicht als Fahrtabschluss.
 3. **Fahrtabschluss:** Erst ein valider, zeitgestempelter Kilometerstands-Report mit `reported_at >= reconnect_at` kann die Fahrt schließen. Die Kilometerstandsänderung muss zwischen 1 und 80 Prozentpunkten liegen.
-4. **Lernfreigabe:** Mindestens drei passende Abfahrten und drei abgeschlossene Fahrten. Bis dahin bleibt der Status `warming_up`; einzelne Fahrten werden trotzdem gezählt.
+4. **Lernfreigabe:** Mindestens drei passende Abfahrten und drei abgeschlossene Fahrten. Bis dahin bleibt der Status `warming_up`; einzelne Ereignisse und verworfene Distanzen werden diagnostisch gezählt.
 5. **Supportdefinition:** `completed_trip_support` ist die Gesamtzahl abgeschlossener Fahrten. `matching_completed_trip_support` ist der Support für die erkannte Wochentags-/Wochenendgruppe.
-6. **Modusunabhängigkeit:** Mobilitätsauswertung und Diagnose laufen in Monitor, Shadow und Active. Nur die eigentliche Gerätesteuerung ist auf Active beschränkt.
+6. **SoC-Isolation:** ID.4-SoC, Reichweite und Fahrzeug-Cloud-Leistungswerte sind keine Eingänge der Ladeplanung. Der Kilometerstand wird ausschließlich für das Mobilitätslernen verwendet; die aktive Regelung nutzt GO-e-Livewerte und HEMS-eigene Energie-/Zeitberechnungen.
+7. **Modusunabhängigkeit:** Mobilitätsauswertung und Diagnose laufen in Monitor, Shadow und Active. Nur die eigentliche Gerätesteuerung ist auf Active beschränkt.
 
 ### 5.2 Diagnose am Sensor „ID.4-Fahrtplanung“
 
@@ -218,7 +219,7 @@ flowchart TD
 - Bei manuellen Fahrten wird einphasig begonnen; drei Phasen werden nur gewählt, wenn einphasiges Laden die Abfahrt mit Zeitreserve nicht mehr absichern kann. Die Stromstärke wird aus Restenergie und verbleibender Zeit berechnet, statt pauschal auf den Wallbox-Maximalwert zu springen.
 - Default/Basic wird nur verwendet, wenn Next Trip das Ziel selbst mit maximalem verifiziertem Strom nicht mehr rechtzeitig erreichen kann. Default/Basic wird ausschließlich durch den frischen GO-e-WH-Sitzungszähler und die native DWO-Energiekappe begrenzt. Es gibt keine Freigabe weiterer Energietranchen anhand eines VW-SoC-Reports.
 - DWO ist eine absolute Sitzungskappe gegen den GO-e-WH-Zähler seit dem Anstecken. GO-e-WH muss aktuell sein (maximal 120 Sekunden). Ohne DWO oder WH wird Default/Basic-Fallback blockiert.
-- Bis zu 24 Stunden alter SoC darf für Fahrtplanung / erste konservative Energietranche verwendet werden. Die GO-e-WH-Freshness steuert, ob die Sitzungsenergie als verlässliche Grenze verwendet werden kann.
+- ID.4-SoC und Reichweite werden weder als Ziel noch als Sicherheitsfreigabe für die Ladeplanung verwendet. GO-e-WH muss aktuell sein (maximal 120 Sekunden), damit die native DWO-Sitzungsgrenze zuverlässig überwacht werden kann.
 
 ## 9. Batterie- und Kostenoptimierung
 
@@ -238,6 +239,8 @@ flowchart TD
 ```
 
 Der Dispatch arbeitet mit 96 Viertelstunden-Slots und dynamischer Programmierung auf diskretisierten Energiezuständen. Er verlangt frische Batterie-SoC-, Last- und PV-Daten sowie ausreichende Lastprognose-Konfidenz. Der End-SoC darf nicht unter Start-SoC liegen; Reserve, maximale Lade-/Entladeleistung, Wirkungsgrad und Durchsatz-Verschleißkosten gehen ein.
+
+**Statusdiagnose:** `forecast_time_mismatch` bedeutet, dass PV- und Lastprognose keinen gemeinsamen, lückenlosen 96-Slot-Zeitraum mit passenden Viertelstunden-Zeitstempeln haben. Der PV-Dispatch-Horizont wird deshalb in jedem Coordinator-Zyklus aus den gecachten PV-Punkten neu auf dieselbe Zeitachse wie die Lastprognose verankert. `learning_warming_up` (in der Oberfläche teils als „warming up“ dargestellt) bedeutet dagegen, dass mindestens ein Lastprognose-Slot die erforderliche Mindestkonfidenz von 40 % noch nicht erreicht. Das ist ein echter Daten-/Lernreifezustand und kein Zeitachsenfehler; der Optimierer veröffentlicht dann bewusst keinen wirtschaftlichen Fahrplan.
 
 Import-/Exportpreise sind im aktuellen Modell über 24 Stunden konstant. Monatliche Leistungspreise, Steuer-/Abgabenstufen und dynamische Tarife sind nicht vollständig modelliert. Der Optimierer berechnet einen Schattenfahrplan. Er schreibt keine Fronius-Sollwerte. Die getrennte Fronius-Schutzsteuerung begrenzt ausschließlich Entladeleistung und ist kein Ausführer des DP-Fahrplans.
 
@@ -267,7 +270,7 @@ Manuelle EV-Priorität kann die Fronius-Entladeleistungsbegrenzung vorübergehen
 |---|---|---|
 | Mobilitätsauswertung lief bislang nur im Active-Steuerpfad | Monitor/Shadow konnten trotz vorhandener Evidenz `completed_trip_support = 0` anzeigen | Lern-Auswertung in den Coordinator verlagert; Support unabhängig von Geräteschreibrechten |
 | Historische Verbindung wurde mit 120-s-Live-Freshness gelesen, Lernsample entsteht aber nur alle 300 s und ein stabiler Binary-State kann viel länger unverändert bleiben | An-/Absteckzustände konnten als `None` gespeichert werden; Übergänge gingen verloren | Historische Samples übernehmen den zuletzt gemeldeten on/off-Zustand und speichern das Alter; Live-Steuerung bleibt streng bei 120 s |
-| Mobilitätsdiagnose zeigte zu wenig Gründe für fehlende Fahrtabschlüsse | Nicht erkennbar, ob Rückkehr-Kilometerstand aussteht oder Start-SoC bzw. Differenz ungültig war | Zähler für Übergänge, SoC-Evidenz, wartende Rückkehrmessung und verworfene Differenzen |
+| Mobilitätsdiagnose zeigte zu wenig Gründe für fehlende Fahrtabschlüsse | Nicht erkennbar, ob Kilometerstands-Startwert oder Rückkehr-Update fehlt | Zähler für Übergänge, Kilometerstands-Support, wartende Rückkehrmessung und verworfene Streckendifferenzen |
 | Manuelle Fahrt wechselte zu früh auf Default/Basic und hohe Ladeleistung | unnötige Volllast und wiederholtes Umschalten zwischen Ladezuständen | dynamische Mindeststrom-/Phasenwahl, Next Trip als Standard, Default nur bei nachgewiesener Deadline-Unterdeckung, Modus-/Phasen-Latch und serialisierte Steuerdurchläufe |
 | Lernfenster war mit 56 Tagen länger als die 45-Tage-Rohhistorie | irreführende Retention-Angabe | Mobilitäts-Lernfenster auf 45 Tage angeglichen |
 | Architekturtext nannte für manuelle Planung teils noch 30 Minuten | Widerspruch zur implementierten 24-h-Planungsregel | Architektur-Dokument aktualisiert |
@@ -275,7 +278,7 @@ Manuelle EV-Priorität kann die Fronius-Entladeleistungsbegrenzung vorübergehen
 ## 12. Nicht durch Softwaretests nachgewiesene Punkte
 
 Vor produktiver Active-Nutzung muss die konkrete Anlage praktisch geprüft werden:
-- ID.4: echte SoC-Aktualisierung nach dem Wiederanstecken; keine wiederholte Auswertung eines alten Cachewerts.
+- ID.4: Kilometerstand steigt nach einer Fahrt plausibel an; GO-e-An-/Absteckereignisse werden mit dem passenden Start- und Rückkehrwert verknüpft, auch wenn der Kilometerstandsreport verzögert eintrifft.
 - go-e: DWO ist eine absolute Wh-Sitzungskappe; WH startet pro Anstecken wie erwartet und bleibt aktuell.
 - go-e: dynamische Stromgrenzen, 16-A-Adaptererkennung und tatsächlicher Phasenwechsel entsprechen dem von HA gemeldeten Zustand.
 - Fronius: automatische Rückstellung/Wächterfunktion und Entladefreigabe funktionieren real; Schutz-/Backup-Reserve bleibt wirksam.
