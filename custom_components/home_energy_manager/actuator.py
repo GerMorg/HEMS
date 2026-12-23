@@ -159,7 +159,12 @@ class HEMSControlAdapter:
 
     def _goe_service_config_id(self) -> tuple[str | None, str | None]:
         """Resolve and validate one physical go-e charger and its config entry."""
+        connected_entity = self._option("ev_connected_entity")
+        if not connected_entity:
+            return None, "Map the go-e vehicle-connected binary sensor before enabling EV control."
         mapped_options = (
+            "ev_connected_entity",
+            "ev_charging_power_entity",
             CONF_GOE_LOGIC_MODE_ENTITY,
             CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
             CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
