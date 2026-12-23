@@ -719,24 +719,22 @@ def test_control_adapter_synchronizes_keepalive_with_operating_mode() -> None:
     asyncio.run(exercise())
 
 
+
 def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_target() -> None:
     departure = datetime(2026, 12, 22, 6, 50, tzinfo=UTC)
-    trip = {"source": "manual_trip"}
-    coordinator = SimpleNamespace(
-        options={"ev_battery_capacity_kwh": 77.0, "ev_charging_efficiency_pct": 90.0},
-        history=SimpleNamespace(),
+    trip = {"source": "manual_trip", "trip_key": "trip-1"}
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
     )
-    adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
-
     adapter._last_ev_action = {
         "status": "automatic_stop",
-        "source": "manual_trip",
+        "trip_key": "trip-1",
         "departure_at": departure.isoformat(),
-        "target_soc_pct": 60.0,
         "scheduled_current_a": 8,
         "charging_phases": 3,
     }
-    schedule = adapter._stabilize_manual_trip_schedule(
+    schedule = adapter._stabilize_trip_schedule(
         {
             "mode": "eco",
             "priority_override": True,
@@ -746,13 +744,11 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
         },
         trip,
         departure=departure,
-        target_soc=60.0,
-        ev_soc=50.0,
+        target_energy_wh=8000.0,
         now=datetime(2026, 12, 21, 22, 0, tzinfo=UTC),
         current_limit_a=16,
         phase_control_available=True,
         timezone_name="UTC",
-        charging_efficiency_pct=90.0,
     )
     assert schedule["mode"] == "automatic_stop"
     assert schedule["phases"] == 3
@@ -760,7 +756,7 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
     assert schedule["current_a"] == 7
 
     adapter._last_ev_action["status"] = "default_charge"
-    fallback = adapter._stabilize_manual_trip_schedule(
+    fallback = adapter._stabilize_trip_schedule(
         {
             "mode": "automatic_stop",
             "phases": 1,
@@ -770,20 +766,17 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
         },
         trip,
         departure=departure,
-        target_soc=60.0,
-        ev_soc=50.0,
+        target_energy_wh=8000.0,
         now=datetime(2026, 12, 21, 22, 1, tzinfo=UTC),
         current_limit_a=16,
         phase_control_available=True,
         timezone_name="UTC",
-        charging_efficiency_pct=90.0,
     )
     assert fallback["mode"] == "default_charge"
     assert fallback["current_a"] == 9
     assert fallback["phases"] == 3
     assert fallback["phase_mode"] == "2"
     assert fallback["grid_limit_overridden"] is False
-
 
 def test_active_control_pass_is_serialized() -> None:
     async def exercise() -> None:
