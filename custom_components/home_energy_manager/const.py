@@ -80,15 +80,12 @@ CONF_GOE_STOP_TIME_ENTITY = "goe_stop_time_entity"
 CONF_GOE_CURRENT_LIMIT_ENTITY = "goe_current_limit_entity"
 CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY = "fronius_discharge_limit_entity"
 CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY = "fronius_discharge_limit_switch_entity"
-CONF_EV_BATTERY_CAPACITY_KWH = "ev_battery_capacity_kwh"
 CONF_EV_CONSUMPTION_KWH_PER_100KM = "ev_consumption_kwh_per_100km"
 CONF_EV_TARGET_SOC_BUFFER_PCT = "ev_target_soc_buffer_pct"
 CONF_EV_MAX_CHARGING_CURRENT_A = "ev_max_charging_current_a"
 CONF_EV_CHARGING_PHASES = "ev_charging_phases"
 CONF_EV_SCHEDULE_LEAD_HOURS = "ev_schedule_lead_hours"
 CONF_EV_CHARGING_EFFICIENCY_PCT = "ev_charging_efficiency_pct"
-CONF_EV_SOLAR_OVERFLOW_ENABLED = "ev_solar_overflow_enabled"
-CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT = "ev_solar_overflow_max_soc_pct"
 CONF_BATTERY_PROTECT_SOC_PCT = "battery_protect_soc_pct"
 CONF_BATTERY_SAVER_DISCHARGE_PCT = "battery_saver_discharge_pct"
 
@@ -225,7 +222,6 @@ DEFAULTS = {
     CONF_BATTERY_WEAR_COST: 0.05,
     # Active actuation is opt-in. The EV capacity is deliberately unset until
     # the exact ID.4 battery variant is confirmed.
-    CONF_EV_BATTERY_CAPACITY_KWH: 0.0,
     CONF_EV_ODOMETER_ENTITY: None,
     CONF_GOE_PHASE_MODE_ENTITY: None,
     CONF_EV_CONSUMPTION_KWH_PER_100KM: 20.0,
@@ -235,8 +231,6 @@ DEFAULTS = {
     CONF_EV_SCHEDULE_LEAD_HOURS: 6,
     CONF_EV_CHARGING_EFFICIENCY_PCT: 90.0,
     # Vehicle SoC is no longer a control input; battery-to-EV overflow is disabled.
-    CONF_EV_SOLAR_OVERFLOW_ENABLED: False,
-    CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT: 90.0,
     CONF_BATTERY_PROTECT_SOC_PCT: 55.0,
     CONF_BATTERY_SAVER_DISCHARGE_PCT: 25.0,
 }
