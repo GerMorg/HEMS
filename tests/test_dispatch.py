@@ -198,7 +198,7 @@ def test_shadow_dispatch_rejects_stale_household_load_training_data() -> None:
 
 
 def test_cached_load_profile_reanchors_after_quarter_hour_boundary() -> None:
-    now = datetime(2026, 12, 23, 20, 14, tzinfo=UTC)
+    now = datetime(2026, 12, 23, 20, 15, tzinfo=UTC)
     old_start = datetime(2026, 12, 23, 20, 0, tzinfo=UTC)
     cached = [
         {
