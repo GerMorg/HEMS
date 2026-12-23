@@ -12,6 +12,9 @@ def _history() -> EnergyHistory:
     history.load_profiles = []
     history.current_interval = None
     history.current_load_interval = None
+    history.trip_plan = None
+    history.trip_draft = None
+    history.ev_energy_plan = None
     history._profile_month_stores = {}
     history._profile_months = set()
     history._dirty_profile_months = set()
