@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from math import ceil, floor, isfinite
 from typing import Any
 
-from .mobility import required_charge_energy_wh, stop_time_seconds
+from .mobility import stop_time_seconds
 
 
 def normalize_number_setpoint(
@@ -144,12 +144,9 @@ def recommend_battery_discharge_limit(
 def plan_ev_charge(
     *,
     connected: bool,
-    ev_soc_pct: float | None,
-    target_soc_pct: float | None,
     departure_at: datetime | None,
     now: datetime,
     timezone_name: str,
-    battery_capacity_kwh: float,
     projected_quarter_net_import_kw: float | None,
     current_ev_power_w: float | None,
     grid_limit_kw: float,
@@ -173,7 +170,6 @@ def plan_ev_charge(
     eco = {
         "mode": "eco",
         "reason": "Keep native go-e PV-surplus charging active.",
-        "target_soc_pct": target_soc_pct if required_energy_wh is None else None,
         "target_energy_wh": required_energy_wh,
         "energy_wh": None,
         "current_a": None,
@@ -197,30 +193,20 @@ def plan_ev_charge(
     except (TypeError, ValueError, OverflowError):
         return {**eco, "reason": "A charging parameter is invalid."}
 
-    direct_energy = required_energy_wh is not None
-    if direct_energy:
-        try:
-            energy_wh = float(required_energy_wh)
-        except (TypeError, ValueError, OverflowError):
-            return {**eco, "reason": "The GO-E energy target is invalid."}
-        if not isfinite(energy_wh) or not 100 <= energy_wh <= 200_000:
-            return {**eco, "reason": "The GO-E energy target is outside safe bounds."}
-        target = None
-        capacity = None
-    else:
-        if ev_soc_pct is None or target_soc_pct is None:
-            return {**eco, "reason": "No legacy vehicle charge target is available."}
-        try:
-            soc = float(ev_soc_pct)
-            target = float(target_soc_pct)
-            capacity = float(battery_capacity_kwh)
-        except (TypeError, ValueError, OverflowError):
-            return {**eco, "reason": "A legacy vehicle charging parameter is invalid."}
-        if not all(isfinite(value) for value in (soc, target, capacity)):
-            return {**eco, "reason": "A legacy vehicle charging parameter is not finite."}
-        if not 0 <= soc <= 100 or not 0 <= target <= 100 or target <= soc + 0.5:
-            return {**eco, "reason": "The legacy vehicle charge target is already reached."}
-        energy_wh = None
+    if required_energy_wh is None:
+        return {
+            **eco,
+            "reason": (
+                "A confident HEMS-owned EV energy shortfall is required before "
+                "scheduled grid charging can be planned."
+            ),
+        }
+    try:
+        energy_wh = float(required_energy_wh)
+    except (TypeError, ValueError, OverflowError):
+        return {**eco, "reason": "The GO-E energy shortfall is invalid."}
+    if not isfinite(energy_wh) or not 100 <= energy_wh <= 200_000:
+        return {**eco, "reason": "The GO-E energy shortfall is outside safe bounds."}
 
     if not all(isfinite(value) for value in (limit, margin)):
         return {**eco, "reason": "A charging parameter is not finite."}
@@ -249,13 +235,6 @@ def plan_ev_charge(
             "reason": "The departure is more than 24 hours away; keep PV charging for now.",
         }
 
-    if not direct_energy:
-        energy_wh = required_charge_energy_wh(
-            current_soc_pct=soc,
-            target_soc_pct=target,
-            battery_capacity_kwh=capacity,
-            charging_efficiency_pct=charging_efficiency_pct,
-        )
     stop_at = stop_time_seconds(departure_at, timezone_name)
     if energy_wh is None or stop_at is None or energy_wh < 100:
         return {**eco, "reason": "A valid remaining energy target and stop time are required."}
@@ -318,7 +297,6 @@ def plan_ev_charge(
         )
 
         common = {
-            "target_soc_pct": round(target, 1) if target is not None else None,
             "target_energy_wh": round(energy_wh, 0),
             "energy_wh": energy_wh,
             "current_a": int(selected_current_a),
@@ -463,7 +441,6 @@ def plan_ev_charge(
     return {
         "mode": "automatic_stop",
         "reason": reason,
-        "target_soc_pct": round(target, 1) if target is not None else None,
         "target_energy_wh": round(energy_wh, 0),
         "energy_wh": energy_wh,
         "current_a": int(safe_amps),
@@ -496,10 +473,10 @@ def _use_default_charge_when_deadline_is_infeasible(
         "mode": "default_charge",
         "reason": (
             "The native go-e Next Trip calculation says there is not enough time "
-            "to reach the requested SoC. Switch to Default/Basic charging now at "
-            f"{plan['current_a']} A and keep the verified grid limit; HEMS must "
-            "supervise the live vehicle SoC and return to ECO at the target. "
-            "The departure target remains at risk."
+            "to deliver the required journey-energy shortfall. Switch to "
+            "Default/Basic only as a supervised fallback, bounded by the native "
+            "DWO limit and fresh GO-E WH session counter. No vehicle-cloud SoC "
+            "is used; the departure target remains at risk."
         ),
     }
 
@@ -605,164 +582,4 @@ def plan_ev_charge_with_phase_control(
         **_use_default_charge_when_deadline_is_infeasible(single_phase),
         "phases": 1,
         "phase_mode": "1",
-    }
-
-
-def plan_solar_overflow_absorption(
-    *,
-    pv_profile: list[dict[str, Any]],
-    load_profile: list[dict[str, Any]],
-    battery_soc_pct: float | None,
-    battery_capacity_kwh: float,
-    battery_reserve_soc_pct: float,
-    ev_soc_pct: float | None,
-    ev_battery_capacity_kwh: float,
-    ev_charging_efficiency_pct: float = 90.0,
-    ev_max_target_soc_pct: float = 90.0,
-    minimum_overflow_kwh: float = 0.8,
-) -> dict[str, Any]:
-    """Estimate future PV export and shift recoverable battery energy into a connected EV.
-
-    The simulation uses a conservative PV P10 where available, otherwise an
-    85% haircut to the median PV estimate. Household demand uses P90 where
-    available, otherwise a 110% uplift. This deliberately underestimates
-    exportable surplus. It does not change the Fronius reserve or request
-    grid charging: it only schedules the EV as a flexible household load
-    before the battery is forecast to fill.
-    """
-    if (
-        battery_soc_pct is None
-        or ev_soc_pct is None
-        or len(pv_profile) < 90
-        or len(load_profile) < 90
-    ):
-        return {"status": "insufficient_data", "shift_kwh": 0.0}
-
-    try:
-        battery_soc = float(battery_soc_pct)
-        ev_soc = float(ev_soc_pct)
-        battery_capacity = float(battery_capacity_kwh)
-        ev_capacity = float(ev_battery_capacity_kwh)
-        charging_efficiency = float(ev_charging_efficiency_pct)
-        reserve_pct = float(battery_reserve_soc_pct)
-        max_ev_soc = float(ev_max_target_soc_pct)
-        minimum_overflow = float(minimum_overflow_kwh)
-    except (TypeError, ValueError, OverflowError):
-        return {"status": "invalid_input", "shift_kwh": 0.0}
-
-    numeric = (
-        battery_soc,
-        ev_soc,
-        battery_capacity,
-        ev_capacity,
-        charging_efficiency,
-        reserve_pct,
-        max_ev_soc,
-        minimum_overflow,
-    )
-    if not all(isfinite(value) for value in numeric):
-        return {"status": "invalid_input", "shift_kwh": 0.0}
-    if not 0 <= battery_soc <= 100 or not 0 <= ev_soc <= 100:
-        return {"status": "invalid_input", "shift_kwh": 0.0}
-    if not 0 < battery_capacity <= 100 or not 0 < ev_capacity <= 120:
-        return {"status": "capacity_unavailable", "shift_kwh": 0.0}
-    if (
-        not 0 <= reserve_pct < 100
-        or not 80 <= charging_efficiency <= 100
-        or not ev_soc < max_ev_soc <= 100
-    ):
-        return {"status": "target_unavailable", "shift_kwh": 0.0}
-
-    reserve_kwh = battery_capacity * reserve_pct / 100
-    battery_kwh = battery_capacity * battery_soc / 100
-    available_battery_kwh = max(0.0, battery_kwh - reserve_kwh)
-    ev_remaining_kwh = max(0.0, ev_capacity * (max_ev_soc - ev_soc) / 100)
-    if available_battery_kwh < minimum_overflow or ev_remaining_kwh < minimum_overflow:
-        return {"status": "no_flexible_capacity", "shift_kwh": 0.0}
-
-    overflow_kwh = 0.0
-    first_overflow_at: datetime | None = None
-    battery_energy_at_first_overflow_kwh: float | None = None
-    slots = min(96, len(pv_profile), len(load_profile))
-    for index in range(slots):
-        pv = pv_profile[index]
-        load = load_profile[index]
-        try:
-            pv_median = float(pv["watts"])
-            load_median = float(load["watts"])
-            pv_p10 = pv.get("p10")
-            load_p90 = load.get("p90_w")
-            pv_power = (
-                float(pv_p10)
-                if pv_p10 is not None
-                else pv_median * 0.85
-            )
-            load_power = (
-                float(load_p90)
-                if load_p90 is not None
-                else load_median * 1.10
-            )
-        except (KeyError, TypeError, ValueError, OverflowError):
-            return {"status": "forecast_incomplete", "shift_kwh": 0.0}
-        if (
-            not all(isfinite(value) for value in (pv_power, load_power))
-            or not 0 <= pv_power <= 100_000
-            or not 0 <= load_power <= 100_000
-        ):
-            return {"status": "forecast_invalid", "shift_kwh": 0.0}
-
-        net_energy_kwh = (pv_power - load_power) * 0.25 / 1000
-        if net_energy_kwh >= 0:
-            room_kwh = max(0.0, battery_capacity - battery_kwh)
-            stored_kwh = min(room_kwh, net_energy_kwh)
-            battery_kwh += stored_kwh
-            overflow = net_energy_kwh - stored_kwh
-            if overflow > 0:
-                overflow_kwh += overflow
-                if first_overflow_at is None:
-                    try:
-                        first_overflow_at = datetime.fromisoformat(
-                            str(pv["datetime"]).replace("Z", "+00:00")
-                        )
-                    except (KeyError, TypeError, ValueError):
-                        return {"status": "forecast_invalid", "shift_kwh": 0.0}
-                    if first_overflow_at.tzinfo is None:
-                        return {"status": "forecast_invalid", "shift_kwh": 0.0}
-                    battery_energy_at_first_overflow_kwh = battery_kwh
-        else:
-            battery_kwh = max(reserve_kwh, battery_kwh + net_energy_kwh)
-
-    # Only energy still available above reserve when forecast export begins
-    # may be shifted; initial SoC alone would overstate headroom after
-    # intervening household discharge.
-    battery_headroom_at_overflow_kwh = max(
-        0.0,
-        (battery_energy_at_first_overflow_kwh or reserve_kwh) - reserve_kwh,
-    )
-    shift_kwh = min(
-        overflow_kwh,
-        available_battery_kwh,
-        battery_headroom_at_overflow_kwh,
-        ev_remaining_kwh,
-    )
-    if shift_kwh < minimum_overflow or first_overflow_at is None:
-        return {
-            "status": "no_forecast_export",
-            "overflow_kwh": round(overflow_kwh, 3),
-            "shift_kwh": 0.0,
-        }
-
-    deadline = first_overflow_at - timedelta(minutes=15)
-    target_soc = min(
-        max_ev_soc,
-        ev_soc + shift_kwh * (charging_efficiency / 100) / ev_capacity * 100,
-    )
-    return {
-        "status": "shift_available",
-        "source": "forecast_battery_headroom",
-        "overflow_kwh": round(overflow_kwh, 3),
-        "shift_kwh": round(shift_kwh, 3),
-        "target_soc_pct": round(target_soc, 1),
-        "deadline_at": deadline.isoformat(),
-        "battery_reserve_soc_pct": round(reserve_pct, 1),
     }
