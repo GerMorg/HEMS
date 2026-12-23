@@ -370,7 +370,12 @@ def _cleanup_unneeded_sensor_entities(
 
 
 def _ev_control_summary(ev_control: dict) -> str | None:
-    """Summarise the confirmed EVSE mode and whether the departure target is feasible."""
+    """Summarise trip energy readiness and the confirmed GO-E operating mode."""
+    planning_status = ev_control.get("planning_status")
+    if planning_status == "waiting_for_energy_estimate":
+        return "Fahrtplanung wartet auf gültigen ID.4-SoC-Snapshot / Batteriekapazität"
+    if planning_status == "trip_energy_already_available":
+        return "Fahrtenergie bereits vorhanden – kein Netz-Nachladen erforderlich"
     status = ev_control.get("status")
     if ev_control.get("default_fallback_blocked"):
         return "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"
@@ -536,9 +541,15 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "required_energy_wh": ev_control.get("required_energy_wh"),
                 "charge_energy_shortfall_wh": ev_control.get("charge_energy_shortfall_wh"),
                 "available_vehicle_energy_wh": ev_control.get("available_vehicle_energy_wh"),
-                "vehicle_energy_estimate_confidence_pct": ev_control.get(
-                    "vehicle_energy_estimate_confidence_pct"
+                "planning_soc_pct": ev_control.get("planning_soc_pct"),
+                "planning_soc_updated_at": ev_control.get("planning_soc_updated_at"),
+                "planning_soc_age_seconds": ev_control.get("planning_soc_age_seconds"),
+                "planning_battery_capacity_kwh": ev_control.get(
+                    "planning_battery_capacity_kwh"
                 ),
+                "goe_target_energy_wh": ev_control.get("goe_target_energy_wh"),
+                "energy_plan_created_at": ev_control.get("ev_energy_plan_created_at"),
+                "energy_plan_trip_key": ev_control.get("ev_energy_plan_trip_key"),
                 "scheduled_current_a": ev_control.get("scheduled_current_a"),
                 "charging_phases": ev_control.get("charging_phases"),
                 "phase_mode": ev_control.get("phase_mode"),
