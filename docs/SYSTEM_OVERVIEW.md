@@ -138,12 +138,32 @@ flowchart TD
 3. **Fahrtabschluss:** Erst ein valider, zeitgestempelter Kilometerstands-Report mit `reported_at >= reconnect_at` kann die Fahrt schließen. Die Kilometerstandsänderung muss zwischen 1 und 80 Prozentpunkten liegen.
 4. **Lernfreigabe:** Mindestens drei passende Abfahrten und drei abgeschlossene Fahrten. Bis dahin bleibt der Status `warming_up`; einzelne Ereignisse und verworfene Distanzen werden diagnostisch gezählt.
 5. **Supportdefinition:** `completed_trip_support` ist die Gesamtzahl abgeschlossener Fahrten. `matching_completed_trip_support` ist der Support für die erkannte Wochentags-/Wochenendgruppe.
-6. **SoC-Isolation:** ID.4-SoC, Reichweite und Fahrzeug-Cloud-Leistungswerte sind keine Eingänge der Ladeplanung. Der Kilometerstand wird ausschließlich für das Mobilitätslernen verwendet; die aktive Regelung nutzt GO-e-Livewerte und HEMS-eigene Energie-/Zeitberechnungen.
+6. **SoC-Rolle:** Der ID.4-SoC ist ausschließlich ein Planungs-Snapshot. Beim Erstellen einer neuen Fahrt wird er (maximal 24 Stunden alt) zusammen mit der konfigurierten nutzbaren Batteriekapazität einmalig ausgewertet. Der berechnete Wallbox-Kurzbedarf in Wh wird pro Fahrt gespeichert. Während der Ladesitzung werden spätere SoC-/Reichweiten-/Cloud-Leistungsupdates ignoriert. Der Kilometerstand dient ausschließlich dem Mobilitätslernen; Live-Regelung nutzt GO-e-Telemetrie und HEMS-eigene Mess-/Berechnungswerte.
 7. **Modusunabhängigkeit:** Mobilitätsauswertung und Diagnose laufen in Monitor, Shadow und Active. Nur die eigentliche Gerätesteuerung ist auf Active beschränkt.
 
 ### 5.2 Diagnose am Sensor „ID.4-Fahrtplanung“
 
 Ausgegeben werden Lernstatus und Grund, Sampleanzahl, Abfahrts-/Reconnect-Übergänge, Abfahrten mit Kilometerstands-Startwert, fehlende Kilometerstands-Startwerte, neue Rückkehr-Kilometerstand-Reports, offene Rückkehrmessungen sowie verworfene Kilometerstandsdifferenzen. So lässt sich erkennen, ob die Kette am Verbindungszustand oder am verzögerten VW-Kilometerstands-Report wartet.
+
+### 5.3 Fahrtenergie und Ladebedarfsberechnung
+
+```mermaid
+flowchart TD
+    A["Manuelle oder gelernte Fahrt<br/>Distanz + Abfahrtszeit"] --> B["Batteriebedarf<br/>Distanz × Verbrauch × Puffer"]
+    B --> C["Einmaliger ID.4-SoC-Snapshot<br/>max. 24 h + nutzbare Kapazität"]
+    C --> D{"Snapshot und Kapazität gültig?"}
+    D -->|"Nein"| E["ECO / PV-Überschuss<br/>Netz-Top-up gesperrt"]
+    D -->|"Ja"| F["Verfügbare Batterieenergie<br/>= Kapazität × SoC"]
+    F --> G["Kurzbedarf in Batterie-Wh<br/>= max(0, Fahrtbedarf − Energie)"]
+    G --> H["AC-Wh mit Ladewirkungsgrad<br/>und Puffer berechnen"]
+    H --> I["Energieplan je trip_key<br/>persistieren / einfrieren"]
+    I --> J{"Kurzbedarf ≤ 100 Wh?"}
+    J -->|"Ja"| K["ECO – Fahrt bereits gedeckt"]
+    J -->|"Nein"| L["GO-e Next Trip / DWO-Fallback"]
+    L --> M["Live-Regelung ausschließlich<br/>GO-e + HEMS-Messwerte"]
+```
+
+Der SoC-Snapshot wird nur beim Erstellen eines neuen `trip_key` benutzt. Der gespeicherte Zielwert überlebt HA-Neustarts. GO-e liefert danach Sitzungsenergie, Verbindungs- und Strom-/Phasenfeedback; Netz-, PV- und Batteriefluss stammen aus HEMS-Messwerten. Kein zyklisches VW-SoC-Feedback korrigiert die laufende Ladung.
 
 ## 6. Lastlernen und Prognose
 
@@ -207,19 +227,19 @@ flowchart TD
 ### 8.1 Prioritätsreihenfolge
 
 1. **Harte Sicherheitsgrenzen:** Live-Wallbox-/Adaptergrenzen, Phasenkonfiguration, gültige Steuersignale, GO-e DWO-/WH-Schutz, Fronius-Reserve und Baseline-Wiederherstellung.
-2. **Manuelle Abfahrt:** höchste EV-Planungspriorität, aber kein blindes Nachladen. Zuerst wird die Streckenenergie in Wh berechnet. Grid-Top-up bleibt gesperrt, bis ein ausreichend genauer HEMS-Energieledger den tatsächlichen Kurzbedarf gegenüber der vorhandenen Fahrzeugenergie bestimmen kann.
-3. **Gelernte Mobilitätsplanung:** Median-Abfahrtszeit und Median-Strecke aus GO-E-Verbindungsereignissen und Kilometerstandsänderungen. Die Strecke wird in AC-Wh umgerechnet; die Ladeentscheidung benötigt zusätzlich den HEMS-Energieledger.
-4. **Solar-Overflow:** In v0.6.15 vorübergehend deaktiviert, bis der HEMS-Energieledger verfügbar und validiert ist.
+2. **Manuelle Abfahrt:** höchste EV-Planungspriorität. HEMS berechnet zuerst die Batterieenergie der Strecke und zieht einmalig den aus ID.4-SoC und nutzbarer Batteriekapazität abgeleiteten gespeicherten Energieinhalt ab. Nur die daraus resultierende Differenz wird als GO-e-Wh-Ziel gespeichert. Ohne gültigen SoC-Snapshot (maximal 24 Stunden) oder konfigurierte Kapazität bleibt Grid-Top-up gesperrt.
+3. **Gelernte Mobilitätsplanung:** Median-Abfahrtszeit und Median-Strecke aus GO-E-Verbindungsereignissen und Kilometerstandsänderungen. Die initiale Batterieenergie-Differenz wird mit demselben einmaligen SoC-Planungssnapshot ermittelt und pro Fahrt gespeichert.
+4. **Solar-Overflow:** In v0.6.15 vorübergehend deaktiviert. Diese Zusatzfunktion benötigt eine separate Validierung der gespeicherten Energieplanung und GO-e-Sitzungsenergiebilanz.
 5. **ECO:** Grundzustand, wenn kein gültiger Abfahrtsplan oder notwendiger Daten-/Steuerpfad vorliegt.
 
 ### 8.2 Manual Priority und Wallbox-Schutz
 
-- Ein manueller Priority Override kann erst nach bestätigtem HEMS-Energieledger den berechneten Kurzbedarf laden. Der konfigurierte HEMS-Netzbezugs-Zielwert wird nur insoweit überschritten, wie der Mindeststrom die verifizierte Netzreserve rechnerisch übersteigt.
+- Ein manueller Priority Override kann nach Erstellung des persistenten SoC-basierten Fahrtplans nur den eingefrorenen Kurzbedarf laden. Der ID.4-SoC wird während der Ladung nicht erneut gelesen. Der konfigurierte HEMS-Netzbezugs-Zielwert wird nur insoweit überschritten, wie der benötigte Mindeststrom die verifizierte Netzreserve rechnerisch übersteigt.
 - Maximalstrom wird aus dynamischen go-e NumberEntity-Grenzen gelesen; ein erkannter 16-A-Adapter begrenzt auf 16 A.
 - Bei einem freigegebenen Kurzbedarf wird einphasig begonnen; drei Phasen werden nur gewählt, wenn einphasiges Laden die Abfahrt mit Zeitreserve nicht mehr absichern kann. Die Stromstärke wird aus Kurzbedarf und verbleibender Zeit berechnet.
 - Default/Basic wird nur verwendet, wenn Next Trip das Ziel selbst mit maximalem verifiziertem Strom nicht mehr rechtzeitig erreichen kann. Default/Basic wird ausschließlich durch den frischen GO-e-WH-Sitzungszähler und die native DWO-Energiekappe begrenzt. Es gibt keine Freigabe weiterer Energietranchen anhand eines VW-SoC-Reports.
 - DWO ist eine absolute Sitzungskappe gegen den GO-e-WH-Zähler seit dem Anstecken. GO-e-WH muss aktuell sein (maximal 120 Sekunden). Ohne DWO oder WH wird Default/Basic-Fallback blockiert.
-- Ohne HEMS-Energieledger mit mindestens 80 % Konfidenz bleibt Grid-Top-up blockiert. Ein GO-e-WH-Sitzungszähler ist kein Maß für die aktuell im Fahrzeug gespeicherte Energie. ID.4-SoC und Reichweite werden nicht als Regler-Eingänge verwendet.
+- Ohne gültigen SoC-Planungssnapshot oder bestätigte nutzbare ID.4-Batteriekapazität bleibt Grid-Top-up blockiert. Der SoC wird nur beim Anlegen des Fahrtplans verwendet; nachfolgende Änderungen beeinflussen weder Zielenergie noch Live-Regelung. GO-e-WH ist die Sitzungsenergie, kein direkter Messwert des Fahrzeug-Batterieinhalts.
 
 ## 9. Batterie- und Kostenoptimierung
 
@@ -240,7 +260,7 @@ flowchart TD
 
 Der Dispatch arbeitet mit 96 Viertelstunden-Slots und dynamischer Programmierung auf diskretisierten Energiezuständen. Er verlangt frische Batterie-SoC-, Last- und PV-Daten sowie ausreichende Lastprognose-Konfidenz. Der End-SoC darf nicht unter Start-SoC liegen; Reserve, maximale Lade-/Entladeleistung, Wirkungsgrad und Durchsatz-Verschleißkosten gehen ein.
 
-**Statusdiagnose:** `forecast_time_mismatch` bedeutet, dass PV- und Lastprognose keinen gemeinsamen, lückenlosen 96-Slot-Zeitraum mit passenden Viertelstunden-Zeitstempeln haben. Der PV-Dispatch-Horizont wird deshalb in jedem Coordinator-Zyklus aus den gecachten PV-Punkten neu auf dieselbe Zeitachse wie die Lastprognose verankert. `learning_warming_up` (in der Oberfläche teils als „warming up“ dargestellt) bedeutet dagegen, dass mindestens ein Lastprognose-Slot die erforderliche Mindestkonfidenz von 40 % noch nicht erreicht. Das ist ein echter Daten-/Lernreifezustand und kein Zeitachsenfehler; der Optimierer veröffentlicht dann bewusst keinen wirtschaftlichen Fahrplan.
+**Statusdiagnose:** `forecast_time_mismatch` bedeutet, dass PV- und Lastprognose keinen gemeinsamen, lückenlosen 96-Slot-Zeitraum mit passenden Viertelstunden-Zeitstempeln haben. Beide Eingangsprofile werden vor der Optimierung auf einen gemeinsamen, nächsten Viertelstunden-Horizont verankert: der PV-Forecast aus den gecachten PV-Punkten, die Lastprognose per Zeitstempel-Zuordnung aus ihrem länger gecachten Profil. Es werden keine Werte verschoben oder interpoliert; fehlende Slots bleiben ein Abdeckungsproblem. `learning_warming_up` (in der Oberfläche teils als „warming up“ dargestellt) bedeutet dagegen, dass mindestens ein Lastprognose-Slot die erforderliche Mindestkonfidenz von 40 % noch nicht erreicht. Das ist ein echter Daten-/Lernreifezustand und kein Zeitachsenfehler; der Optimierer veröffentlicht dann bewusst keinen wirtschaftlichen Fahrplan.
 
 Import-/Exportpreise sind im aktuellen Modell über 24 Stunden konstant. Monatliche Leistungspreise, Steuer-/Abgabenstufen und dynamische Tarife sind nicht vollständig modelliert. Der Optimierer berechnet einen Schattenfahrplan. Er schreibt keine Fronius-Sollwerte. Die getrennte Fronius-Schutzsteuerung begrenzt ausschließlich Entladeleistung und ist kein Ausführer des DP-Fahrplans.
 
