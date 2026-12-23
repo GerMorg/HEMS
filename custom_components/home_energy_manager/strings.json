@@ -48,7 +48,6 @@
           "pv_energy_total_entity": "Optional cumulative PV energy counter in kWh. Used for energy totals and diagnostics, not for the instantaneous household-load calculation.",
           "battery_soc_entity": "Optional battery state of charge (percentage).",
           "battery_power_entity": "Optional battery power in W or kW. For Fronius GEN24, use the native SolarNet Power Flow “Power battery” sensor. It reports discharge as positive and charging as negative, so select “Charging is negative” under the battery power direction setting. HEMS then normalizes it internally to charging positive and discharging negative. The Fronius entity is disabled by default and must first be enabled in the Fronius device's entity list. Calculated net_power helpers built from separate charge/discharge values can become stale when their result remains unchanged at 0 W.",
-          "ev_soc_entity": "Optional vehicle state of charge in percent.",
           "ev_charging_power_entity": "Optional wallbox charging power in W or kW. Its sign convention is configured only when this sensor is assigned.",
           "pv_forecast_today_entity": "Optional external forecast sensor for today's PV energy in kWh.",
           "pv_forecast_tomorrow_entity": "Optional external forecast sensor for tomorrow's PV energy in kWh.",
@@ -209,7 +208,6 @@
           "ev_schedule_lead_hours": "Grundsätzlicher Planungsvorlauf. HEMS beginnt früher, wenn die aus benötigter AC-Energie und aktuell sicher möglichem Ladestrom berechnete Ladedauer dies erfordert. Die Berechnung wird bei geänderter Netzreserve wiederholt.",
           "ev_charging_efficiency_pct": "Wandelt benötigte Batterieenergie in die AC-Energiemenge um, die der go-e-Zähler für Automatic Stop benötigt. 90 % ist ein Startwert, kein Messwert.",
           "ev_solar_overflow_enabled": "Wenn der konservative PV-Forecast einen Speicher-Voll-Lauf und anschließende Einspeisung vorhersagt, nutzt HEMS bei angestecktem Auto einen Teil der vorhandenen Speicherenergie vorab zum Laden des Fahrzeugs. Es wird nur oberhalb der konfigurierten Batterie-Schutzreserve geplant; Netzladung wird nicht erzwungen. Die Umsetzung muss im laufenden Betrieb anhand Batteriefluss und Netzbezug validiert werden.",
-          "ev_solar_overflow_max_soc_pct": "Begrenzt die zusätzliche Ladung zur Aufnahme erwarteten PV-Überschusses. Manuell geplante Fahrten haben Vorrang. Ein niedrigerer Wert schont die Fahrzeugbatterie.",
           "battery_protect_soc_pct": "Wenn die konservative PV-Prognose den erwarteten Haushaltsbedarf nicht deckt, reduziert HEMS unterhalb dieses SoC-Ziels die normale Batterieentladung. Die native Mindestreserve und Backupreserve bleiben unangetastet.",
           "battery_saver_discharge_pct": "Maximal erlaubte normale Entladeleistung bei prognostizierter Energieknappheit. Bei drohender Netzspitze wird die Begrenzung aufgehoben, sofern die Messwerte gültig sind."
         }
