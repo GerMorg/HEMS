@@ -1252,7 +1252,10 @@ class HEMSControlAdapter:
             if charging_power_w is not None and charging_power_w > 150:
                 return {
                     "status": "waiting_for_energy_estimate",
-                    "reason": "A charging session is already active; ID.4 SoC is not used as live feedback.",
+                    "reason": (
+                        "A charging session is active; ID.4 SoC is not "
+                        "used as live feedback."
+                    ),
                 }
             _, wh_entity_id = self._goe_energy_limit_entities()
             session_wh, _, session_error = self._goe_session_energy_wh(
@@ -1282,7 +1285,10 @@ class HEMSControlAdapter:
         except (TypeError, ValueError, OverflowError):
             return {
                 "status": "waiting_for_energy_estimate",
-                "reason": "Map an ID.4 planning-only SoC sensor and configure usable battery capacity.",
+                "reason": (
+                    "Map an ID.4 planning-only SoC sensor and configure "
+                    "usable battery capacity."
+                ),
             }
 
         if (
@@ -1292,7 +1298,10 @@ class HEMSControlAdapter:
         ):
             return {
                 "status": "waiting_for_energy_estimate",
-                "reason": "Usable ID.4 battery capacity, charging efficiency or journey energy is invalid.",
+                "reason": (
+                    "Usable ID.4 capacity, charging efficiency or journey "
+                    "energy is invalid."
+                ),
             }
         if (
             data.get("ev_planning_soc_status") != "ok"
@@ -1302,7 +1311,10 @@ class HEMSControlAdapter:
         ):
             return {
                 "status": "waiting_for_energy_estimate",
-                "reason": "A valid ID.4 SoC snapshot no older than 24 hours is required for a new trip plan.",
+                "reason": (
+                    "A valid ID.4 SoC snapshot no older than 24 hours is "
+                    "required for a new trip plan."
+                ),
                 "planning_soc_status": data.get("ev_planning_soc_status"),
                 "planning_soc_age_seconds": data.get("ev_planning_soc_age_seconds"),
             }
