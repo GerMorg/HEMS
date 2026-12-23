@@ -1504,6 +1504,26 @@ class HEMSControlAdapter:
             }:
                 previous_phases = self._last_ev_action.get("charging_phases")
 
+        # A distance-derived journey requirement is not the same as a battery
+        # shortfall. Never add the full trip energy to the vehicle blindly. Until
+        # a persistent HEMS-owned EV energy ledger is available, keep GO-E in ECO.
+        energy_ledger = data.get("ev_energy_ledger") or {}
+        available_energy_wh = energy_ledger.get("available_energy_wh")
+        estimate_confidence = energy_ledger.get("confidence_pct")
+        energy_estimate_ready = (
+            isinstance(available_energy_wh, (int, float))
+            and isinstance(estimate_confidence, (int, float))
+            and isfinite(float(available_energy_wh))
+            and isfinite(float(estimate_confidence))
+            and float(available_energy_wh) >= 0
+            and float(estimate_confidence) >= 80
+        )
+        control_energy_wh = (
+            max(0.0, float(target_energy_wh) - float(available_energy_wh))
+            if target_energy_wh is not None and energy_estimate_ready
+            else None
+        )
+
         schedule = plan_ev_charge_with_phase_control(
             phase_control_available=phase_control_available,
             preferred_phases=previous_phases,
@@ -1515,7 +1535,7 @@ class HEMSControlAdapter:
             now=now,
             timezone_name=self.hass.config.time_zone or "UTC",
             battery_capacity_kwh=0.0,
-            required_energy_wh=target_energy_wh,
+            required_energy_wh=control_energy_wh,
             projected_quarter_net_import_kw=data.get(
                 "projected_quarter_net_import_kw"
             ),
@@ -1543,26 +1563,6 @@ class HEMSControlAdapter:
                 )
             ),
         )
-        # A distance-derived journey requirement is not the same as a battery
-        # shortfall. Never add the full trip energy to the vehicle blindly. Until
-        # a persistent HEMS-owned EV energy ledger is available, keep GO-E in ECO.
-        energy_ledger = data.get("ev_energy_ledger") or {}
-        available_energy_wh = energy_ledger.get("available_energy_wh")
-        estimate_confidence = energy_ledger.get("confidence_pct")
-        control_energy_wh = target_energy_wh
-        energy_estimate_ready = (
-            isinstance(available_energy_wh, (int, float))
-            and isinstance(estimate_confidence, (int, float))
-            and isfinite(float(available_energy_wh))
-            and isfinite(float(estimate_confidence))
-            and float(available_energy_wh) >= 0
-            and float(estimate_confidence) >= 80
-        )
-        if target_energy_wh is not None and energy_estimate_ready:
-            control_energy_wh = max(
-                0.0, float(target_energy_wh) - float(available_energy_wh)
-            )
-
         schedule = self._stabilize_trip_schedule(
             schedule,
             trip,
