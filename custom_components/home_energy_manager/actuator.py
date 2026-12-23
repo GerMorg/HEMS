@@ -50,6 +50,7 @@ from .hem_core.control import (
 )
 from .hem_core.mobility import (
     infer_next_trip_plan,
+    required_ev_charge_shortfall_wh,
     required_trip_charge_energy_wh,
     stop_time_seconds,
 )
@@ -1510,19 +1511,16 @@ class HEMSControlAdapter:
         energy_ledger = data.get("ev_energy_ledger") or {}
         available_energy_wh = energy_ledger.get("available_energy_wh")
         estimate_confidence = energy_ledger.get("confidence_pct")
-        energy_estimate_ready = (
-            isinstance(available_energy_wh, (int, float))
-            and isinstance(estimate_confidence, (int, float))
-            and isfinite(float(available_energy_wh))
-            and isfinite(float(estimate_confidence))
-            and float(available_energy_wh) >= 0
-            and float(estimate_confidence) >= 80
-        )
         control_energy_wh = (
-            max(0.0, float(target_energy_wh) - float(available_energy_wh))
-            if target_energy_wh is not None and energy_estimate_ready
+            required_ev_charge_shortfall_wh(
+                journey_energy_wh=float(target_energy_wh),
+                available_energy_wh=available_energy_wh,
+                confidence_pct=estimate_confidence,
+            )
+            if target_energy_wh is not None
             else None
         )
+        energy_estimate_ready = control_energy_wh is not None
 
         schedule = plan_ev_charge_with_phase_control(
             phase_control_available=phase_control_available,
