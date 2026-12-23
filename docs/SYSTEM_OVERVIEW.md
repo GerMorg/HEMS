@@ -202,18 +202,20 @@ Die PV-Prognose wird asynchron aktualisiert und darf den 15-Sekunden-Messzyklus 
 
 ```mermaid
 flowchart TD
-    A["EV verbunden<br/>und Steuersignale frisch?"] --> B{"Manuelle Sonderfahrt?"}
-    B -->|"Ja"| C["Fahrtstrecke → AC-Energiebedarf in Wh"]
+    A["GO-E verbunden<br/>und Steuersignale frisch?"] --> B{"Manuelle Sonderfahrt?"}
+    B -->|"Ja"| C["Fahrtstrecke → Batteriebedarf"]
     B -->|"Nein"| D{"Gelernte Mobilitätsplanung?"}
-    D -->|"Ja"| E["Median-Abfahrt + Median-Strecke → Wh"]
+    D -->|"Ja"| E["Median-Abfahrt + Median-Strecke → Batteriebedarf"]
     D -->|"Nein"| I["ECO / PV-Überschuss"]
-    C --> F{"HEMS-Energieledger<br/>gültig + Konfidenz ≥ 80 %?"}
+    C --> F["Einmaliger ID.4-SoC-Snapshot<br/>+ nutzbare Batteriekapazität"]
     E --> F
-    F -->|"Nein"| R["Grid-Top-up blockieren<br/>ECO + Diagnose"]
-    F -->|"Ja"| G["Kurzbedarf = max(0, Fahrtbedarf −<br/>geschätzte verfügbare EV-Energie)"]
-    G --> S{"Kurzbedarf > 0?"}
+    F --> G{"Snapshot ≤ 24 h<br/>und Kapazität bestätigt?"}
+    G -->|"Nein"| R["Grid-Top-up blockieren<br/>ECO + Diagnose"]
+    G -->|"Ja"| H["Kurzbedarf = max(0, Fahrtbedarf −<br/>verfügbare Batterieenergie)"]
+    H --> S{"Kurzbedarf > 100 Wh?"}
     S -->|"Nein"| I
-    S -->|"Ja"| J["Netzbewusstes Ladefenster"]
+    S -->|"Ja"| T["Wh-Ziel pro Fahrt speichern<br/>und einfrieren"]
+    T --> J["Netzbewusstes Ladefenster"]
     J --> K{"Ladefenster erreicht?"}
     K -->|"Nein"| I
     K -->|"Ja"| L["Niedrigste passende Stromstärke<br/>1 Phase bevorzugt"]
@@ -221,7 +223,8 @@ flowchart TD
     M -->|"Ja"| N["Next Trip / Automatic Stop"]
     M -->|"Nein"| O["Default/Basic<br/>nur als Notfall-Fallback"]
     I --> P["go-e ECO / PV-only"]
-    O --> Q["DWO + WH Session Counter"]
+    O --> Q["DWO + GO-E WH Sitzungszähler"]
+    N --> U["Live-Regelung nur GO-E + HEMS<br/>kein ID.4-Live-SoC"]
 ```
 
 ### 8.1 Prioritätsreihenfolge
@@ -229,7 +232,7 @@ flowchart TD
 1. **Harte Sicherheitsgrenzen:** Live-Wallbox-/Adaptergrenzen, Phasenkonfiguration, gültige Steuersignale, GO-e DWO-/WH-Schutz, Fronius-Reserve und Baseline-Wiederherstellung.
 2. **Manuelle Abfahrt:** höchste EV-Planungspriorität. HEMS berechnet zuerst die Batterieenergie der Strecke und zieht einmalig den aus ID.4-SoC und nutzbarer Batteriekapazität abgeleiteten gespeicherten Energieinhalt ab. Nur die daraus resultierende Differenz wird als GO-e-Wh-Ziel gespeichert. Ohne gültigen SoC-Snapshot (maximal 24 Stunden) oder konfigurierte Kapazität bleibt Grid-Top-up gesperrt.
 3. **Gelernte Mobilitätsplanung:** Median-Abfahrtszeit und Median-Strecke aus GO-E-Verbindungsereignissen und Kilometerstandsänderungen. Die initiale Batterieenergie-Differenz wird mit demselben einmaligen SoC-Planungssnapshot ermittelt und pro Fahrt gespeichert.
-4. **Solar-Overflow:** In v0.6.15 vorübergehend deaktiviert. Diese Zusatzfunktion benötigt eine separate Validierung der gespeicherten Energieplanung und GO-e-Sitzungsenergiebilanz.
+4. **Solar-Overflow:** In v0.6.15 vorübergehend deaktiviert. Diese Zusatzfunktion benötigt eine separate Validierung der eingefrorenen Fahrtenergieplanung, GO-e-Sitzungsenergiebilanz und Batteriereserve.
 5. **ECO:** Grundzustand, wenn kein gültiger Abfahrtsplan oder notwendiger Daten-/Steuerpfad vorliegt.
 
 ### 8.2 Manual Priority und Wallbox-Schutz
