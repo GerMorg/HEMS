@@ -74,7 +74,6 @@ class EnergyHistory:
         self.control_baselines: dict[str, dict[str, Any]] = {}
         self.trip_plan: dict[str, Any] | None = None
         self.trip_draft: dict[str, Any] | None = None
-        self.ev_energy_plan: dict[str, Any] | None = None
         self._profile_month_stores: dict[str, Store] = {}
         self._profile_months: set[str] = set()
         self._dirty_profile_months: set[str] = set()
@@ -113,10 +112,6 @@ class EnergyHistory:
         self.trip_plan = trip_plan if isinstance(trip_plan, dict) else None
         trip_draft = stored.get("trip_draft")
         self.trip_draft = trip_draft if isinstance(trip_draft, dict) else None
-        ev_energy_plan = stored.get("ev_energy_plan")
-        self.ev_energy_plan = (
-            ev_energy_plan if isinstance(ev_energy_plan, dict) else None
-        )
         self.intervals = (
             stored.get("intervals", []) if isinstance(stored.get("intervals"), list) else []
         )
@@ -664,7 +659,6 @@ class EnergyHistory:
                     "control_baselines": self.control_baselines,
                     "trip_plan": self.trip_plan,
                     "trip_draft": self.trip_draft,
-                    "ev_energy_plan": self.ev_energy_plan,
                 }
             )
             self._last_save = now
