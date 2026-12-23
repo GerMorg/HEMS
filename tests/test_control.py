@@ -83,7 +83,12 @@ def test_ev_planner_requires_a_confident_hems_energy_shortfall() -> None:
 def test_ev_prefers_pv_surplus_until_departure_window() -> None:
     now = datetime(2026, 12, 21, 20, 0, tzinfo=UTC)
     plan = plan_ev_charge(
-        **_phase_plan_args(now, 12.0, required_energy_wh=25_667.0)
+        **_phase_plan_args(
+            now,
+            12.0,
+            required_energy_wh=25_667.0,
+            projected_quarter_net_import_kw=4.0,
+        )
     )
     assert plan["mode"] == "eco"
     assert "grid top-up window has not started" in plan["reason"]
@@ -319,7 +324,7 @@ def test_phase_planner_uses_three_phases_only_when_needed() -> None:
             now,
             4.0,
             required_energy_wh=25_667.0,
-            projected_quarter_net_import_kw=4.0,
+            projected_quarter_net_import_kw=1.0,
         ),
     )
     assert plan["mode"] == "automatic_stop"
