@@ -1742,7 +1742,7 @@ class HEMSControlAdapter:
             # throughout the mode transition.
             if self._goe_applied_mode in {
                 "default_charge",
-                "default_charge_waiting_for_soc",
+                "default_charge_waiting_for_energy",
                 "default_charge_waiting_for_energy",
             } and GOE_CHARGE_ENERGY_LIMIT_ROLE in self.history.control_baselines:
                 dwo_restore = await self.async_restore_originals(
@@ -1848,7 +1848,7 @@ class HEMSControlAdapter:
                 leaving_default = (
                     self._goe_applied_mode in {
                         "default_charge",
-                        "default_charge_waiting_for_soc",
+                        "default_charge_waiting_for_energy",
                         "default_charge_waiting_for_energy",
                     }
                     or GOE_CHARGE_ENERGY_LIMIT_ROLE in self.history.control_baselines
@@ -2043,7 +2043,7 @@ class HEMSControlAdapter:
             "eco",
             "automatic_stop",
             "default_charge",
-            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
             "default_charge_waiting_for_energy",
         }:
             self._set_pv_data_status(
@@ -2306,7 +2306,7 @@ class HEMSControlAdapter:
             "eco",
             "automatic_stop",
             "default_charge",
-            "default_charge_waiting_for_soc",
+            "default_charge_waiting_for_energy",
             "default_charge_waiting_for_energy",
         }:
             self._goe_applied_mode = ev_result["status"]
