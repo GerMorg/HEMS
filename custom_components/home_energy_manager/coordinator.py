@@ -1155,11 +1155,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if profile_dates:
             learning_history_days = (max(profile_dates) - min(profile_dates)).days + 1
 
-        # The cached PV profile is anchored to its provider retrieval time,
-        # whereas the learned load profile is rebuilt on a five-minute cadence.
-        # Supply a wider rolling horizon so the dispatcher can select their
-        # shared 24-hour window without inventing timestamps or values.
+        # Re-anchor cached PV points to this cycle's quarter-hour boundary so
+        # PV and learned load profiles share the same rolling dispatch horizon.
         dispatch_load_forecasts = total_load_forecast[:120]
+        dispatch_pv_profile = self.forecast_provider.dispatch_profile(
+            now=now, slots=120
+        )
 
         grid_limit = float(
             self.options.get(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
