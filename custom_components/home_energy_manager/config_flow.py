@@ -38,8 +38,8 @@ from .const import (
     CONF_EV_CHARGING_POWER_SIGN,
     CONF_EV_CONNECTED_ENTITY,
     CONF_EV_CONSUMPTION_KWH_PER_100KM,
-    CONF_EV_ODOMETER_ENTITY,
     CONF_EV_MAX_CHARGING_CURRENT_A,
+    CONF_EV_ODOMETER_ENTITY,
     CONF_EV_SCHEDULE_LEAD_HOURS,
     CONF_EV_SOLAR_OVERFLOW_ENABLED,
     CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
@@ -272,6 +272,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         cleaned[key] = (
             entity_id.strip() if isinstance(entity_id, str) and entity_id.strip() else None
         )
+    cleaned["ev_soc_entity"] = None
     if cleaned[CONF_EV_CHARGING_PHASES] not in {1, 3}:
         cleaned[CONF_EV_CHARGING_PHASES] = DEFAULTS[CONF_EV_CHARGING_PHASES]
 
@@ -444,6 +445,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         entity_summary_items = {
             role: self._options.get(f"{role}_entity") or discovered.get(role)
             for role in ENTITY_ROLES
+            if role != "ev_soc"
         }
         battery_standby_entity = (
             self._options.get(CONF_BATTERY_STANDBY_ENTITY)
