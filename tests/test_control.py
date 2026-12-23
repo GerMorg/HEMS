@@ -129,6 +129,7 @@ def test_ev_schedules_next_morning_across_midnight() -> None:
             8.5,
             required_energy_wh=29_944.0,
             departure_at=datetime(2026, 12, 22, 6, 30, tzinfo=UTC),
+            lead_hours=10.0,
             phases=3,
             projected_quarter_net_import_kw=4.0,
         )
