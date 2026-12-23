@@ -129,6 +129,45 @@ def test_manual_trip_dashboard_draft_survives_restart(monkeypatch) -> None:
     asyncio.run(exercise())
 
 
+def test_frozen_ev_energy_plan_survives_restart(monkeypatch) -> None:
+    from custom_components.home_energy_manager import history as history_module
+
+    persisted: dict[str, dict] = {}
+
+    class FakeStore:
+        def __init__(self, hass, version, key, **kwargs):
+            self.key = key
+
+        async def async_load(self):
+            return persisted.get(self.key)
+
+        async def async_save(self, data):
+            persisted[self.key] = dict(data)
+
+        async def async_remove(self):
+            persisted.pop(self.key, None)
+
+    monkeypatch.setattr(history_module, "Store", FakeStore)
+
+    async def exercise() -> None:
+        history = EnergyHistory(object(), "frozen-energy")
+        plan = {
+            "status": "ready",
+            "trip_key": "mobility_history|2026-12-24T07:00:00+01:00|18.0",
+            "planning_soc_pct": 37.0,
+            "charge_energy_shortfall_wh": 0,
+            "created_at": "2026-12-23T20:00:00+01:00",
+        }
+        history.set_ev_energy_plan(plan)
+        await history.async_save(force=True)
+
+        restored = EnergyHistory(object(), "frozen-energy")
+        await restored.async_load()
+        assert restored.ev_energy_plan == plan
+
+    asyncio.run(exercise())
+
+
 def test_month_partitioned_profiles_survive_restart_without_rewriting_raw_store(
     monkeypatch,
 ) -> None:
