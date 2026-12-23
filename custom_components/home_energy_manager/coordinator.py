@@ -29,6 +29,8 @@ from .const import (
     CONF_BATTERY_WEAR_COST,
     CONF_EV_CHARGING_POWER_SIGN,
     CONF_EV_ODOMETER_ENTITY,
+    CONF_EV_PLANNING_SOC_ENTITY,
+    EV_SOC_PLANNING_MAX_AGE_SECONDS,
     CONF_EXPORT_COMPENSATION,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
     CONF_GRID_EXPORT_POWER_SIGN,
@@ -167,6 +169,41 @@ def _read_odometer(
     if age_seconds < -60:
         return None, stamp.isoformat(), age_seconds, "future_timestamp"
     return round(value_km, 3), stamp.isoformat(), max(0.0, age_seconds), "ok"
+
+
+def _read_planning_soc(
+    hass: HomeAssistant,
+    entity_id: str | None,
+    now: datetime,
+) -> tuple[float | None, str | None, float | None, str]:
+    """Read an ID.4 SoC snapshot for trip planning only, with a 24-hour age bound."""
+    if not entity_id:
+        return None, None, None, "unmapped"
+    state = hass.states.get(entity_id)
+    if state is None or state.state.lower() in {"unknown", "unavailable", "none", ""}:
+        return None, None, None, "unavailable"
+    try:
+        raw = float(state.state)
+        soc = to_percent(raw, state.attributes.get("unit_of_measurement"))
+    except (TypeError, ValueError, OverflowError):
+        return None, None, None, "invalid_soc"
+    if soc is None:
+        return None, None, None, "invalid_soc"
+    stamp = (
+        getattr(state, "last_reported", None)
+        or state.last_updated
+        or state.last_changed
+    )
+    if stamp is None:
+        return None, None, None, "timestamp_unavailable"
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    age_seconds = (now - stamp).total_seconds()
+    if age_seconds < -60:
+        return None, stamp.isoformat(), age_seconds, "future_timestamp"
+    if age_seconds > EV_SOC_PLANNING_MAX_AGE_SECONDS:
+        return None, stamp.isoformat(), age_seconds, "stale"
+    return round(soc, 1), stamp.isoformat(), max(0.0, age_seconds), "ok"
 
 
 def _max_age_for_role(role: str, options: dict) -> int:
@@ -827,6 +864,17 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             self.options.get(CONF_EV_ODOMETER_ENTITY),
             now,
         )
+        (
+            ev_planning_soc_pct,
+            ev_planning_soc_updated_at,
+            ev_planning_soc_age_seconds,
+            ev_planning_soc_status,
+        ) = _read_planning_soc(
+            self.hass,
+            self.options.get(CONF_EV_PLANNING_SOC_ENTITY)
+            or self.options.get("ev_soc_entity"),
+            now,
+        )
         pv_power_w = normalized.get(ROLE_PV_POWER)
 
         # A Fronius hybrid-system PV channel is generator production, not
@@ -1413,6 +1461,10 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "ev_odometer_updated_at": ev_odometer_updated_at,
             "ev_odometer_age_seconds": ev_odometer_age_seconds,
             "ev_odometer_status": ev_odometer_status,
+            "ev_planning_soc_pct": ev_planning_soc_pct,
+            "ev_planning_soc_updated_at": ev_planning_soc_updated_at,
+            "ev_planning_soc_age_seconds": ev_planning_soc_age_seconds,
+            "ev_planning_soc_status": ev_planning_soc_status,
             "mobility_learning": dict(self._mobility_learning_cache or {}),
             "ev_charging_power_w": ev_charging_w,
             # Keep mapped external forecasts separate from the HEMS PV model.
