@@ -232,4 +232,7 @@ def test_reanchor_does_not_invent_missing_load_slots() -> None:
 
     aligned = reanchor_load_dispatch_profile(cached, now=now, slots=96)
 
-    assert len(aligned) == 0
+    # The first upcoming quarter-hour exists; the next one is missing and must
+    # truncate the profile rather than shift a later value into the gap.
+    assert len(aligned) == 1
+    assert aligned[0]["datetime"] == "2026-12-23T20:15:00+00:00"
