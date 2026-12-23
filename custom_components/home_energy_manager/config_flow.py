@@ -272,7 +272,6 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         cleaned[key] = (
             entity_id.strip() if isinstance(entity_id, str) and entity_id.strip() else None
         )
-    cleaned["ev_soc_entity"] = None
     if cleaned[CONF_EV_CHARGING_PHASES] not in {1, 3}:
         cleaned[CONF_EV_CHARGING_PHASES] = DEFAULTS[CONF_EV_CHARGING_PHASES]
 
@@ -381,9 +380,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             # An omitted optional selector means it is blank. Preserve the legacy
             # mapping only when that selector was hidden on the submitted form.
             for role in ENTITY_ROLES:
-                if role == "ev_soc":
-                    self._options[f"{role}_entity"] = None
-                    continue
                 if role == ROLE_GRID_POWER and legacy_selector_hidden:
                     continue
                 self._options[f"{role}_entity"] = (
@@ -416,8 +412,7 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         visible_roles = [
             role
             for role in ENTITY_ROLES
-            if role != "ev_soc"
-            and not (
+            if not (
                 role == ROLE_GRID_POWER
                 and (
                     ROLE_GRID_IMPORT_POWER in mapped_roles
@@ -445,7 +440,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         entity_summary_items = {
             role: self._options.get(f"{role}_entity") or discovered.get(role)
             for role in ENTITY_ROLES
-            if role != "ev_soc"
         }
         battery_standby_entity = (
             self._options.get(CONF_BATTERY_STANDBY_ENTITY)
