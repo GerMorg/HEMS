@@ -246,10 +246,6 @@ class EnergyHistory:
         """Persist editable dashboard inputs for the next one-off journey."""
         self.trip_draft = dict(draft)
 
-    def set_ev_energy_plan(self, plan: dict[str, Any]) -> None:
-        """Persist the frozen ID.4 planning snapshot and GO-E energy shortfall."""
-        self.ev_energy_plan = dict(plan)
-
     def clear_ev_energy_plan(self) -> None:
         """Discard the frozen energy estimate when its trip is no longer active."""
         self.ev_energy_plan = None
