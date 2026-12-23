@@ -51,7 +51,7 @@ def _phase_plan_args(now: datetime, departure_hours: float, **overrides):
         "min_current_a": 6,
         "current_step_a": 1,
         "phases": 1,
-        "lead_hours": 6.0,
+        "schedule_lead_hours": 6.0,
         "priority_override": False,
     }
     args.update(overrides)
@@ -134,7 +134,7 @@ def test_ev_schedules_next_morning_across_midnight() -> None:
             8.5,
             required_energy_wh=29_944.0,
             departure_at=datetime(2026, 12, 22, 6, 30, tzinfo=UTC),
-            lead_hours=10.0,
+            schedule_lead_hours=10.0,
             phases=3,
             projected_quarter_net_import_kw=4.0,
         )
