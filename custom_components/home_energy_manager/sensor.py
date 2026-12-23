@@ -433,6 +433,10 @@ def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
         planning_status = ev_control.get("planning_status")
         if planning_status in {"configuration_error", "invalid_energy_target"}:
             return planning_status
+        if planning_status == "waiting_for_energy_estimate":
+            return "Warte auf HEMS-Energieabschätzung – kein blindes Nachladen"
+        if planning_status == "trip_energy_already_available":
+            return "Gelernter Fahrtbedarf ist bereits abgedeckt"
         summary = _ev_control_summary(ev_control)
         if summary:
             return summary
@@ -531,6 +535,11 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "planning_status": ev_control.get("planning_status"),
                 "planning_reason": ev_control.get("reason"),
                 "required_energy_wh": ev_control.get("required_energy_wh"),
+                "charge_energy_shortfall_wh": ev_control.get("charge_energy_shortfall_wh"),
+                "available_vehicle_energy_wh": ev_control.get("available_vehicle_energy_wh"),
+                "vehicle_energy_estimate_confidence_pct": ev_control.get(
+                    "vehicle_energy_estimate_confidence_pct"
+                ),
                 "scheduled_current_a": ev_control.get("scheduled_current_a"),
                 "charging_phases": ev_control.get("charging_phases"),
                 "phase_mode": ev_control.get("phase_mode"),
