@@ -308,7 +308,6 @@ _ROLE_BY_KEY = {
     "house_base_load_power_w": ROLE_HOUSE_LOAD_POWER,
     "battery_soc_pct": ROLE_BATTERY_SOC,
     "battery_power_w": ROLE_BATTERY_POWER,
-    "ev_soc_pct": ROLE_EV_SOC,
     "ev_charging_power_w": ROLE_EV_CHARGING_POWER,
     "pv_forecast_today_kwh": ROLE_PV_FORECAST_TODAY,
     "pv_forecast_tomorrow_kwh": ROLE_PV_FORECAST_TOMORROW,
