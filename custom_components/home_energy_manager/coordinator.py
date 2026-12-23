@@ -1250,7 +1250,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             dispatch_job = partial(
                 optimize_battery_dispatch,
                 load_profile,
-                pv_forecast.get("pv_forecast_dispatch_profile", []),
+                dispatch_pv_profile,
                 battery_soc_pct=battery_soc,
                 battery_soc_age_seconds=battery_soc_age_seconds,
                 load_data_age_seconds=latest_total_load_age_seconds,
