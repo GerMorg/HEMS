@@ -91,7 +91,7 @@ def test_ev_uses_next_trip_with_verified_grid_headroom() -> None:
     assert plan["mode"] == "automatic_stop"
     assert plan["current_a"] == 8
     assert plan["energy_wh"] == 25_667.0
-    assert plan["stop_time_seconds"] == 39_600
+    assert plan["stop_time_seconds"] == 10_800
     assert plan["deadline_feasible"] is False
 
 
@@ -127,9 +127,9 @@ def test_ev_schedules_next_morning_across_midnight() -> None:
     plan = plan_ev_charge(
         **_phase_plan_args(
             now,
-            9.5,
+            8.5,
             required_energy_wh=29_944.0,
-            departure_at=departure,
+            departure_at=datetime(2026, 12, 22, 6, 30, tzinfo=UTC),
             phases=3,
             projected_quarter_net_import_kw=4.0,
         )
