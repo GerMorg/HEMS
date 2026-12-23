@@ -14,7 +14,7 @@ flowchart TD
     B --> H["Rohhistorie<br/>5-Minuten-Samples · 45 Tage"]
     C --> H
     H --> L1["Lastlernen<br/>15-Minuten-Profile · 730 Tage"]
-    H --> L2["Mobilitätslernen<br/>An-/Abstecken + echte SoC-Snapshots"]
+    H --> L2["Mobilitätslernen<br/>GO-E-An-/Abstecken + Kilometerstand"]
     W["Wetter-/PV-Quellen"] --> P["PV-Prognose<br/>Wetter → Einstrahlung → PV-Leistung"]
     L1 --> F["Lastprognose<br/>P10 / P50 / P90 · 24 h bis 7 Tage"]
     P --> F2["PV-Prognoseprofil<br/>24 h"]
@@ -46,7 +46,7 @@ Der Coordinator normalisiert Eingaben. Die reinen Kernmodule unter `hem_core/` b
 | `history.py` | Persistenz von Rohsamples, Netzintervallen, PV-Verifikation und Lastprofilen | HA Store; kein Aktor |
 | `hem_core/energy.py` | Einheiten, Energiebilanz, Peak-/Energie-Helfer | Reine Berechnungen |
 | `hem_core/learning.py` | Kalender-/Saison-bewusste Lastprognose | P10/P50/P90 über bis zu 672 Slots |
-| `hem_core/mobility.py` | Fahrtmuster, Abfahrtszeit, SoC-Verbrauch und manuelles Ziel | Mobilitätsplan und Evidenzzähler; read-only |
+| `hem_core/mobility.py` | Fahrtmuster, Abfahrtszeit, Kilometerstands-Distanzen und Abfahrtsmuster | Mobilitätsplan und Evidenzzähler; read-only |
 | `forecast_provider.py` | PV-Wetterquellen, Cache und Abrufzeit | Wetterprofil und Quellenstatus |
 | `hem_core/solar.py` | PV-Physikmodell | AC-PV-Leistungsprognose |
 | `hem_core/forecast_metrics.py` | Nachträgliche Prognoseprüfung | MAE/RMSE/Bias/WAPE; diagnostisch |
@@ -111,17 +111,17 @@ flowchart TD
 ```mermaid
 flowchart TD
     A["Historische 5-Minuten-Samples"] --> B["Samples nach timestamp sortieren"]
-    B --> C["Letzten validen SoC-Snapshot merken"]
+    B --> C["Letzten validen Kilometerstands-Update merken"]
     C --> D{"Übergang verbunden → getrennt?"}
     D -->|"Ja"| E["Abfahrtszeit + letzten SoC<br/>vor Abstecken sichern<br/>max. 24 h alt"]
     D -->|"Nein"| F{"Übergang getrennt → verbunden?"}
     E --> F
     F -->|"Ja, innerhalb 3 Tage"| G["Reconnect-Zeit merken"]
     F -->|"Nein / zu spät"| C
-    G --> H{"Neuer SoC-Report<br/>mit report_at ≥ reconnect?"}
+    G --> H{"Neuer Kilometerstands-Report<br/>mit report_at ≥ reconnect?"}
     H -->|"Nein"| I["Fahrt bleibt offen<br/>pending_return_soc_count"]
     I --> H
-    H -->|"Ja"| J["SoC-Differenz berechnen"]
+    H -->|"Ja"| J["Kilometerstandsdifferenz berechnen"]
     J --> K{"Drop plausibel?<br/>1 bis 80 Prozentpunkte"}
     K -->|"Ja"| L["Completed trip +1"]
     K -->|"Nein"| M["Verwerfen + Diagnosezähler"]
@@ -133,16 +133,16 @@ flowchart TD
 
 ### 5.1 Lernbedingungen
 
-1. **Abfahrt:** Wechsel des GO-e-Verbindungszustands `on → off`. Verwendet wird der letzte valide ID.4-SoC-Snapshot vor dem Abstecken, höchstens 24 Stunden alt.
+1. **Abfahrt:** Wechsel des GO-e-Verbindungszustands `on → off`. Verwendet wird der letzte valide ID.4-Kilometerstands-Update vor dem Abstecken, höchstens 24 Stunden alt.
 2. **Rückkehr:** Wechsel `off → on` innerhalb von drei Tagen. Ein vor der Fahrt gecachter SoC-Wert zählt nicht.
-3. **Fahrtabschluss:** Erst ein valider, zeitgestempelter SoC-Report mit `reported_at >= reconnect_at` kann die Fahrt schließen. Die SoC-Abnahme muss zwischen 1 und 80 Prozentpunkten liegen.
+3. **Fahrtabschluss:** Erst ein valider, zeitgestempelter Kilometerstands-Report mit `reported_at >= reconnect_at` kann die Fahrt schließen. Die Kilometerstandsänderung muss zwischen 1 und 80 Prozentpunkten liegen.
 4. **Lernfreigabe:** Mindestens drei passende Abfahrten und drei abgeschlossene Fahrten. Bis dahin bleibt der Status `warming_up`; einzelne Fahrten werden trotzdem gezählt.
 5. **Supportdefinition:** `completed_trip_support` ist die Gesamtzahl abgeschlossener Fahrten. `matching_completed_trip_support` ist der Support für die erkannte Wochentags-/Wochenendgruppe.
 6. **Modusunabhängigkeit:** Mobilitätsauswertung und Diagnose laufen in Monitor, Shadow und Active. Nur die eigentliche Gerätesteuerung ist auf Active beschränkt.
 
 ### 5.2 Diagnose am Sensor „ID.4-Fahrtplanung“
 
-Ausgegeben werden Lernstatus und Grund, Sampleanzahl, Abfahrts-/Reconnect-Übergänge, Abfahrten mit SoC, fehlende Abfahrts-SoC-Werte, neue Rückkehr-SoC-Reports, offene Rückkehrmessungen sowie verworfene SoC-Differenzen. So lässt sich erkennen, ob die Kette am Verbindungszustand oder am verzögerten VW-SoC-Report wartet.
+Ausgegeben werden Lernstatus und Grund, Sampleanzahl, Abfahrts-/Reconnect-Übergänge, Abfahrten mit SoC, fehlende Abfahrts-Kilometerstand-Werte, neue Rückkehr-Kilometerstand-Reports, offene Rückkehrmessungen sowie verworfene Kilometerstandsdifferenzen. So lässt sich erkennen, ob die Kette am Verbindungszustand oder am verzögerten VW-Kilometerstands-Report wartet.
 
 ## 6. Lastlernen und Prognose
 
@@ -207,7 +207,7 @@ flowchart TD
 
 1. **Harte Sicherheitsgrenzen:** Live-Wallbox-/Adaptergrenzen, Phasenkonfiguration, gültige Steuersignale, GO-e DWO-/WH-Schutz, Fronius-Reserve und Baseline-Wiederherstellung.
 2. **Manuelle Abfahrt:** höchste EV-Planungspriorität, aber keine pauschale Volllast. HEMS wählt die niedrigste Stromstärke und Phasenzahl, die das Ziel mit Zeitreserve erreicht; eine Überschreitung des konfigurierten HEMS-Netzbezugs-Zielwerts erfolgt nur, wenn sie rechnerisch nötig ist.
-3. **Gelernte Mobilitätsplanung:** Median-Abfahrtszeit und Median-SoC-Abnahme erst nach ausreichendem Support. Netzbewusst und nachrangig gegenüber einer manuellen Fahrt.
+3. **Gelernte Mobilitätsplanung:** Median-Abfahrtszeit und Median-Kilometerstandsänderung erst nach ausreichendem Support. Netzbewusst und nachrangig gegenüber einer manuellen Fahrt.
 4. **Solar-Overflow:** Nur bei prognostiziertem Überschuss nach Hauslast/Batterieladung; Batterie-Reserve/Schutzgrenze bleibt erhalten.
 5. **ECO:** Grundzustand, wenn kein gültiger Abfahrtsplan oder notwendiger Daten-/Steuerpfad vorliegt.
 
@@ -216,9 +216,9 @@ flowchart TD
 - Der manuelle Priority Override ignoriert den konfigurierten HEMS-Netzbezugs-Zielwert nur insoweit, wie der berechnete Mindeststrom zur rechtzeitigen Zielerreichung die verifizierte Netzreserve übersteigt.
 - Maximalstrom wird aus dynamischen go-e NumberEntity-Grenzen gelesen; ein erkannter 16-A-Adapter begrenzt auf 16 A.
 - Bei manuellen Fahrten wird einphasig begonnen; drei Phasen werden nur gewählt, wenn einphasiges Laden die Abfahrt mit Zeitreserve nicht mehr absichern kann. Die Stromstärke wird aus Restenergie und verbleibender Zeit berechnet, statt pauschal auf den Wallbox-Maximalwert zu springen.
-- Default/Basic wird nur verwendet, wenn Next Trip das Ziel selbst mit maximalem verifiziertem Strom nicht mehr rechtzeitig erreichen kann. Wenn ID.4-SoC älter als 15 Minuten ist, wird die erste Default/Basic-Energietranche auf 5 kWh beschränkt. Weitere Tranchen setzen eine neuere VW-SoC-Meldung und eine erreichte GO-e-Energiekappe voraus.
+- Default/Basic wird nur verwendet, wenn Next Trip das Ziel selbst mit maximalem verifiziertem Strom nicht mehr rechtzeitig erreichen kann. Default/Basic wird ausschließlich durch den frischen GO-e-WH-Sitzungszähler und die native DWO-Energiekappe begrenzt. Es gibt keine Freigabe weiterer Energietranchen anhand eines VW-SoC-Reports.
 - DWO ist eine absolute Sitzungskappe gegen den GO-e-WH-Zähler seit dem Anstecken. GO-e-WH muss aktuell sein (maximal 120 Sekunden). Ohne DWO oder WH wird Default/Basic-Fallback blockiert.
-- Bis zu 24 Stunden alter SoC darf für Fahrtplanung / erste konservative Energietranche verwendet werden. Die 15-Minuten-Schwelle steuert die Größe der ersten Tranche und die Möglichkeit, später zu erweitern.
+- Bis zu 24 Stunden alter SoC darf für Fahrtplanung / erste konservative Energietranche verwendet werden. Die GO-e-WH-Freshness steuert, ob die Sitzungsenergie als verlässliche Grenze verwendet werden kann.
 
 ## 9. Batterie- und Kostenoptimierung
 
@@ -259,7 +259,7 @@ flowchart TD
     K -->|"Nein"| J
 ```
 
-Manuelle EV-Priorität kann die Fronius-Entladeleistungsbegrenzung vorübergehend auf 100 % freigeben, aber nur oberhalb der höheren Grenze aus HEMS-Batteriereserve und Batterie-Schutz-SoC. Sie schaltet keine Backup-Funktion um und ändert weder native Batterie-Minimum-SoC- noch Netzladeparameter.
+Manuelle EV-Priorität kann die Fronius-Entladeleistungsbegrenzung vorübergehend auf 100 % freigeben, aber nur oberhalb der höheren Grenze aus HEMS-Batteriereserve und Batterie-Schutz-SoC. Der EV-Regelkreis verwendet ausschließlich GO-e-Livewerte und HEMS-eigene Energie-/Zeitberechnungen; ID.4-SoC, Reichweite und Fahrzeug-Cloud-Leistungswerte sind keine Regler-Eingänge. Sie schaltet keine Backup-Funktion um und ändert weder native Batterie-Minimum-SoC- noch Netzladeparameter.
 
 ## 11. Auditbefunde in Version 0.6.15
 
@@ -267,7 +267,7 @@ Manuelle EV-Priorität kann die Fronius-Entladeleistungsbegrenzung vorübergehen
 |---|---|---|
 | Mobilitätsauswertung lief bislang nur im Active-Steuerpfad | Monitor/Shadow konnten trotz vorhandener Evidenz `completed_trip_support = 0` anzeigen | Lern-Auswertung in den Coordinator verlagert; Support unabhängig von Geräteschreibrechten |
 | Historische Verbindung wurde mit 120-s-Live-Freshness gelesen, Lernsample entsteht aber nur alle 300 s und ein stabiler Binary-State kann viel länger unverändert bleiben | An-/Absteckzustände konnten als `None` gespeichert werden; Übergänge gingen verloren | Historische Samples übernehmen den zuletzt gemeldeten on/off-Zustand und speichern das Alter; Live-Steuerung bleibt streng bei 120 s |
-| Mobilitätsdiagnose zeigte zu wenig Gründe für fehlende Fahrtabschlüsse | Nicht erkennbar, ob Rückkehr-SoC aussteht oder Start-SoC bzw. Differenz ungültig war | Zähler für Übergänge, SoC-Evidenz, wartende Rückkehrmessung und verworfene Differenzen |
+| Mobilitätsdiagnose zeigte zu wenig Gründe für fehlende Fahrtabschlüsse | Nicht erkennbar, ob Rückkehr-Kilometerstand aussteht oder Start-SoC bzw. Differenz ungültig war | Zähler für Übergänge, SoC-Evidenz, wartende Rückkehrmessung und verworfene Differenzen |
 | Manuelle Fahrt wechselte zu früh auf Default/Basic und hohe Ladeleistung | unnötige Volllast und wiederholtes Umschalten zwischen Ladezuständen | dynamische Mindeststrom-/Phasenwahl, Next Trip als Standard, Default nur bei nachgewiesener Deadline-Unterdeckung, Modus-/Phasen-Latch und serialisierte Steuerdurchläufe |
 | Lernfenster war mit 56 Tagen länger als die 45-Tage-Rohhistorie | irreführende Retention-Angabe | Mobilitäts-Lernfenster auf 45 Tage angeglichen |
 | Architekturtext nannte für manuelle Planung teils noch 30 Minuten | Widerspruch zur implementierten 24-h-Planungsregel | Architektur-Dokument aktualisiert |
