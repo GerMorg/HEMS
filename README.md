@@ -20,7 +20,7 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 > - Austrian statutory public holidays, regional patron/school-free days, standard state-specific school breaks (autumn, Christmas, semester, Easter, Pentecost and summer), bridge days and an optional read-only Home Assistant calendar for local exceptions or household absences.
 > - Time-weighted 15-minute grid-import metering: trapezoidal integration between samples, conservative rejection after material gaps, a live mean-to-date and a projected quarter-hour mean for Shadow peak-shaving recommendations.
 > - Lean sensor inventory: core measurements, key forecasts and outcome metrics remain separate entities; intermediate values are grouped as attributes and retired HEMS entity IDs are removed safely.
-> - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and overnight departure charging (live min/max/step aware), automatic phase selection for PV ECO and deadline-aware 1-/3-phase selection for grid top-up, supervised GO-e Default/Basic charging with manual-trip priority (full verified charger current, three phases when available, and intentional override of the configured grid-import target inside the departure window), Fronius battery-discharge release above the configured protection reserve, GO-e setpoint readback with bounded timeout and transition-aware baseline restoration.
+> - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and overnight departure charging (live min/max/step aware), automatic phase selection for PV ECO and deadline-aware 1-/3-phase selection for grid top-up, supervised GO-e Default/Basic charging with manual-trip priority, bounded GO-e session energy and no dependency on vehicle-cloud SoC, Fronius battery-discharge release above the configured protection reserve, GO-e setpoint readback with bounded timeout and transition-aware baseline restoration.
 
 ## Manual departure priority
 
@@ -39,13 +39,12 @@ and configured Fronius battery protection reserve are never overridden.
 
 GO-e Default/Basic is now an emergency best-effort fallback only: it is selected
 when even the maximum verified charger current and available phases cannot meet
-the requested deadline through Next Trip. It remains bounded by the charger-side
-DWO energy ceiling and supervised against the ID.4 SoC. The vehicle's last valid
-cloud snapshot may be used for up to 24 hours; if older than 15 minutes, the first
-DWO tranche is limited to 5 kWh and HEMS waits for a newer VW snapshot before
-extending it. The go-e session-energy counter must remain fresh. If DWO/session
-telemetry or a usable vehicle snapshot is unavailable, HEMS reports the specific
-blocking condition rather than claiming that charging is active. Once a manual
+the requested deadline through Next Trip. It remains bounded by the charger-side DWO energy ceiling and supervised exclusively
+by fresh GO-e session energy (WH). HEMS does not use ID.4 SoC, estimated range or
+vehicle-cloud power for charging regulation. Planned distance is converted into a
+conservative AC energy target in Wh using configured consumption, charging losses
+and a buffer. If GO-e session-energy telemetry or the native DWO ceiling is
+unavailable, HEMS blocks the fallback rather than claiming that charging is active. Once a manual
 trip enters Next Trip or the supervised fallback, the chosen mode and phase count
 are latched for that trip to prevent repeated ECO/Default/Next Trip switching.
 The latch ends when the target is reached, the trip expires or safety inputs
