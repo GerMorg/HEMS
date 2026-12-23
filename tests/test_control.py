@@ -66,6 +66,7 @@ def test_ev_planner_requires_a_confident_hems_energy_shortfall() -> None:
         departure_at=now + timedelta(hours=8),
         now=now,
         timezone_name="Europe/Vienna",
+        schedule_lead_hours=6.0,
         projected_quarter_net_import_kw=7.0,
         current_ev_power_w=0.0,
         grid_limit_kw=10.0,
