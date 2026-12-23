@@ -433,7 +433,7 @@ def plan_ev_charge(
         reason = (
             "Start grid charging now at the highest safe supported current. "
             "The remaining time is shorter than the estimated charge duration, "
-            "so the target SoC cannot be guaranteed."
+            "so the planned journey-energy shortfall cannot be delivered in time."
         )
 
     local_now = now.astimezone(departure_at.tzinfo)
