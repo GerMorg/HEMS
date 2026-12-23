@@ -438,6 +438,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             self.discovered,
             auto_discovery=bool(self.options.get(CONF_AUTO_DISCOVERY, False)),
         )
+        # Legacy ID.4 SoC mappings are intentionally ignored. Mobility learning
+        # consumes only the odometer; live EV regulation consumes GO-E telemetry.
+        self.entity_map.pop("ev_soc", None)
 
     def update_options(self, options: dict) -> None:
         """Apply changed options without restarting the integration."""
