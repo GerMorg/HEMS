@@ -349,6 +349,7 @@ class PVForecastProvider:
         self._last_status = "not_requested"
         self._last_error: str | None = None
         self._weather_diagnostics: dict[str, Any] = {}
+        self._last_pv_points: list[dict[str, Any]] = []
 
     def reset_cache(self) -> None:
         """Invalidate source caches after options change, including location changes."""
@@ -362,6 +363,15 @@ class PVForecastProvider:
         self._last_status = "not_requested"
         self._last_error = None
         self._weather_diagnostics = {}
+        self._last_pv_points = []
+
+    def dispatch_profile(
+        self, *, now: datetime, slots: int = 120
+    ) -> list[dict[str, Any]]:
+        """Re-anchor cached PV points to the same rolling horizon as load forecasts."""
+        return _build_quarter_hour_profile(
+            self._last_pv_points, now=now, slots=slots
+        )
 
     async def _async_helios(self, now_ts: float) -> list[dict[str, Any]]:
         if now_ts - self._helios_attempt < HELIOS_REFRESH_SECONDS:
@@ -560,6 +570,7 @@ class PVForecastProvider:
         if source_choice != "geosphere_only":
             points = await self._async_helios(now_ts)
             if points:
+                self._last_pv_points = points
                 details = _integrate_forecast(
                     points, now=now, timezone_name=timezone_name
                 )
@@ -779,6 +790,7 @@ class PVForecastProvider:
             else "deterministic"
         )
         source_name = f"geosphere_claef_{source_suffix}_physics"
+        self._last_pv_points = pv_points
         for point in pv_points:
             point["model"] = source_name
         details = _integrate_forecast(pv_points, now=now, timezone_name=timezone_name)
