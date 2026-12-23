@@ -320,10 +320,7 @@ def test_manifest_and_translations_are_valid_json() -> None:
             "goe_current_limit_entity",
             "fronius_discharge_limit_entity",
             "fronius_discharge_limit_switch_entity",
-            "ev_battery_capacity_kwh",
             "ev_charging_efficiency_pct",
-            "ev_solar_overflow_enabled",
-            "ev_solar_overflow_max_soc_pct",
             "battery_protect_soc_pct",
             "battery_saver_discharge_pct",
         } <= options["control"]["data"].keys()
@@ -1903,7 +1900,7 @@ def test_final_options_submission_returns_create_entry_data() -> None:
         assert result["data"]["battery_capacity_kwh"] == 0.0
         assert result["data"]["battery_wear_cost_eur_kwh"] == 0.05
         assert CONF_AUTOMATIC_CONTROL_ENABLED not in result["data"]
-        assert result["data"]["ev_solar_overflow_enabled"] is False
+        assert "ev_solar_overflow_enabled" not in result["data"]
 
     asyncio.run(submit_options())
 
@@ -2177,7 +2174,6 @@ def test_trip_plan_button_enables_after_form_and_live_prerequisites_are_ready() 
         last_update_success=False,
         history=history,
         options={
-            "ev_battery_capacity_kwh": 77.0,
             "ev_consumption_kwh_per_100km": 20.0,
         },
         data={
