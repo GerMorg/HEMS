@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import HEMSConfigEntry
-from .const import DOMAIN, NAME, ROLE_EV_SOC, VERSION
+from .const import DOMAIN, NAME, VERSION
 from .coordinator import HEMSCoordinator
 from .trip_form import trip_draft_departure, update_trip_draft_date
 
@@ -24,11 +24,10 @@ async def async_setup_entry(
     entry: HEMSConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Expose the journey form only when vehicle SoC is mapped."""
+    """Expose the journey date input; no vehicle SoC mapping is required."""
     coordinator: HEMSCoordinator = hass.data[DOMAIN][entry.entry_id]
     _remove_retired_datetime_entity(hass, entry)
-    if coordinator.entity_map.get(ROLE_EV_SOC):
-        async_add_entities([HEMSDepartureDate(coordinator, entry)])
+    async_add_entities([HEMSDepartureDate(coordinator, entry)])
 
 
 class HEMSDepartureDate(CoordinatorEntity[HEMSCoordinator], DateEntity):
