@@ -17,8 +17,6 @@ from homeassistant.helpers.event import (
 
 from .const import (
     BATTERY_STANDBY_MAX_AGE_SECONDS,
-    CONF_BATTERY_CAPACITY,
-    CONF_BATTERY_MAX_DISCHARGE,
     CONF_BATTERY_PROTECT_SOC_PCT,
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
@@ -1337,7 +1335,11 @@ class HEMSControlAdapter:
                 "current_a": current_a,
                 "stop_time_seconds": stop_time_seconds(departure, timezone_name),
                 "phases": previous_phases,
-                "phase_mode": ("1" if previous_phases == 1 else "2") if phase_control_available else None,
+                "phase_mode": (
+                    ("1" if previous_phases == 1 else "2")
+                    if phase_control_available
+                    else None
+                ),
             }
         return schedule
 
