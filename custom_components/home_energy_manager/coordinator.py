@@ -904,7 +904,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "total_house_load_w": house_load_w,
                     "pv_power_w": pv_power_w,
                     "ev_charging_power_w": ev_charging_w,
-                    # ID.4 SoC is deliberately excluded from learning and control.
+                    # ID.4 SoC is excluded; odometer is used only for mobility learning.
                     # Mobility labels use GO-E plug events plus odometer deltas.
                     "ev_odometer_km": ev_odometer_km,
                     "ev_odometer_updated_at": ev_odometer_updated_at,
