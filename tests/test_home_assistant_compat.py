@@ -1273,8 +1273,7 @@ def test_goe_default_energy_limit_respects_existing_user_ceiling() -> None:
         result = await adapter._ensure_goe_default_energy_limit(
             schedule={"energy_wh": 6000.0},
             now=now,
-            ev_soc=55.0,
-            ev_soc_age=600.0,
+            trip_key="trip-1",
         )
         assert result["ok"]
         assert result["user_limit_restricts_target"]
@@ -1400,7 +1399,7 @@ def test_default_charge_waiting_statuses_are_recognised_as_owned_modes() -> None
         SimpleNamespace(),
         SimpleNamespace(options={}, history=SimpleNamespace()),
     )
-    adapter._goe_applied_mode = "default_charge_waiting_for_soc"
+    adapter._goe_applied_mode = "default_charge_waiting_for_energy"
     assert not adapter._should_restore_goe_schedule_baseline("default_charge")
     assert not adapter._should_restore_goe_schedule_baseline("automatic_stop")
     assert adapter._should_restore_goe_schedule_baseline("eco")
@@ -1902,7 +1901,7 @@ def test_final_options_submission_returns_create_entry_data() -> None:
         assert result["data"]["battery_capacity_kwh"] == 0.0
         assert result["data"]["battery_wear_cost_eur_kwh"] == 0.05
         assert CONF_AUTOMATIC_CONTROL_ENABLED not in result["data"]
-        assert result["data"]["ev_solar_overflow_enabled"] is True
+        assert result["data"]["ev_solar_overflow_enabled"] is False
 
     asyncio.run(submit_options())
 
@@ -1966,7 +1965,6 @@ def test_sensor_inventory_is_lean_and_keeps_primary_outputs() -> None:
         "house_load_power_w",
         "battery_soc_pct",
         "battery_power_w",
-        "ev_soc_pct",
         "ev_trip_plan_status",
         "ev_charging_power_w",
         "pv_model_forecast_today_kwh",
@@ -1995,7 +1993,6 @@ def test_optional_sensors_are_registered_only_for_configured_sources() -> None:
     assert "battery_soc_pct" not in keys
     assert "battery_power_w" not in keys
     assert "ev_soc_pct" not in keys
-    assert "ev_trip_plan_status" not in keys
     assert "ev_charging_power_w" not in keys
     assert "pv_energy_total_kwh" not in keys
     assert "pv_forecast_today_kwh" not in keys
@@ -2269,7 +2266,7 @@ def test_trip_plan_button_reports_missing_vehicle_configuration() -> None:
         try:
             await HEMSPlanTripButton.async_press(button)
         except HomeAssistantError as err:
-            assert "battery capacity" in str(err).lower()
+            assert "consumption estimate" in str(err).lower()
         else:
             raise AssertionError("Missing vehicle configuration must be reported.")
 
