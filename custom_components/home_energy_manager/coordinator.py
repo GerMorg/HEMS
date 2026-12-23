@@ -58,7 +58,6 @@ from .const import (
     ROLE_BATTERY_POWER,
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
-    ROLE_EV_SOC,
     ROLE_GRID_EXPORT_POWER,
     ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
@@ -104,7 +103,7 @@ _POWER_ROLES = {
     ROLE_BATTERY_POWER,
     ROLE_EV_CHARGING_POWER,
 }
-_SOC_ROLES = {ROLE_BATTERY_SOC, ROLE_EV_SOC}
+_SOC_ROLES = {ROLE_BATTERY_SOC}
 _FORECAST_ROLES = {ROLE_PV_FORECAST_TODAY, ROLE_PV_FORECAST_TOMORROW}
 
 
@@ -808,18 +807,6 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "power flow. HEMS safely substitutes 0 W."
                 )
         battery_soc = normalized.get(ROLE_BATTERY_SOC)
-        ev_soc = normalized.get(ROLE_EV_SOC)
-        # Keep a separately validated last-known ID.4 snapshot even when its
-        # cloud timestamp exceeds the generic sensor freshness threshold.
-        ev_soc_last_known_pct, _ = _normalise_value(
-            ROLE_EV_SOC,
-            raw.get(ROLE_EV_SOC),
-            units.get(ROLE_EV_SOC),
-            max_power_w=max_power_w,
-        )
-        ev_soc_diagnostic = diagnostics.get(ROLE_EV_SOC, {})
-        ev_soc_snapshot_at = ev_soc_diagnostic.get("reported_at")
-        ev_soc_age_seconds = ev_soc_diagnostic.get("age_seconds")
         ev_charging_w = positive_power_w(normalized.get(ROLE_EV_CHARGING_POWER), ev_sign)
         # Historical learning retains the last on/off value; live control uses
         # actuator._boolean_state with its separate strict 120-second limit.
@@ -1168,7 +1155,6 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if profile_dates:
             learning_history_days = (max(profile_dates) - min(profile_dates)).days + 1
 
-        planning_load_forecasts = total_load_forecast[:96]
         # The cached PV profile is anchored to its provider retrieval time,
         # whereas the learned load profile is rebuilt on a five-minute cadence.
         # Supply a wider rolling horizon so the dispatcher can select their
@@ -1416,10 +1402,6 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "battery_discharge_power_w": (
                 max(0.0, -battery_power_w) if battery_power_w is not None else None
             ),
-            "ev_soc_pct": ev_soc,
-            "ev_soc_last_known_pct": ev_soc_last_known_pct,
-            "ev_soc_snapshot_at": ev_soc_snapshot_at,
-            "ev_soc_age_seconds": ev_soc_age_seconds,
             "ev_connected_state_age_seconds": ev_connected_age_seconds,
             "ev_odometer_km": ev_odometer_km,
             "ev_odometer_updated_at": ev_odometer_updated_at,
