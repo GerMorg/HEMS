@@ -5,6 +5,7 @@ from custom_components.home_energy_manager.hem_core.dispatch import (
     MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
     MAX_DISPATCH_SOC_AGE_SECONDS,
     optimize_battery_dispatch,
+    reanchor_load_dispatch_profile,
 )
 
 
@@ -193,3 +194,42 @@ def test_shadow_dispatch_rejects_stale_household_load_training_data() -> None:
         loads, pv, load_age=MAX_DISPATCH_LOAD_SAMPLE_AGE_SECONDS + 1
     )
     assert result["status"] == "load_data_stale"
+
+
+
+def test_cached_load_profile_reanchors_after_quarter_hour_boundary() -> None:
+    now = datetime(2026, 12, 23, 20, 14, tzinfo=UTC)
+    old_start = datetime(2026, 12, 23, 20, 0, tzinfo=UTC)
+    cached = [
+        {
+            "datetime": (old_start + timedelta(minutes=15 * index)).isoformat(),
+            "power_w": 800.0 + index,
+            "confidence_pct": 85.0,
+        }
+        for index in range(120)
+    ]
+
+    aligned = reanchor_load_dispatch_profile(cached, now=now, slots=96)
+
+    assert len(aligned) == 96
+    assert aligned[0]["datetime"] == "2026-12-23T20:30:00+00:00"
+    assert aligned[0]["watts"] == 802.0
+    assert aligned[-1]["datetime"] == "2026-12-24T20:15:00+00:00"
+
+
+def test_reanchor_does_not_invent_missing_load_slots() -> None:
+    now = datetime(2026, 12, 23, 20, 14, tzinfo=UTC)
+    start = datetime(2026, 12, 23, 20, 0, tzinfo=UTC)
+    cached = [
+        {
+            "datetime": (start + timedelta(minutes=15 * index)).isoformat(),
+            "power_w": 800.0,
+            "confidence_pct": 85.0,
+        }
+        for index in range(120)
+        if index != 2
+    ]
+
+    aligned = reanchor_load_dispatch_profile(cached, now=now, slots=96)
+
+    assert len(aligned) == 0
