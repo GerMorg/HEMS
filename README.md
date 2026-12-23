@@ -86,39 +86,33 @@ trips, separates weekdays from weekends and uses median departure time and
 distance. Until sufficient evidence exists, its state remains
 `warming_up`; it does not invent a trip distance.
 
-The ID.4 odometer is used only for mobility learning. The ID.4 SoC is a
-planning-only input: it is sampled once when a new trip energy target is
-created, then the shortfall is persisted and never recalculated from later
-vehicle-cloud updates. Estimated range and vehicle-cloud power are not used.
-The mapped **vehicle-connected** binary sensor must come from the same GO-E
-APIv2 charger as the control entities; an ID.4/Volkswagen connection sensor is
-not accepted for active regulation. If a GO-E charging-power sensor is mapped, it
-must also belong to that same charger. The active charging controller uses
-GO-E live connection, current and session energy values plus HEMS-owned
-energy/time calculations. GO-E session WH is
-session energy since plug-in; it is not the energy currently stored in the
-vehicle battery.
+The ID.4 odometer is used only for mobility learning. The ID.4 SoC,
+estimated range and vehicle-cloud power are not HEMS regulation inputs and are
+not sampled for trip planning. The mapped **vehicle-connected** binary sensor
+must come from the same GO-E APIv2 charger as the control entities; an
+ID.4/Volkswagen connection sensor is not accepted for active regulation. If a
+GO-E charging-power sensor is mapped, it must also belong to that same charger.
+GO-E session WH is energy delivered since plug-in; it is not the energy
+currently stored in the vehicle battery.
 
 For a one-off journey, HEMS provides native dashboard inputs:
 **ID.4 Abfahrtsdatum**, **ID.4 Abfahrtszeit**, **ID.4 Streckenlänge** (km),
 **ID.4-Fahrt planen**, **ID.4-Fahrtplan löschen** and the **ID.4 trip planning
-status** sensor. The dashboard form itself does not ask for a live SoC value. Automatic grid
-top-up additionally requires a mapped planning-only ID.4 SoC sensor and the
-usable battery capacity of the exact vehicle variant. The configured
-consumption, charging efficiency and energy buffer convert distance into
-battery-side journey energy; the initial SoC snapshot determines only the
-shortfall to add. The same planning action is available under
-**Settings → Developer Tools → Actions** as
-**HEMS: Außergewöhnliche ID.4-Fahrt planen**.
+status** sensor. These controls are available without an ID.4 SoC entity.
+Configured consumption, charging efficiency and the energy buffer convert
+distance into journey AC energy in Wh. That is a journey requirement, not an
+instruction to add the same amount at the wallbox.
 
-The planning snapshot is not a live control signal. If the SoC entity is
-missing, older than 24 hours, or the usable battery capacity is not configured,
-HEMS blocks grid top-up and leaves GO-E in ECO. Once a plan is created, the
-stored Wh shortfall is not increased or reduced from ID.4 cloud changes during
-the charging session. Battery-to-EV solar-overflow shifting remains disabled
-until it can be implemented from a separately validated plan using frozen
-planning data and GO-E energy accounting. Device writes remain disabled in
-Monitor and Shadow; **Active** is required for actual go-e charging control.
+In v0.6.15, scheduled grid top-up is blocked until a persistent HEMS-owned EV
+energy ledger is initialized and has at least 80% confidence. Without that
+ledger, GO-E remains in ECO/PV-surplus mode; HEMS does not select Next Trip or
+Default/Basic from distance alone. The planned ledger will start from a
+user-entered available-energy value, then update from GO-E-delivered Wh and
+odometer-derived driving consumption. Public charging or other unobserved
+energy changes will require a manual correction. Battery-to-EV solar-overflow
+shifting is also disabled until it can use the same validated ledger. Device
+writes remain disabled in Monitor and Shadow; **Active** is required for
+actual go-e charging control.
 
 ## System design and control logic
 
