@@ -2018,7 +2018,6 @@ def test_optional_sensors_are_registered_only_for_configured_sources() -> None:
     assert {
         "battery_soc_pct",
         "battery_power_w",
-        "ev_soc_pct",
         "ev_charging_power_w",
         "pv_energy_total_kwh",
         "pv_forecast_today_kwh",
@@ -2180,8 +2179,6 @@ def test_trip_plan_button_enables_after_form_and_live_prerequisites_are_ready() 
             "ev_consumption_kwh_per_100km": 20.0,
         },
         data={
-            "ev_soc_pct": 65.0,
-            "sensor_age_seconds": {"ev_soc": 10},
         },
     )
     button = object.__new__(HEMSPlanTripButton)
@@ -2258,7 +2255,6 @@ def test_trip_plan_button_reports_missing_vehicle_configuration() -> None:
             options={},
             data={
                 "ev_soc_pct": 65.0,
-                "ev_soc_age_seconds": 10,
                 "sensor_age_seconds": {"ev_soc": 10},
             },
         )
