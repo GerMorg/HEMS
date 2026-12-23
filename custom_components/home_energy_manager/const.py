@@ -70,7 +70,6 @@ CONF_BATTERY_WEAR_COST = "battery_wear_cost_eur_kwh"
 CONF_AUTOMATIC_CONTROL_ENABLED = "automatic_control_enabled"  # Legacy migration only
 CONF_EV_CONNECTED_ENTITY = "ev_connected_entity"
 CONF_EV_ODOMETER_ENTITY = "ev_odometer_entity"
-CONF_EV_BATTERY_CAPACITY_KWH = "ev_battery_capacity_kwh"
 CONF_GOE_PV_SURPLUS_SWITCH_ENTITY = "goe_pv_surplus_switch_entity"
 CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY = "goe_charge_pause_switch_entity"
 CONF_GOE_LOGIC_MODE_ENTITY = "goe_logic_mode_entity"
@@ -223,7 +222,6 @@ DEFAULTS = {
     # Active actuation is opt-in. The EV capacity is deliberately unset until
     # the exact ID.4 battery variant is confirmed.
     CONF_EV_ODOMETER_ENTITY: None,
-    CONF_EV_BATTERY_CAPACITY_KWH: 0.0,
     CONF_GOE_PHASE_MODE_ENTITY: None,
     CONF_EV_CONSUMPTION_KWH_PER_100KM: 20.0,
     CONF_EV_TARGET_SOC_BUFFER_PCT: 5.0,
