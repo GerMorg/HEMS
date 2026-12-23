@@ -2083,7 +2083,8 @@ def test_sensor_cleanup_removes_only_retired_or_unconfigured_hems_entities(
     ]
 
 
-def test_manual_trip_target_is_fixed_while_vehicle_soc_rises() -> None:
+
+def test_manual_trip_target_is_distance_energy_and_ignores_legacy_soc() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
         plan = {
@@ -2098,18 +2099,26 @@ def test_manual_trip_target_is_fixed_while_vehicle_soc_rises() -> None:
         )
         adapter = HEMSControlAdapter(
             SimpleNamespace(),
-            SimpleNamespace(options={}, history=history),
+            SimpleNamespace(
+                options={
+                    "ev_consumption_kwh_per_100km": 20.0,
+                    "ev_charging_efficiency_pct": 90.0,
+                    "ev_target_soc_buffer_pct": 5.0,
+                },
+                history=history,
+            ),
         )
 
-        first = await adapter._departure_target(now, 60.0)
-        second = await adapter._departure_target(now + timedelta(minutes=10), 66.0)
+        first = await adapter._departure_target(now)
+        second = await adapter._departure_target(now + timedelta(minutes=10))
 
-        assert first["target_soc_pct"] == 82.0
-        assert second["target_soc_pct"] == 82.0
+        assert first["required_energy_wh"] == 23_334
+        assert second["required_energy_wh"] == first["required_energy_wh"]
+        assert "target_soc_pct" not in first
+        assert history.trip_plan["target_soc_pct"] == 82.0  # legacy value is ignored
         history.async_save.assert_not_awaited()
 
     asyncio.run(exercise())
-
 
 def test_legacy_manual_trip_target_is_calculated_and_persisted_once() -> None:
     async def exercise() -> None:
