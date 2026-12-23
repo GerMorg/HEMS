@@ -181,15 +181,17 @@
           "goe_current_limit_entity": "go-e: Ladestrom (amp, A)",
           "fronius_discharge_limit_entity": "Fronius: Batterie-Entladeleistungsgrenze (%)",
           "fronius_discharge_limit_switch_entity": "Fronius: Batterie-Entladeleistungsbegrenzung aktivieren",
-                    "ev_consumption_kwh_per_100km": "Angenommener Verbrauch (kWh/100 km)",
+          "ev_consumption_kwh_per_100km": "Angenommener Verbrauch (kWh/100 km)",
           "ev_target_soc_buffer_pct": "Zusätzlicher Ladepuffer vor Abfahrt (%)",
           "ev_max_charging_current_a": "Maximaler Ladestrom (A)",
           "ev_charging_phases": "Phasen für die sichere Leistungsberechnung",
           "ev_schedule_lead_hours": "Spätester Planungsvorlauf für Abfahrtsladung (Stunden)",
           "ev_charging_efficiency_pct": "Ladewirkungsgrad Wallbox → Fahrzeug (%)",
-                              "battery_protect_soc_pct": "Batterie-Schutz-Ziel bei geringer PV-Prognose (SoC %)",
+          "battery_protect_soc_pct": "Batterie-Schutz-Ziel bei geringer PV-Prognose (SoC %)",
           "battery_saver_discharge_pct": "Normale Entladeleistungsgrenze bei Energiemangel (%)",
-          "goe_phase_mode_entity": "go-e: Phasenwahl (psm)"
+          "goe_phase_mode_entity": "go-e: Phasenwahl (psm)",
+          "ev_planning_soc_entity": "ID.4: SoC (nur Planung, niemals Live-Regelung)",
+          "ev_battery_capacity_kwh": "ID.4 nutzbare Batteriekapazität (kWh)"
         },
         "data_description": {
           "ev_connected_entity": "GO-E-APIv2-Binary-Sensor desselben Ladegeräts, der EIN ist, sobald das Fahrzeug physisch angeschlossen ist. Volkswagen-Verbindungsdaten werden nicht für die Regelung verwendet.",
@@ -209,7 +211,9 @@
           "ev_charging_efficiency_pct": "Wandelt benötigte Batterieenergie in die AC-Energiemenge um, die der go-e-Zähler für Automatic Stop benötigt. 90 % ist ein Startwert, kein Messwert.",
           "battery_protect_soc_pct": "Wenn die konservative PV-Prognose den erwarteten Haushaltsbedarf nicht deckt, reduziert HEMS unterhalb dieses SoC-Ziels die normale Batterieentladung. Die native Mindestreserve und Backupreserve bleiben unangetastet.",
           "battery_saver_discharge_pct": "Maximal erlaubte normale Entladeleistung bei prognostizierter Energieknappheit. Bei drohender Netzspitze wird die Begrenzung aufgehoben, sofern die Messwerte gültig sind.",
-          "goe_phase_mode_entity": "Ordne die select-Entität der go-e APIv2 für psm zu (Optionen 0=Automatik, 1=einphasig, 2=dreiphasig). Im PV-ECO-Modus setzt HEMS Automatik, damit die Wallbox selbst anhand ihrer ECO-Schwellen umschaltet. Beim geplanten Netz-/Nachtladen wählt HEMS einphasig, wenn das Abfahrtsziel damit erreichbar ist; andernfalls dreiphasig, sofern die Live-Netzreserve dafür reicht. Ohne Zuordnung bleibt die bisherige feste Phasenannahme bestehen. Die tatsächliche Umschaltung muss am installierten Charger geprüft werden."
+          "goe_phase_mode_entity": "Ordne die select-Entität der go-e APIv2 für psm zu (Optionen 0=Automatik, 1=einphasig, 2=dreiphasig). Im PV-ECO-Modus setzt HEMS Automatik, damit die Wallbox selbst anhand ihrer ECO-Schwellen umschaltet. Beim geplanten Netz-/Nachtladen wählt HEMS einphasig, wenn das Abfahrtsziel damit erreichbar ist; andernfalls dreiphasig, sofern die Live-Netzreserve dafür reicht. Ohne Zuordnung bleibt die bisherige feste Phasenannahme bestehen. Die tatsächliche Umschaltung muss am installierten Charger geprüft werden.",
+          "ev_planning_soc_entity": "ID.4-SoC-Entität ausschließlich für die einmalige Bedarfsplanung einer neuen Fahrt. Der beim Erstellen gespeicherte Energie-Kurzbedarf bleibt während der gesamten Ladesitzung unverändert; spätere SoC-Updates werden ignoriert.",
+          "ev_battery_capacity_kwh": "Nutzbare Kapazität der konkreten ID.4-Batterie (nicht Bruttokapazität). Ohne bestätigten Wert (0) bleibt automatisches Netz-Nachladen gesperrt."
         }
       }
     }
