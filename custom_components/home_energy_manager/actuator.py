@@ -21,7 +21,6 @@ from .const import (
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_BATTERY_STANDBY_ENTITY,
-    CONF_EV_BATTERY_CAPACITY_KWH,
     CONF_EV_CHARGING_EFFICIENCY_PCT,
     CONF_EV_CHARGING_PHASES,
     CONF_EV_CONNECTED_ENTITY,
@@ -2388,7 +2387,6 @@ class HEMSControlAdapter:
     async def async_clear_trip(self) -> None:
         """Remove a pending manual trip plan."""
         self.history.clear_trip_plan()
-        self.history.clear_ev_energy_plan()
         await self.history.async_save(force=True)
         await self.coordinator.async_request_refresh()
 
