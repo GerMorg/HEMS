@@ -2001,7 +2001,6 @@ def test_optional_sensors_are_registered_only_for_configured_sources() -> None:
     coordinator.data["entity_map"] = {
         "battery_soc": "sensor.battery_soc",
         "battery_power": "sensor.battery_power",
-        "ev_soc": "sensor.ev_soc",
         "ev_charging_power": "sensor.ev_power",
         "pv_energy_total": "sensor.pv_energy",
         "pv_forecast_today": "sensor.pv_today",
