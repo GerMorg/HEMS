@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime
 from types import SimpleNamespace
 
 from custom_components.home_energy_manager.actuator import HEMSControlAdapter
@@ -45,7 +46,7 @@ def test_id4_soc_is_sampled_once_and_frozen_for_live_charging() -> None:
         first = await adapter._get_or_create_ev_energy_plan(
             trip,
             planning_snapshot,
-            __import__("datetime").datetime.fromisoformat("2026-12-23T20:10:00+01:00"),
+            datetime.fromisoformat("2026-12-23T20:10:00+01:00"),
             4200.0,
         )
         assert first["status"] == "ready"
