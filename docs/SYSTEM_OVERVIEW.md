@@ -183,43 +183,43 @@ Die PV-Prognose wird asynchron aktualisiert und darf den 15-Sekunden-Messzyklus 
 ```mermaid
 flowchart TD
     A["EV verbunden<br/>und Steuersignale frisch?"] --> B{"Manuelle Sonderfahrt?"}
-    B -->|"Ja"| C["Restenergie + Abfahrtszeit<br/>+ Strom/Phasen berechnen"]
+    B -->|"Ja"| C["Fahrtstrecke → AC-Energiebedarf in Wh"]
     B -->|"Nein"| D{"Gelernte Mobilitätsplanung?"}
-    D -->|"Ja"| E["Gelernte Abfahrt + SoC-Ziel"]
-    D -->|"Nein"| F{"Solar-Overflow-Prognose?"}
-    E --> G["Netzbewusstes Ladefenster"]
-    F -->|"Ja"| H["PV-Überschuss vorziehen<br/>oberhalb Batterie-Reserve"]
-    F -->|"Nein"| I["ECO / PV-Überschuss"]
-    H --> I
-    C --> J{"Ladefenster<br/>erreicht?"}
-    J -->|"Nein"| I
-    J -->|"Ja"| K["Niedrigste passende Stromstärke<br/>1 Phase bevorzugt"]
-    K --> L{"Next Trip kann Ziel<br/>rechtzeitig erreichen?"}
-    L -->|"Ja"| M["Next Trip / Automatic Stop"]
-    L -->|"Nein"| N["Default/Basic<br/>nur als Notfall-Fallback"]
-    G --> O{"Genug Zeit + Netzheadroom?"}
-    O -->|"Ja"| M
-    O -->|"Nein"| N
+    D -->|"Ja"| E["Median-Abfahrt + Median-Strecke → Wh"]
+    D -->|"Nein"| I["ECO / PV-Überschuss"]
+    C --> F{"HEMS-Energieledger<br/>gültig + Konfidenz ≥ 80 %?"}
+    E --> F
+    F -->|"Nein"| R["Grid-Top-up blockieren<br/>ECO + Diagnose"]
+    F -->|"Ja"| G["Kurzbedarf = max(0, Fahrtbedarf −<br/>geschätzte verfügbare EV-Energie)"]
+    G --> S{"Kurzbedarf > 0?"}
+    S -->|"Nein"| I
+    S -->|"Ja"| J["Netzbewusstes Ladefenster"]
+    J --> K{"Ladefenster erreicht?"}
+    K -->|"Nein"| I
+    K -->|"Ja"| L["Niedrigste passende Stromstärke<br/>1 Phase bevorzugt"]
+    L --> M{"Next Trip kann Kurzbedarf<br/>rechtzeitig erreichen?"}
+    M -->|"Ja"| N["Next Trip / Automatic Stop"]
+    M -->|"Nein"| O["Default/Basic<br/>nur als Notfall-Fallback"]
     I --> P["go-e ECO / PV-only"]
-    N --> Q["DWO + WH Session Counter"]
+    O --> Q["DWO + WH Session Counter"]
 ```
 
 ### 8.1 Prioritätsreihenfolge
 
 1. **Harte Sicherheitsgrenzen:** Live-Wallbox-/Adaptergrenzen, Phasenkonfiguration, gültige Steuersignale, GO-e DWO-/WH-Schutz, Fronius-Reserve und Baseline-Wiederherstellung.
-2. **Manuelle Abfahrt:** höchste EV-Planungspriorität, aber keine pauschale Volllast. HEMS wählt die niedrigste Stromstärke und Phasenzahl, die das Ziel mit Zeitreserve erreicht; eine Überschreitung des konfigurierten HEMS-Netzbezugs-Zielwerts erfolgt nur, wenn sie rechnerisch nötig ist.
-3. **Gelernte Mobilitätsplanung:** Median-Abfahrtszeit und Median-Kilometerstandsänderung erst nach ausreichendem Support. Netzbewusst und nachrangig gegenüber einer manuellen Fahrt.
-4. **Solar-Overflow:** Nur bei prognostiziertem Überschuss nach Hauslast/Batterieladung; Batterie-Reserve/Schutzgrenze bleibt erhalten.
+2. **Manuelle Abfahrt:** höchste EV-Planungspriorität, aber kein blindes Nachladen. Zuerst wird die Streckenenergie in Wh berechnet. Grid-Top-up bleibt gesperrt, bis ein ausreichend genauer HEMS-Energieledger den tatsächlichen Kurzbedarf gegenüber der vorhandenen Fahrzeugenergie bestimmen kann.
+3. **Gelernte Mobilitätsplanung:** Median-Abfahrtszeit und Median-Strecke aus GO-E-Verbindungsereignissen und Kilometerstandsänderungen. Die Strecke wird in AC-Wh umgerechnet; die Ladeentscheidung benötigt zusätzlich den HEMS-Energieledger.
+4. **Solar-Overflow:** In v0.6.15 vorübergehend deaktiviert, bis der HEMS-Energieledger verfügbar und validiert ist.
 5. **ECO:** Grundzustand, wenn kein gültiger Abfahrtsplan oder notwendiger Daten-/Steuerpfad vorliegt.
 
 ### 8.2 Manual Priority und Wallbox-Schutz
 
-- Der manuelle Priority Override ignoriert den konfigurierten HEMS-Netzbezugs-Zielwert nur insoweit, wie der berechnete Mindeststrom zur rechtzeitigen Zielerreichung die verifizierte Netzreserve übersteigt.
+- Ein manueller Priority Override kann erst nach bestätigtem HEMS-Energieledger den berechneten Kurzbedarf laden. Der konfigurierte HEMS-Netzbezugs-Zielwert wird nur insoweit überschritten, wie der Mindeststrom die verifizierte Netzreserve rechnerisch übersteigt.
 - Maximalstrom wird aus dynamischen go-e NumberEntity-Grenzen gelesen; ein erkannter 16-A-Adapter begrenzt auf 16 A.
-- Bei manuellen Fahrten wird einphasig begonnen; drei Phasen werden nur gewählt, wenn einphasiges Laden die Abfahrt mit Zeitreserve nicht mehr absichern kann. Die Stromstärke wird aus Restenergie und verbleibender Zeit berechnet, statt pauschal auf den Wallbox-Maximalwert zu springen.
+- Bei einem freigegebenen Kurzbedarf wird einphasig begonnen; drei Phasen werden nur gewählt, wenn einphasiges Laden die Abfahrt mit Zeitreserve nicht mehr absichern kann. Die Stromstärke wird aus Kurzbedarf und verbleibender Zeit berechnet.
 - Default/Basic wird nur verwendet, wenn Next Trip das Ziel selbst mit maximalem verifiziertem Strom nicht mehr rechtzeitig erreichen kann. Default/Basic wird ausschließlich durch den frischen GO-e-WH-Sitzungszähler und die native DWO-Energiekappe begrenzt. Es gibt keine Freigabe weiterer Energietranchen anhand eines VW-SoC-Reports.
 - DWO ist eine absolute Sitzungskappe gegen den GO-e-WH-Zähler seit dem Anstecken. GO-e-WH muss aktuell sein (maximal 120 Sekunden). Ohne DWO oder WH wird Default/Basic-Fallback blockiert.
-- ID.4-SoC und Reichweite werden weder als Ziel noch als Sicherheitsfreigabe für die Ladeplanung verwendet. GO-e-WH muss aktuell sein (maximal 120 Sekunden), damit die native DWO-Sitzungsgrenze zuverlässig überwacht werden kann.
+- Ohne HEMS-Energieledger mit mindestens 80 % Konfidenz bleibt Grid-Top-up blockiert. Ein GO-e-WH-Sitzungszähler ist kein Maß für die aktuell im Fahrzeug gespeicherte Energie. ID.4-SoC und Reichweite werden nicht als Regler-Eingänge verwendet.
 
 ## 9. Batterie- und Kostenoptimierung
 
