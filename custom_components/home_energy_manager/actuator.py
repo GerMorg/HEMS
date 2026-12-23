@@ -1543,16 +1543,57 @@ class HEMSControlAdapter:
                 )
             ),
         )
+        # A distance-derived journey requirement is not the same as a battery
+        # shortfall. Never add the full trip energy to the vehicle blindly. Until
+        # a persistent HEMS-owned EV energy ledger is available, keep GO-E in ECO.
+        energy_ledger = data.get("ev_energy_ledger") or {}
+        available_energy_wh = energy_ledger.get("available_energy_wh")
+        estimate_confidence = energy_ledger.get("confidence_pct")
+        control_energy_wh = target_energy_wh
+        energy_estimate_ready = (
+            isinstance(available_energy_wh, (int, float))
+            and isinstance(estimate_confidence, (int, float))
+            and isfinite(float(available_energy_wh))
+            and isfinite(float(estimate_confidence))
+            and float(available_energy_wh) >= 0
+            and float(estimate_confidence) >= 80
+        )
+        if target_energy_wh is not None and energy_estimate_ready:
+            control_energy_wh = max(
+                0.0, float(target_energy_wh) - float(available_energy_wh)
+            )
+
         schedule = self._stabilize_trip_schedule(
             schedule,
             trip,
             departure=departure,
-            target_energy_wh=target_energy_wh,
+            target_energy_wh=control_energy_wh,
             now=now,
             current_limit_a=effective_current_cap_a,
             phase_control_available=phase_control_available,
             timezone_name=self.hass.config.time_zone or "UTC",
         )
+        if target_energy_wh is not None and not energy_estimate_ready:
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "planning_status": "waiting_for_energy_estimate",
+                "reason": (
+                    "Automatic grid top-up is blocked: trip distance estimates "
+                    "journey energy, not the vehicle's current energy reserve. "
+                    "A sufficiently confident HEMS-owned EV energy ledger is required."
+                ),
+            }
+        elif target_energy_wh is not None and control_energy_wh <= 100:
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "planning_status": "trip_energy_already_available",
+                "reason": (
+                    "The HEMS-owned EV energy estimate already covers the planned "
+                    "journey energy; no grid top-up is required."
+                ),
+            }
 
         pv_telemetry_issue = self._pv_telemetry_issue(data)
         if schedule.get("mode") == "automatic_stop" and pv_telemetry_issue:
@@ -1890,12 +1931,23 @@ class HEMSControlAdapter:
             "target_energy_wh": target_energy_wh,
             "trip_key": trip.get("trip_key"),
             "reason": schedule.get("reason") or trip.get("reason"),
-            "planning_status": trip.get("status"),
+            "planning_status": schedule.get(
+                "planning_status", trip.get("status")
+            ),
             "departure_support": trip.get("departure_support", 0),
             "completed_trip_support": trip.get("completed_trip_support", 0),
             "minimum_trip_support": trip.get("minimum_support", 3),
             "distance_km": trip.get("distance_km"),
-            "required_energy_wh": schedule.get("energy_wh"),
+            "required_energy_wh": target_energy_wh,
+            "charge_energy_shortfall_wh": (
+                control_energy_wh if energy_estimate_ready else None
+            ),
+            "available_vehicle_energy_wh": (
+                available_energy_wh if energy_estimate_ready else None
+            ),
+            "vehicle_energy_estimate_confidence_pct": (
+                estimate_confidence if energy_estimate_ready else None
+            ),
             "scheduled_current_a": schedule.get("current_a"),
             "charging_phases": schedule.get("phases"),
             "phase_mode": schedule.get("phase_mode"),
