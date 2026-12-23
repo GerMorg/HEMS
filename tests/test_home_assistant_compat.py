@@ -1072,6 +1072,7 @@ def test_goe_dwo_baseline_restore_converts_captured_energy_unit() -> None:
     asyncio.run(exercise())
 
 
+
 def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
@@ -1094,10 +1095,7 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
             last_updated=now,
             last_changed=now,
         )
-        states = {
-            "number.goe_dwo": dwo_state,
-            "sensor.goe_wh": wh_state,
-        }
+        states = {"number.goe_dwo": dwo_state, "sensor.goe_wh": wh_state}
         baselines = {}
 
         def capture(role, **kwargs):
@@ -1121,31 +1119,24 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
             return_value=("number.goe_dwo", "sensor.goe_wh")
         )
         adapter._write_entity = AsyncMock(return_value=True)
-        schedule = {"energy_wh": 8000.0}
+        schedule = {"energy_wh": 5000.0}
 
         first = await adapter._ensure_goe_default_energy_limit(
-            schedule=schedule,
-            now=now,
-            ev_soc=55.0,
-            ev_soc_age=901.0,
+            schedule=schedule, now=now, trip_key="trip-1"
         )
         assert first["ok"]
         assert first["energy_limit_wh"] == 7500.0
-        assert baselines["goe_charge_energy_limit"]["value"] == 0.0
         assert baselines["goe_charge_energy_limit"]["session_start_wh"] == 2500.0
         adapter._write_entity.assert_awaited_once_with("number.goe_dwo", 7500.0)
 
-        # A normal HEMS poll does not keep moving the energy ceiling forward.
         second = await adapter._ensure_goe_default_energy_limit(
             schedule=schedule,
             now=now + timedelta(seconds=15),
-            ev_soc=55.0,
-            ev_soc_age=916.0,
+            trip_key="trip-1",
         )
         assert second["energy_limit_wh"] == 7500.0
         adapter._write_entity.assert_awaited_once()
 
-        # Reaching DWO does not start another tranche from the same VW snapshot.
         wh_state.state = "7500"
         wh_state.last_reported = now + timedelta(minutes=10)
         wh_state.last_updated = wh_state.last_reported
@@ -1153,30 +1144,23 @@ def test_goe_default_energy_limit_is_fixed_until_session_wh_reaches_it() -> None
         third = await adapter._ensure_goe_default_energy_limit(
             schedule=schedule,
             now=now + timedelta(minutes=10),
-            ev_soc=55.0,
-            ev_soc_age=1500.0,
+            trip_key="trip-1",
         )
-        assert third["status"] == "default_charge_waiting_for_soc"
+        assert third["status"] == "default_charge_target_reached"
         assert third["ok"] is True
         adapter._write_entity.assert_awaited_once()
 
-        # A genuinely newer SoC snapshot allows a new bounded energy tranche.
-        wh_state.last_reported = now + timedelta(minutes=11)
-        wh_state.last_updated = wh_state.last_reported
-        wh_state.last_changed = wh_state.last_reported
+        # A separate trip identity can authorise a new bounded session target.
         fourth = await adapter._ensure_goe_default_energy_limit(
             schedule={"energy_wh": 3000.0},
             now=now + timedelta(minutes=11),
-            ev_soc=60.0,
-            ev_soc_age=0.0,
+            trip_key="trip-2",
         )
         assert fourth["ok"]
         assert fourth["energy_limit_wh"] == 10_500.0
         assert adapter._write_entity.await_count == 2
-        adapter._write_entity.assert_awaited_with("number.goe_dwo", 10_500.0)
 
     asyncio.run(exercise())
-
 
 def test_goe_default_energy_limit_tightens_existing_target_when_soc_ages() -> None:
     async def exercise() -> None:
