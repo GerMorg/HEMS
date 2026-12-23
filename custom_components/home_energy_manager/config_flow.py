@@ -37,8 +37,8 @@ from .const import (
     CONF_EV_CHARGING_PHASES,
     CONF_EV_CHARGING_POWER_SIGN,
     CONF_EV_CONNECTED_ENTITY,
-    CONF_EV_ODOMETER_ENTITY,
     CONF_EV_CONSUMPTION_KWH_PER_100KM,
+    CONF_EV_ODOMETER_ENTITY,
     CONF_EV_MAX_CHARGING_CURRENT_A,
     CONF_EV_SCHEDULE_LEAD_HOURS,
     CONF_EV_SOLAR_OVERFLOW_ENABLED,
@@ -380,6 +380,9 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
             # An omitted optional selector means it is blank. Preserve the legacy
             # mapping only when that selector was hidden on the submitted form.
             for role in ENTITY_ROLES:
+                if role == "ev_soc":
+                    self._options[f"{role}_entity"] = None
+                    continue
                 if role == ROLE_GRID_POWER and legacy_selector_hidden:
                     continue
                 self._options[f"{role}_entity"] = (
@@ -412,7 +415,8 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         visible_roles = [
             role
             for role in ENTITY_ROLES
-            if not (
+            if role != "ev_soc"
+            and not (
                 role == ROLE_GRID_POWER
                 and (
                     ROLE_GRID_IMPORT_POWER in mapped_roles
