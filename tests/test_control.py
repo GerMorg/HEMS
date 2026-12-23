@@ -123,7 +123,6 @@ def test_ev_requires_fresh_quarter_hour_projection() -> None:
 
 def test_ev_schedules_next_morning_across_midnight() -> None:
     now = datetime(2026, 12, 21, 22, 0, tzinfo=UTC)
-    departure = datetime(2026, 12, 22, 7, 30, tzinfo=UTC)
     plan = plan_ev_charge(
         **_phase_plan_args(
             now,
