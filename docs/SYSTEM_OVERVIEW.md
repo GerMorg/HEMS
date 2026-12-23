@@ -1,6 +1,6 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.6.14  
+**Version:** 0.6.15  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
@@ -261,7 +261,7 @@ flowchart TD
 
 Manuelle EV-Priorität kann die Fronius-Entladeleistungsbegrenzung vorübergehend auf 100 % freigeben, aber nur oberhalb der höheren Grenze aus HEMS-Batteriereserve und Batterie-Schutz-SoC. Sie schaltet keine Backup-Funktion um und ändert weder native Batterie-Minimum-SoC- noch Netzladeparameter.
 
-## 11. Auditbefunde in Version 0.6.14
+## 11. Auditbefunde in Version 0.6.15
 
 | Befund | Auswirkung | Umsetzung |
 |---|---|---|
