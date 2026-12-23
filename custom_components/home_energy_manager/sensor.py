@@ -374,8 +374,6 @@ def _ev_control_summary(ev_control: dict) -> str | None:
     status = ev_control.get("status")
     if ev_control.get("default_fallback_blocked"):
         return "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"
-    if status == "default_charge_waiting_for_soc":
-        return "Lade-Energielimit erreicht – warte auf neuen ID.4-SoC"
     if status == "default_charge_waiting_for_energy":
         return "Sofortladen pausiert – GO-e-Energierückmeldung fehlt"
     if (
