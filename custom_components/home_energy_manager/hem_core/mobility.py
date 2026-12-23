@@ -330,26 +330,31 @@ def required_ev_charge_shortfall_wh(
     *,
     journey_energy_wh: float,
     available_energy_wh: float | None,
-    confidence_pct: float | None,
-    minimum_confidence_pct: float = 80.0,
+    charging_efficiency_pct: float = 90.0,
 ) -> float | None:
-    """Return a safe top-up shortfall only from a confident HEMS-owned EV ledger."""
-    values = (journey_energy_wh, available_energy_wh, confidence_pct, minimum_confidence_pct)
+    """Convert the battery-side journey shortfall into bounded GO-E AC energy.
+
+    Inputs are a planned journey's battery energy and the planning-only ID.4
+    battery snapshot. The caller must persist the result and never recalculate
+    it from vehicle telemetry during a live charging session.
+    """
+    values = (journey_energy_wh, available_energy_wh, charging_efficiency_pct)
     if any(value is None or isinstance(value, bool) for value in values):
         return None
     try:
-        journey, available, confidence, minimum = (float(value) for value in values)
+        journey, available, efficiency = (float(value) for value in values)
     except (TypeError, ValueError, OverflowError):
         return None
-    if not all(isfinite(value) for value in (journey, available, confidence, minimum)):
+    if not all(isfinite(value) for value in (journey, available, efficiency)):
         return None
-    if not 0 < journey <= 200_000 or not 0 <= available <= 120_000:
+    if (
+        not 0 < journey <= 200_000
+        or not 0 <= available <= 120_000
+        or not 80 <= efficiency <= 100
+    ):
         return None
-    if not 0 <= confidence <= 100 or not 0 <= minimum <= 100:
-        return None
-    if confidence < minimum:
-        return None
-    return max(0.0, journey - available)
+    battery_shortfall_wh = max(0.0, journey - available)
+    return float(ceil(battery_shortfall_wh / (efficiency / 100.0) - 1e-9))
 
 
 def stop_time_seconds(departure: datetime, timezone_name: str) -> int | None:
