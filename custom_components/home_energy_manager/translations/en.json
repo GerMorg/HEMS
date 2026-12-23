@@ -173,7 +173,6 @@
         "description": "This page maps go-e, Fronius and planning-only ID.4 entities. The ID.4 SoC is sampled only when a new trip energy plan is created; the resulting required wallbox energy is persisted. It is never used as live charging feedback. During charging, HEMS uses GO-E session energy, GO-E connection/current telemetry and its own grid/PV/battery measurements. Monitor and Shadow remain read-only; only Active writes device setpoints. With a connected vehicle, PV/grid/battery input is sent to GO-E every four seconds. Fronius control remains limited to the battery discharge power limit.",
         "data": {
           "ev_connected_entity": "go-e: Vehicle connected",
-          "ev_planning_soc_entity": "ID.4: SoC (planning only, never live control)",
           "goe_pv_surplus_switch_entity": "go-e: PV surplus charging (fup)",
           "goe_charge_pause_switch_entity": "go-e: Allow charge pause (acp)",
           "goe_logic_mode_entity": "go-e: Logic mode (lmo)",
@@ -202,7 +201,6 @@
           "goe_current_limit_entity": "Maps go-e amp. HEMS reads the current number entity's live minimum, maximum and step. The APIv2 integration reflects mca (minimum) and ama (maximum); HEMS also requires the 16 A adapter sensor (adi) on the same go-e device and caps at 16 A when it reports an active adapter. The HEMS maximum-current setting is an additional cap. Requested current is rounded down to a supported step and never above verified grid headroom. If the adi sensor is missing or unavailable, scheduled grid charging is blocked.",
           "fronius_discharge_limit_entity": "Maps only “Battery discharge power limit”. HEMS reduces normal discharge when the PV outlook is weak and the battery is below its protection target. It releases discharge for an imminent grid peak or planned battery-to-EV energy shift. The AC power limit is explicitly unsuitable.",
           "fronius_discharge_limit_switch_entity": "Maps “Battery discharge power limiting”. HEMS stores the original value and state and restores both when control is disabled or the integration unloads. The official Fronius 15-minute heartbeat and automatic fallback must be enabled.",
-          "ev_planning_soc_entity": "ID.4 SoC entity used only once to calculate the initial energy shortfall for a new trip. The stored shortfall is frozen for the charging session; subsequent SoC updates are ignored.",
           "ev_consumption_kwh_per_100km": "Starting consumption assumption for converting learned or manually planned distance into battery energy. Journey distance is learned from odometer changes.",
           "ev_target_soc_buffer_pct": "Additional energy buffer above the AC energy requirement calculated from journey distance and configured consumption.",
           "ev_max_charging_current_a": "HEMS-side maximum current. The effective maximum is the lower of this value and the live go-e amp entity maximum. The live minimum and step are also enforced; HEMS never raises a current to fit a step.",
