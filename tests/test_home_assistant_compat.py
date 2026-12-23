@@ -2253,10 +2253,7 @@ def test_trip_plan_button_reports_missing_vehicle_configuration() -> None:
         button.coordinator = SimpleNamespace(
             history=history,
             options={},
-            data={
-                "ev_soc_pct": 65.0,
-                "sensor_age_seconds": {"ev_soc": 10},
-            },
+            data={},
         )
 
         try:
