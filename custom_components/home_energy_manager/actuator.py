@@ -1249,7 +1249,14 @@ class HEMSControlAdapter:
         # started. A learned trip without a prior snapshot stays ECO until a
         # later trip-planning event can safely create one.
         if connected is not False:
-            if charging_power_w is not None and charging_power_w > 150:
+            try:
+                charging_is_active = (
+                    charging_power_w is not None
+                    and abs(float(charging_power_w)) > 150
+                )
+            except (TypeError, ValueError, OverflowError):
+                charging_is_active = True
+            if charging_is_active:
                 return {
                     "status": "waiting_for_energy_estimate",
                     "reason": (
@@ -1261,7 +1268,7 @@ class HEMSControlAdapter:
             session_wh, _, session_error = self._goe_session_energy_wh(
                 wh_entity_id, now
             )
-            if session_error or session_wh is None or session_wh > 100:
+            if session_error or session_wh is None or session_wh > 0:
                 return {
                     "status": "waiting_for_energy_estimate",
                     "reason": (
@@ -2501,13 +2508,18 @@ class HEMSControlAdapter:
             if isinstance(self.coordinator.data, dict)
             else {}
         )
-        connected_state = planning_data.get("ev_connected")
+        planning_now = datetime.now(UTC)
+        connected_state, _ = _boolean_state(
+            self.hass,
+            self._option(CONF_EV_CONNECTED_ENTITY),
+            planning_now,
+        )
         energy_plan = await self._get_or_create_ev_energy_plan(
             trip,
             planning_data,
-            datetime.now(UTC),
+            planning_now,
             float(energy_wh),
-            connected=connected_state if isinstance(connected_state, bool) else None,
+            connected=connected_state,
             charging_power_w=planning_data.get("ev_charging_power_w"),
         )
         await self.history.async_save(force=True)
