@@ -34,7 +34,6 @@
           "pv_energy_total_entity": "Cumulative PV energy (kWh)",
           "battery_soc_entity": "Home battery state of charge",
           "battery_power_entity": "Battery power (charging/discharging; direction configurable)",
-          "ev_soc_entity": "ID.4 state of charge",
           "ev_charging_power_entity": "go-e charging power",
           "pv_forecast_today_entity": "PV forecast today (kWh)",
           "pv_forecast_tomorrow_entity": "PV forecast tomorrow (kWh)",
