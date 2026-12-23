@@ -9,7 +9,6 @@ from homeassistant.core import HomeAssistant
 from .const import (
     ROLE_BATTERY_SOC,
     ROLE_EV_CHARGING_POWER,
-    ROLE_EV_SOC,
     ROLE_GRID_EXPORT_POWER,
     ROLE_GRID_IMPORT_POWER,
     ROLE_GRID_POWER,
@@ -50,7 +49,6 @@ def get_installation_status(hass: HomeAssistant) -> dict[str, Any]:
                 }
             )
         )
-        or bool(discovered.get(ROLE_EV_SOC))
     )
     helios_installed = (
         "helios_forecast" in domains
@@ -85,7 +83,6 @@ def get_installation_status(hass: HomeAssistant) -> dict[str, Any]:
         },
         "volkswagen": {
             "installed": vw_installed,
-            "mapped_soc": bool(discovered.get(ROLE_EV_SOC)),
             "status": "detected" if vw_installed else "not_detected",
         },
         "helios_forecast": {
