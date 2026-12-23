@@ -187,8 +187,12 @@ distance. Until sufficient evidence exists, its state remains
 
 The ID.4 SoC, estimated range and vehicle-cloud power are not inputs to HEMS
 charging regulation. The odometer is used only for mobility learning. The
-active charging controller uses GO-E live connection, current and session
-energy values plus HEMS-owned energy/time calculations. GO-E session WH is
+mapped **vehicle-connected** binary sensor must come from the same GO-E APIv2
+charger as the control entities; an ID.4/Volkswagen connection sensor is not
+accepted for active regulation. If a GO-E charging-power sensor is mapped, it
+must also belong to that same charger. The active charging controller uses
+GO-E live connection, current and session energy values plus HEMS-owned
+energy/time calculations. GO-E session WH is
 session energy since plug-in; it is not the energy currently stored in the
 vehicle battery.
 
