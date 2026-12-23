@@ -326,68 +326,6 @@ def required_trip_charge_energy_wh(
     return float(ceil(ac_energy_wh - 1e-9))
 
 
-def manual_trip_target_soc(
-    *,
-    current_soc_pct: float,
-    distance_km: float,
-    battery_capacity_kwh: float,
-    consumption_kwh_per_100km: float,
-    buffer_pct: float = 5.0,
-) -> float:
-    """Legacy helper retained for migration tests; active control does not call it."""
-    values = (
-        current_soc_pct,
-        distance_km,
-        battery_capacity_kwh,
-        consumption_kwh_per_100km,
-        buffer_pct,
-    )
-    if any(not isinstance(value, (int, float)) for value in values):
-        raise ValueError("Trip-planning inputs must be numeric.")
-    if not 0 <= current_soc_pct <= 100:
-        raise ValueError("Current EV SoC must be between 0 and 100 percent.")
-    if not 0 < distance_km <= 2000:
-        raise ValueError("Trip distance must be between 0 and 2000 km.")
-    if not 0 < battery_capacity_kwh <= 120:
-        raise ValueError("A valid usable EV battery capacity is required.")
-    if not 10 <= consumption_kwh_per_100km <= 40:
-        raise ValueError("Consumption must be between 10 and 40 kWh/100 km.")
-    if not 0 <= buffer_pct <= 20:
-        raise ValueError("The trip buffer must be between 0 and 20 percent.")
-
-    energy_kwh = distance_km * consumption_kwh_per_100km / 100
-    required_pct = energy_kwh / battery_capacity_kwh * 100
-    target_pct = required_pct + buffer_pct
-    if target_pct > 100:
-        raise ValueError(
-            "The planned distance exceeds the estimated full-battery range "
-            "including the configured safety buffer. Reduce the distance or "
-            "split the journey into multiple legs."
-        )
-    return round(max(current_soc_pct, target_pct), 1)
-
-
-def required_charge_energy_wh(
-    *,
-    current_soc_pct: float,
-    target_soc_pct: float,
-    battery_capacity_kwh: float,
-    charging_efficiency_pct: float = 90.0,
-) -> float | None:
-    """Legacy SoC-based energy helper; active HEMS regulation does not call it."""
-    if not 0 <= current_soc_pct <= 100 or not 0 <= target_soc_pct <= 100:
-        return None
-    if not 0 < battery_capacity_kwh <= 120 or not 80 <= charging_efficiency_pct <= 100:
-        return None
-    stored_energy_wh = (
-        max(0.0, target_soc_pct - current_soc_pct)
-        / 100
-        * battery_capacity_kwh
-        * 1000
-    )
-    return round(stored_energy_wh / (charging_efficiency_pct / 100), 0)
-
-
 def required_ev_charge_shortfall_wh(
     *,
     journey_energy_wh: float,
