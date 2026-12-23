@@ -31,6 +31,52 @@ def _parse_aware(value: Any) -> datetime | None:
     return result if result.tzinfo is not None else None
 
 
+def reanchor_load_dispatch_profile(
+    profile: list[dict[str, Any]],
+    *,
+    now: datetime,
+    slots: int = 120,
+) -> list[dict[str, Any]]:
+    """Align a cached learned-load profile to the current rolling quarter-hour grid.
+
+    The learner refreshes less frequently than the PV provider. Reusing its old
+    first timestamp after a quarter-hour boundary creates an avoidable
+    forecast_time_mismatch even though both sources cover the same future period.
+    Values are matched by absolute timestamp only; no data is shifted or invented.
+    """
+    if now.tzinfo is None or not isinstance(profile, list) or slots < 1:
+        return []
+    by_epoch: dict[int, dict[str, Any]] = {}
+    for item in profile:
+        if not isinstance(item, dict):
+            continue
+        stamp = _parse_aware(item.get("datetime"))
+        if stamp is None:
+            continue
+        epoch = int(round(stamp.timestamp()))
+        by_epoch[epoch] = item
+
+    start_epoch = int(now.timestamp() // 900) * 900 + 900
+    aligned: list[dict[str, Any]] = []
+    for index in range(min(max(1, slots), 672)):
+        epoch = start_epoch + index * 900
+        source = by_epoch.get(epoch)
+        if source is None:
+            break
+        watts = _finite_nonnegative(source.get("power_w"))
+        confidence = _finite_nonnegative(source.get("confidence_pct"))
+        if watts is None or confidence is None or confidence > 100:
+            break
+        aligned.append(
+            {
+                "datetime": datetime.fromtimestamp(epoch, now.tzinfo).isoformat(),
+                "watts": watts,
+                "confidence_pct": confidence,
+            }
+        )
+    return aligned
+
+
 def _finite_nonnegative(value: Any) -> float | None:
     try:
         result = float(value)
