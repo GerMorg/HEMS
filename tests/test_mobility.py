@@ -213,26 +213,47 @@ def test_trip_energy_rejects_invalid_distance_and_consumption() -> None:
     ) is None
 
 
-def test_ev_charge_shortfall_requires_a_confident_hems_energy_ledger() -> None:
+def test_trip_shortfall_uses_soc_only_for_initial_energy_plan() -> None:
+    commute_ac_wh = required_trip_charge_energy_wh(
+        distance_km=18,
+        consumption_kwh_per_100km=20,
+        charging_efficiency_pct=90,
+        buffer_pct=5,
+    )
+    assert commute_ac_wh == 4200
+    commute_battery_wh = commute_ac_wh * 0.9
+
+    # 37% of a 77 kWh usable pack is about 28.5 kWh, easily covering an 18 km commute.
     assert required_ev_charge_shortfall_wh(
-        journey_energy_wh=4200,
-        available_energy_wh=28_500,
-        confidence_pct=95,
+        journey_energy_wh=commute_battery_wh,
+        available_energy_wh=77_000 * 0.37,
+        charging_efficiency_pct=90,
     ) == 0
+
+    trip_ac_wh = required_trip_charge_energy_wh(
+        distance_km=150,
+        consumption_kwh_per_100km=20,
+        charging_efficiency_pct=90,
+        buffer_pct=5,
+    )
+    assert trip_ac_wh == 35_000
     assert required_ev_charge_shortfall_wh(
-        journey_energy_wh=4200,
-        available_energy_wh=2000,
-        confidence_pct=95,
-    ) == 2200
-    assert required_ev_charge_shortfall_wh(
-        journey_energy_wh=4200,
-        available_energy_wh=2000,
-        confidence_pct=79,
-    ) is None
+        journey_energy_wh=trip_ac_wh * 0.9,
+        available_energy_wh=77_000 * 0.37,
+        charging_efficiency_pct=90,
+    ) == 3345
+
+
+def test_trip_shortfall_rejects_invalid_energy_or_efficiency() -> None:
     assert required_ev_charge_shortfall_wh(
         journey_energy_wh=4200,
         available_energy_wh=None,
-        confidence_pct=None,
+        charging_efficiency_pct=90,
+    ) is None
+    assert required_ev_charge_shortfall_wh(
+        journey_energy_wh=4200,
+        available_energy_wh=2000,
+        charging_efficiency_pct=70,
     ) is None
 
 
