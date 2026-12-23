@@ -82,7 +82,7 @@ def test_running_goe_session_never_creates_a_plan_from_id4_soc() -> None:
     )
     adapter.history = _History()
     adapter._goe_energy_limit_entities = lambda: ("number.goe_dwo", "sensor.goe_wh")
-    adapter._goe_session_energy_wh = lambda entity_id, now: (850.0, 3.0, None)
+    adapter._goe_session_energy_wh = lambda entity_id, now: (0.0, 3.0, None)
     trip = {
         "trip_key": "mobility_history|2026-12-24T07:00:00+01:00|18.0",
         "source": "mobility_history",
@@ -93,6 +93,41 @@ def test_running_goe_session_never_creates_a_plan_from_id4_soc() -> None:
         "ev_planning_soc_age_seconds": 5,
         "ev_planning_soc_status": "ok",
         "ev_planning_soc_updated_at": "2026-12-23T20:15:00+01:00",
+    }
+
+    async def exercise() -> None:
+        result = await adapter._get_or_create_ev_energy_plan(
+            trip,
+            snapshot,
+            datetime.fromisoformat("2026-12-23T20:16:00+01:00"),
+            4200.0,
+            connected=True,
+            charging_power_w=-3200.0,
+        )
+        assert result["status"] == "waiting_for_energy_estimate"
+        assert adapter.history.ev_energy_plan is None
+        assert adapter.history.saved is False
+
+    asyncio.run(exercise())
+
+
+
+def test_any_positive_goe_session_energy_blocks_new_soc_snapshot() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            CONF_EV_CHARGING_EFFICIENCY_PCT: 90.0,
+        }
+    )
+    adapter.history = _History()
+    adapter._goe_energy_limit_entities = lambda: ("number.goe_dwo", "sensor.goe_wh")
+    adapter._goe_session_energy_wh = lambda entity_id, now: (0.5, 3.0, None)
+    trip = {"trip_key": "test-trip", "source": "manual_trip", "distance_km": 18.0}
+    snapshot = {
+        "ev_planning_soc_pct": 37.0,
+        "ev_planning_soc_age_seconds": 60,
+        "ev_planning_soc_status": "ok",
     }
 
     async def exercise() -> None:
