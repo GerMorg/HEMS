@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 from custom_components.home_energy_manager.hem_core.mobility import (
     infer_next_trip_plan,
+    required_ev_charge_shortfall_wh,
     required_trip_charge_energy_wh,
     stop_time_seconds,
 )
@@ -209,6 +210,29 @@ def test_trip_energy_rejects_invalid_distance_and_consumption() -> None:
     assert required_trip_charge_energy_wh(
         distance_km=18,
         consumption_kwh_per_100km=50,
+    ) is None
+
+
+def test_ev_charge_shortfall_requires_a_confident_hems_energy_ledger() -> None:
+    assert required_ev_charge_shortfall_wh(
+        journey_energy_wh=4200,
+        available_energy_wh=28_500,
+        confidence_pct=95,
+    ) == 0
+    assert required_ev_charge_shortfall_wh(
+        journey_energy_wh=4200,
+        available_energy_wh=2000,
+        confidence_pct=95,
+    ) == 2200
+    assert required_ev_charge_shortfall_wh(
+        journey_energy_wh=4200,
+        available_energy_wh=2000,
+        confidence_pct=79,
+    ) is None
+    assert required_ev_charge_shortfall_wh(
+        journey_energy_wh=4200,
+        available_energy_wh=None,
+        confidence_pct=None,
     ) is None
 
 
