@@ -1628,6 +1628,7 @@ def test_goe_config_entry_is_resolved_from_all_mapped_controls(monkeypatch) -> N
             "number.goe_energy",
             "number.goe_stop",
             "number.goe_amp",
+            "binary_sensor.goe_connected",
         )
     }
 
@@ -1644,6 +1645,7 @@ def test_goe_config_entry_is_resolved_from_all_mapped_controls(monkeypatch) -> N
         "goe_energy_target_entity": "number.goe_energy",
         "goe_stop_time_entity": "number.goe_stop",
         "goe_current_limit_entity": "number.goe_amp",
+        "ev_connected_entity": "binary_sensor.goe_connected",
     }
     adapter = HEMSControlAdapter(
         SimpleNamespace(),
