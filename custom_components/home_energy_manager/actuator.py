@@ -50,7 +50,7 @@ from .hem_core.control import (
 )
 from .hem_core.mobility import (
     infer_next_trip_plan,
-    required_ev_charge_shortfall_wh,
+    required_ev_charge_shortfall_ac_wh,
     required_trip_charge_energy_wh,
     stop_time_seconds,
 )
@@ -1523,24 +1523,20 @@ class HEMSControlAdapter:
         )
         journey_battery_energy_wh = (
             float(target_energy_wh) * efficiency_pct / 100.0
+            if target_energy_wh is not None and 80.0 <= efficiency_pct <= 100.0
+            else None
+        )
+        control_energy_wh = (
+            required_ev_charge_shortfall_ac_wh(
+                journey_ac_energy_wh=float(target_energy_wh),
+                available_battery_energy_wh=available_energy_wh,
+                confidence_pct=estimate_confidence,
+                charging_efficiency_pct=efficiency_pct,
+            )
             if target_energy_wh is not None
             else None
         )
-        battery_shortfall_wh = (
-            required_ev_charge_shortfall_wh(
-                journey_energy_wh=journey_battery_energy_wh,
-                available_energy_wh=available_energy_wh,
-                confidence_pct=estimate_confidence,
-            )
-            if journey_battery_energy_wh is not None
-            else None
-        )
-        energy_estimate_ready = battery_shortfall_wh is not None
-        control_energy_wh = (
-            battery_shortfall_wh / (efficiency_pct / 100.0)
-            if energy_estimate_ready and efficiency_pct > 0
-            else None
-        )
+        energy_estimate_ready = control_energy_wh is not None
         energy_plan = {
             "status": "ready" if energy_estimate_ready else "waiting_for_energy_estimate",
             "trip_key": trip.get("trip_key"),
