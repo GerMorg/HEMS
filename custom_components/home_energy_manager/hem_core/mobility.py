@@ -357,6 +357,38 @@ def required_ev_charge_shortfall_wh(
     return float(ceil(battery_shortfall_wh / (efficiency / 100.0) - 1e-9))
 
 
+def required_ev_charge_shortfall_ac_wh(
+    *,
+    journey_ac_energy_wh: float,
+    available_battery_energy_wh: float | None,
+    confidence_pct: float | None,
+    charging_efficiency_pct: float,
+    minimum_confidence_pct: float = 80.0,
+) -> float | None:
+    """Convert a confident battery-energy shortfall into required AC charging Wh."""
+    if isinstance(charging_efficiency_pct, bool):
+        return None
+    try:
+        efficiency = float(charging_efficiency_pct)
+        journey_ac = float(journey_ac_energy_wh)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not isfinite(efficiency) or not 80.0 <= efficiency <= 100.0:
+        return None
+    if not isfinite(journey_ac) or not 100.0 <= journey_ac <= 200_000.0:
+        return None
+    journey_battery_wh = journey_ac * efficiency / 100.0
+    battery_shortfall_wh = required_ev_charge_shortfall_wh(
+        journey_energy_wh=journey_battery_wh,
+        available_energy_wh=available_battery_energy_wh,
+        confidence_pct=confidence_pct,
+        minimum_confidence_pct=minimum_confidence_pct,
+    )
+    if battery_shortfall_wh is None:
+        return None
+    return battery_shortfall_wh / (efficiency / 100.0)
+
+
 def stop_time_seconds(departure: datetime, timezone_name: str) -> int | None:
     """Convert a departure to go-e's seconds-since-local-midnight representation."""
     if departure.tzinfo is None:
