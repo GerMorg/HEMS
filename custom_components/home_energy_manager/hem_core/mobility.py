@@ -361,32 +361,40 @@ def required_ev_charge_shortfall_ac_wh(
     *,
     journey_ac_energy_wh: float,
     available_battery_energy_wh: float | None,
-    confidence_pct: float | None,
     charging_efficiency_pct: float,
-    minimum_confidence_pct: float = 80.0,
 ) -> float | None:
-    """Convert a confident battery-energy shortfall into required AC charging Wh."""
-    if isinstance(charging_efficiency_pct, bool):
+    """Return only the wallbox energy needed beyond the planning SoC snapshot.
+
+    Journey AC energy is converted back to estimated battery energy first.
+    The available battery energy is calculated from a one-time ID.4 SoC snapshot
+    and the configured usable capacity. The caller persists this result; it is
+    never recalculated from delayed vehicle telemetry during a live session.
+    """
+    if any(
+        isinstance(value, bool)
+        for value in (journey_ac_energy_wh, available_battery_energy_wh, charging_efficiency_pct)
+    ):
         return None
     try:
-        efficiency = float(charging_efficiency_pct)
         journey_ac = float(journey_ac_energy_wh)
+        available = float(available_battery_energy_wh)
+        efficiency = float(charging_efficiency_pct)
     except (TypeError, ValueError, OverflowError):
         return None
-    if not isfinite(efficiency) or not 80.0 <= efficiency <= 100.0:
+    if not all(isfinite(value) for value in (journey_ac, available, efficiency)):
         return None
-    if not isfinite(journey_ac) or not 100.0 <= journey_ac <= 200_000.0:
+    if (
+        not 100 <= journey_ac <= 200_000
+        or not 0 <= available <= 120_000
+        or not 80 <= efficiency <= 100
+    ):
         return None
     journey_battery_wh = journey_ac * efficiency / 100.0
-    battery_shortfall_wh = required_ev_charge_shortfall_wh(
+    return required_ev_charge_shortfall_wh(
         journey_energy_wh=journey_battery_wh,
-        available_energy_wh=available_battery_energy_wh,
-        confidence_pct=confidence_pct,
-        minimum_confidence_pct=minimum_confidence_pct,
+        available_energy_wh=available,
+        charging_efficiency_pct=efficiency,
     )
-    if battery_shortfall_wh is None:
-        return None
-    return battery_shortfall_wh / (efficiency / 100.0)
 
 
 def stop_time_seconds(departure: datetime, timezone_name: str) -> int | None:
