@@ -172,9 +172,9 @@
       },
       "control": {
         "title": "Automatic control configuration – ID.4, go-e and Fronius",
-        "description": "This page maps existing go-e and official Fronius entities and configures ID.4 charging planning. Currently mapped actuator entities (role: display name and entity_id): {control_entity_summary}. Device writes are permitted only in Active; Monitor and Shadow remain read-only. HEMS uses existing Home Assistant integrations. The go-e APIv2 set_pv_data service must be available; HEMS resolves the correct go-e configuration from the mapped entities and exposes send/acknowledgement state under “HEMS data quality”. With a connected vehicle, PV/grid/battery input is refreshed every four seconds in both ECO and Next Trip. Next Trip uses PV surplus while available, then adds grid energy as late as possible before departure. Fronius control remains limited to the battery discharge power limit; native AC limit, grid charging, minimum reserve and backup reserve are not changed. Validate Next Trip day rollover, wallbox clock/timezone and DST on the installed charger before Active.",
+        "description": "This page maps existing go-e and official Fronius entities and configures ID.4 charging planning. Currently mapped actuator entities (role: display name and entity_id): {control_entity_summary}. Device writes are permitted only in Active; Monitor and Shadow remain read-only. HEMS uses existing Home Assistant integrations. The go-e APIv2 set_pv_data service must be available; HEMS resolves the correct go-e configuration from the mapped entities and exposes send/acknowledgement state under “HEMS data quality”. With a connected vehicle, PV/grid/battery input is sent to GO-E every four seconds. Grid top-up remains blocked until a validated HEMS EV energy ledger is available. Fronius control remains limited to the battery discharge power limit; native AC limit, grid charging, minimum reserve and backup reserve are not changed. Validate Next Trip day rollover, wallbox clock/timezone and DST on the installed charger before Active.",
         "data": {
-          "ev_connected_entity": "Fahrzeug an Wallbox angeschlossen",
+          "ev_connected_entity": "go-e: Fahrzeug angeschlossen",
           "goe_pv_surplus_switch_entity": "go-e: PV-Überschussladen (fup)",
           "goe_charge_pause_switch_entity": "go-e: Ladepausen erlauben (acp)",
           "goe_logic_mode_entity": "go-e: Logikmodus (lmo)",
@@ -196,7 +196,7 @@
           "battery_saver_discharge_pct": "Normale Entladeleistungsgrenze bei Energiemangel (%)"
         },
         "data_description": {
-          "ev_connected_entity": "Binary-Sensor aus go-e oder Volkswagen, der EIN ist, sobald das Fahrzeug physisch angeschlossen ist. Ohne diesen Sensor ist keine automatische Mobilitätsplanung möglich.",
+          "ev_connected_entity": "GO-E-APIv2-Binary-Sensor desselben Ladegeräts, der EIN ist, sobald das Fahrzeug physisch angeschlossen ist. Volkswagen-Verbindungsdaten werden nicht für die Regelung verwendet.",
           "goe_pv_surplus_switch_entity": "Maps go-e “Use PV surplus” (fup). With a connected vehicle HEMS keeps it enabled in ECO and Next Trip and sends grid power, actual PV generation and battery power through goecharger_api2.set_pv_data. The wallbox discards values after five seconds, so the HEMS keepalive runs every four seconds. HEMS explicitly passes the config ID belonging to the mapped go-e entities and exposes the API acknowledgement under the goe_pv_telemetry diagnostic attribute on “HEMS data quality”. In WAN mode, go-e sends the data to the charger only while a vehicle is connected.",
           "goe_charge_pause_switch_entity": "Ordnet den go-e-Schalter „Allow Charge Pause“ zu. Er wird aktiviert, damit die Wallbox bei fehlendem Überschuss pausieren darf.",
           "goe_logic_mode_entity": "Maps the go-e logic mode. ECO (4) is used for PV-surplus charging. Next Trip (5) is selected only when the calculated grid top-up window is due. PV surplus remains enabled and the four-second data feed continues. HEMS returns to ECO when the target is met or scheduled grid top-up is no longer needed or safe.",
