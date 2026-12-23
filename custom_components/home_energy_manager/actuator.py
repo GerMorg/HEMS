@@ -21,6 +21,7 @@ from .const import (
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_BATTERY_STANDBY_ENTITY,
+    CONF_EV_BATTERY_CAPACITY_KWH,
     CONF_EV_CHARGING_EFFICIENCY_PCT,
     CONF_EV_CHARGING_PHASES,
     CONF_EV_CONNECTED_ENTITY,
@@ -41,6 +42,7 @@ from .const import (
     CONF_MODE,
     CONF_SAFETY_MARGIN_PCT,
     DEFAULTS,
+    EV_SOC_PLANNING_MAX_AGE_SECONDS,
     MODE_ACTIVE,
 )
 from .hem_core.control import (
@@ -1217,6 +1219,101 @@ class HEMSControlAdapter:
             "trip_key": trip_key,
         }
 
+    async def _get_or_create_ev_energy_plan(
+        self,
+        trip: dict,
+        data: dict,
+        now: datetime,
+        journey_ac_energy_wh: float | None,
+    ) -> dict:
+        """Freeze one planning-only ID.4 SoC snapshot into a persistent GO-E Wh target."""
+        trip_key = trip.get("trip_key")
+        if not trip_key or journey_ac_energy_wh is None:
+            return {
+                "status": "unavailable",
+                "reason": "No complete trip identity or journey energy requirement is available.",
+            }
+
+        existing = self.history.ev_energy_plan
+        if (
+            isinstance(existing, dict)
+            and existing.get("trip_key") == trip_key
+            and existing.get("status") == "ready"
+        ):
+            return dict(existing)
+
+        try:
+            capacity_kwh = float(self._option(
+                CONF_EV_BATTERY_CAPACITY_KWH,
+                DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
+            ))
+            efficiency_pct = float(self._option(
+                CONF_EV_CHARGING_EFFICIENCY_PCT,
+                DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
+            ))
+            journey_ac_wh = float(journey_ac_energy_wh)
+            planning_soc = float(data.get("ev_planning_soc_pct"))
+            planning_soc_age = float(data.get("ev_planning_soc_age_seconds"))
+        except (TypeError, ValueError, OverflowError):
+            return {
+                "status": "waiting_for_energy_estimate",
+                "reason": "Map an ID.4 planning-only SoC sensor and configure usable battery capacity.",
+            }
+
+        if (
+            not isfinite(capacity_kwh) or not 1 <= capacity_kwh <= 120
+            or not isfinite(efficiency_pct) or not 80 <= efficiency_pct <= 100
+            or not isfinite(journey_ac_wh) or not 100 <= journey_ac_wh <= 200_000
+        ):
+            return {
+                "status": "waiting_for_energy_estimate",
+                "reason": "Usable ID.4 battery capacity, charging efficiency or journey energy is invalid.",
+            }
+        if (
+            data.get("ev_planning_soc_status") != "ok"
+            or not isfinite(planning_soc) or not 0 <= planning_soc <= 100
+            or not isfinite(planning_soc_age)
+            or not 0 <= planning_soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
+        ):
+            return {
+                "status": "waiting_for_energy_estimate",
+                "reason": "A valid ID.4 SoC snapshot no older than 24 hours is required for a new trip plan.",
+                "planning_soc_status": data.get("ev_planning_soc_status"),
+                "planning_soc_age_seconds": data.get("ev_planning_soc_age_seconds"),
+            }
+
+        available_battery_wh = capacity_kwh * 1000.0 * planning_soc / 100.0
+        shortfall_ac_wh = required_ev_charge_shortfall_ac_wh(
+            journey_ac_energy_wh=journey_ac_wh,
+            available_battery_energy_wh=available_battery_wh,
+            charging_efficiency_pct=efficiency_pct,
+        )
+        if shortfall_ac_wh is None:
+            return {
+                "status": "waiting_for_energy_estimate",
+                "reason": "The calculated ID.4 energy shortfall is outside safe bounds.",
+            }
+
+        plan = {
+            "status": "ready",
+            "trip_key": str(trip_key),
+            "source": trip.get("source", trip.get("status")),
+            "created_at": now.isoformat(),
+            "planning_soc_pct": round(planning_soc, 1),
+            "planning_soc_updated_at": data.get("ev_planning_soc_updated_at"),
+            "planning_soc_age_seconds": round(planning_soc_age),
+            "battery_capacity_kwh": round(capacity_kwh, 2),
+            "charging_efficiency_pct": round(efficiency_pct, 1),
+            "journey_distance_km": trip.get("distance_km"),
+            "journey_ac_energy_wh": round(journey_ac_wh),
+            "journey_battery_energy_wh": round(journey_ac_wh * efficiency_pct / 100.0),
+            "available_battery_energy_wh": round(available_battery_wh),
+            "charge_energy_shortfall_wh": int(shortfall_ac_wh),
+        }
+        self.history.set_ev_energy_plan(plan)
+        await self.history.async_save(force=True)
+        return plan
+
     @staticmethod
     def _default_charge_commands(
         *,
@@ -1510,49 +1607,22 @@ class HEMSControlAdapter:
             }:
                 previous_phases = self._last_ev_action.get("charging_phases")
 
-        # Route energy is not a battery shortfall. Only a sufficiently confident
-        # HEMS-owned EV energy ledger may authorize scheduled grid top-up.
-        energy_ledger = data.get("ev_energy_ledger") or {}
-        available_energy_wh = energy_ledger.get("available_energy_wh")
-        estimate_confidence = energy_ledger.get("confidence_pct")
-        efficiency_pct = float(
-            self._option(
-                CONF_EV_CHARGING_EFFICIENCY_PCT,
-                DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
-            )
-        )
-        journey_battery_energy_wh = (
-            float(target_energy_wh) * efficiency_pct / 100.0
-            if target_energy_wh is not None and 80.0 <= efficiency_pct <= 100.0
-            else None
+        # ID.4 SoC is read only when a new trip energy plan is created.
+        # The stored GO-E Wh target is immutable for this trip; the live loop
+        # uses only GO-E telemetry and HEMS-owned measurements/calculations.
+        energy_plan = await self._get_or_create_ev_energy_plan(
+            trip,
+            data,
+            now,
+            float(target_energy_wh) if target_energy_wh is not None else None,
         )
         control_energy_wh = (
-            required_ev_charge_shortfall_ac_wh(
-                journey_ac_energy_wh=float(target_energy_wh),
-                available_battery_energy_wh=available_energy_wh,
-                confidence_pct=estimate_confidence,
-                charging_efficiency_pct=efficiency_pct,
-            )
-            if target_energy_wh is not None
+            float(energy_plan["charge_energy_shortfall_wh"])
+            if energy_plan.get("status") == "ready"
             else None
         )
         energy_estimate_ready = control_energy_wh is not None
-        energy_plan = {
-            "status": "ready" if energy_estimate_ready else "waiting_for_energy_estimate",
-            "trip_key": trip.get("trip_key"),
-            "source": trip.get("source", trip.get("status")),
-            "updated_at": energy_ledger.get("updated_at"),
-            "confidence_pct": estimate_confidence,
-            "journey_battery_energy_wh": journey_battery_energy_wh,
-            "available_battery_energy_wh": (
-                available_energy_wh if energy_estimate_ready else None
-            ),
-            "charge_energy_shortfall_wh": control_energy_wh,
-            "reason": (
-                "A sufficiently confident HEMS-owned EV energy ledger is not "
-                "available. Scheduled grid top-up is blocked; GO-E stays in ECO."
-            ),
-        }
+        available_energy_wh = energy_plan.get("available_battery_energy_wh")
 
         schedule = plan_ev_charge_with_phase_control(
             phase_control_available=phase_control_available,
@@ -2376,6 +2446,7 @@ class HEMSControlAdapter:
             "created_at": datetime.now(UTC).isoformat(),
         }
         self.history.set_trip_plan(plan)
+        self.history.clear_ev_energy_plan()
         await self.history.async_save(force=True)
         await self.coordinator.async_request_refresh()
         return plan
@@ -2383,6 +2454,7 @@ class HEMSControlAdapter:
     async def async_clear_trip(self) -> None:
         """Remove a pending manual trip plan."""
         self.history.clear_trip_plan()
+        self.history.clear_ev_energy_plan()
         await self.history.async_save(force=True)
         await self.coordinator.async_request_refresh()
 
