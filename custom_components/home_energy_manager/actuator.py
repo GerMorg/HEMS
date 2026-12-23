@@ -1848,7 +1848,6 @@ class HEMSControlAdapter:
                     self._goe_applied_mode in {
                         "default_charge",
                         "default_charge_waiting_for_energy",
-                        "default_charge_waiting_for_energy",
                     }
                     or GOE_CHARGE_ENERGY_LIMIT_ROLE in self.history.control_baselines
                 )
