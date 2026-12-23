@@ -1226,7 +1226,7 @@ class HEMSControlAdapter:
         now: datetime,
         journey_ac_energy_wh: float | None,
         *,
-        connected: bool = False,
+        connected: bool | None = False,
         charging_power_w: float | None = None,
     ) -> dict:
         """Freeze one planning-only ID.4 SoC snapshot into a persistent GO-E Wh target."""
@@ -1248,7 +1248,7 @@ class HEMSControlAdapter:
         # Never sample ID.4 cloud data once a connected charging session has
         # started. A learned trip without a prior snapshot stays ECO until a
         # later trip-planning event can safely create one.
-        if connected:
+        if connected is not False:
             if charging_power_w is not None and charging_power_w > 150:
                 return {
                     "status": "waiting_for_energy_estimate",
@@ -2496,11 +2496,19 @@ class HEMSControlAdapter:
             "source": "manual_trip",
             "distance_km": round(float(distance_km), 1),
         }
+        planning_data = (
+            self.coordinator.data
+            if isinstance(self.coordinator.data, dict)
+            else {}
+        )
+        connected_state = planning_data.get("ev_connected")
         energy_plan = await self._get_or_create_ev_energy_plan(
             trip,
-            self.coordinator.data if isinstance(self.coordinator.data, dict) else {},
+            planning_data,
             datetime.now(UTC),
             float(energy_wh),
+            connected=connected_state if isinstance(connected_state, bool) else None,
+            charging_power_w=planning_data.get("ev_charging_power_w"),
         )
         await self.history.async_save(force=True)
         await self.coordinator.async_request_refresh()
