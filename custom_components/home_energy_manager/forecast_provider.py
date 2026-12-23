@@ -581,6 +581,9 @@ class PVForecastProvider:
                     "pv_forecast_profile_24h": _build_quarter_hour_profile(
                         points, now=now
                     ),
+                    "pv_forecast_dispatch_profile": _build_quarter_hour_profile(
+                        points, now=now, slots=120
+                    ),
                     "pv_forecast_verification_points": build_pv_verification_snapshots(
                         points,
                         issued_at=issued_at,
@@ -802,6 +805,9 @@ class PVForecastProvider:
             "pv_forecast_profile_24h": _build_quarter_hour_profile(
                 pv_points, now=now
             ),
+            "pv_forecast_dispatch_profile": _build_quarter_hour_profile(
+                pv_points, now=now, slots=120
+            ),
             "pv_forecast_verification_points": build_pv_verification_snapshots(
                 pv_points,
                 issued_at=issued_at,
@@ -841,5 +847,6 @@ class PVForecastProvider:
             "pv_forecast_weather_diagnostics": dict(self._weather_diagnostics),
             "pv_forecast_retrieved_at": None,
             "pv_forecast_profile_24h": [],
+            "pv_forecast_dispatch_profile": [],
             "pv_forecast_verification_points": [],
         }

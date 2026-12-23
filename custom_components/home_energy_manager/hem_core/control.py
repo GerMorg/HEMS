@@ -160,6 +160,7 @@ def plan_ev_charge(
     min_current_a: int = 6,
     current_step_a: int = 1,
     charging_efficiency_pct: float = 90.0,
+    required_energy_wh: float | None = None,
     priority_override: bool = False,
 ) -> dict[str, Any]:
     """Choose PV ECO or a safe, deadline-aware go-e Automatic Stop schedule.
@@ -172,22 +173,20 @@ def plan_ev_charge(
     eco = {
         "mode": "eco",
         "reason": "Keep native go-e PV-surplus charging active.",
-        "target_soc_pct": target_soc_pct,
+        "target_soc_pct": target_soc_pct if required_energy_wh is None else None,
+        "target_energy_wh": required_energy_wh,
         "energy_wh": None,
         "current_a": None,
         "stop_time_seconds": None,
     }
     if not connected:
         return {**eco, "reason": "No vehicle is connected."}
-    if now.tzinfo is None or ev_soc_pct is None or target_soc_pct is None or departure_at is None:
-        return {**eco, "reason": "Vehicle SoC or departure plan is not available."}
+    if now.tzinfo is None or departure_at is None:
+        return {**eco, "reason": "A valid departure plan is not available."}
     if departure_at.tzinfo is None or departure_at <= now:
         return {**eco, "reason": "The planned departure is not in the future."}
 
     try:
-        soc = float(ev_soc_pct)
-        target = float(target_soc_pct)
-        capacity = float(battery_capacity_kwh)
         limit = float(grid_limit_kw)
         margin = float(safety_margin_pct)
         current_limit = int(max_current_a)
@@ -196,16 +195,37 @@ def plan_ev_charge(
         minimum_current = int(min_current_a)
         current_step = int(current_step_a)
     except (TypeError, ValueError, OverflowError):
-        return {**eco, "reason": "A vehicle charging parameter is invalid."}
+        return {**eco, "reason": "A charging parameter is invalid."}
 
-    numeric = (soc, target, capacity, limit, margin)
-    if not all(isfinite(value) for value in numeric):
-        return {**eco, "reason": "A vehicle charging parameter is not finite."}
-    if not 0 <= soc <= 100 or not 0 <= target <= 100 or target <= soc + 0.5:
-        return {**eco, "reason": "The vehicle already has the required charge."}
+    direct_energy = required_energy_wh is not None
+    if direct_energy:
+        try:
+            energy_wh = float(required_energy_wh)
+        except (TypeError, ValueError, OverflowError):
+            return {**eco, "reason": "The GO-E energy target is invalid."}
+        if not isfinite(energy_wh) or not 100 <= energy_wh <= 200_000:
+            return {**eco, "reason": "The GO-E energy target is outside safe bounds."}
+        target = None
+        capacity = None
+    else:
+        if ev_soc_pct is None or target_soc_pct is None:
+            return {**eco, "reason": "No legacy vehicle charge target is available."}
+        try:
+            soc = float(ev_soc_pct)
+            target = float(target_soc_pct)
+            capacity = float(battery_capacity_kwh)
+        except (TypeError, ValueError, OverflowError):
+            return {**eco, "reason": "A legacy vehicle charging parameter is invalid."}
+        if not all(isfinite(value) for value in (soc, target, capacity)):
+            return {**eco, "reason": "A legacy vehicle charging parameter is not finite."}
+        if not 0 <= soc <= 100 or not 0 <= target <= 100 or target <= soc + 0.5:
+            return {**eco, "reason": "The legacy vehicle charge target is already reached."}
+        energy_wh = None
+
+    if not all(isfinite(value) for value in (limit, margin)):
+        return {**eco, "reason": "A charging parameter is not finite."}
     if (
-        not 0 < capacity <= 120
-        or not 1 <= limit <= 100
+        not 1 <= limit <= 100
         or phase_count not in {1, 3}
         or not 1 <= minimum_current <= current_limit <= 32
         or not 1 <= current_step <= 32
@@ -214,8 +234,7 @@ def plan_ev_charge(
         return {
             **eco,
             "reason": (
-                "Battery capacity, grid limit, charger current range or phases "
-                "are not configured."
+                "Grid limit, charger current range or phases are not configured."
             ),
         }
 
@@ -230,12 +249,13 @@ def plan_ev_charge(
             "reason": "The departure is more than 24 hours away; keep PV charging for now.",
         }
 
-    energy_wh = required_charge_energy_wh(
-        current_soc_pct=soc,
-        target_soc_pct=target,
-        battery_capacity_kwh=capacity,
-        charging_efficiency_pct=charging_efficiency_pct,
-    )
+    if not direct_energy:
+        energy_wh = required_charge_energy_wh(
+            current_soc_pct=soc,
+            target_soc_pct=target,
+            battery_capacity_kwh=capacity,
+            charging_efficiency_pct=charging_efficiency_pct,
+        )
     stop_at = stop_time_seconds(departure_at, timezone_name)
     if energy_wh is None or stop_at is None or energy_wh < 100:
         return {**eco, "reason": "A valid remaining energy target and stop time are required."}
@@ -298,7 +318,8 @@ def plan_ev_charge(
         )
 
         common = {
-            "target_soc_pct": round(target, 1),
+            "target_soc_pct": round(target, 1) if target is not None else None,
+            "target_energy_wh": round(energy_wh, 0),
             "energy_wh": energy_wh,
             "current_a": int(selected_current_a),
             "recommended_current_a": int(selected_current_a),
@@ -442,7 +463,8 @@ def plan_ev_charge(
     return {
         "mode": "automatic_stop",
         "reason": reason,
-        "target_soc_pct": round(target, 1),
+        "target_soc_pct": round(target, 1) if target is not None else None,
+        "target_energy_wh": round(energy_wh, 0),
         "energy_wh": energy_wh,
         "current_a": int(safe_amps),
         "stop_time_seconds": stop_at,

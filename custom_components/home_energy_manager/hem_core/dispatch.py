@@ -42,14 +42,39 @@ def _finite_nonnegative(value: Any) -> float | None:
 def _validate_profile(
     profile: list[dict[str, Any]], *, name: str
 ) -> tuple[list[datetime], list[float]] | dict[str, Any]:
-    if len(profile) != HORIZON_SLOTS:
+    # Providers refresh independently. Accept a longer rolling horizon so the
+    # optimizer can select a common 96-slot window when one cached profile starts
+    # a few quarter-hours earlier than the freshly calculated load profile.
+    if not isinstance(profile, list) or len(profile) < HORIZON_SLOTS:
         return {
             "status": f"insufficient_{name}_forecast",
-            "reason": f"{name.capitalize()} forecast must contain 96 quarter-hour values.",
+            "reason": (
+                f"{name.capitalize()} forecast must cover at least "
+                f"{HORIZON_SLOTS} contiguous quarter-hour values."
+            ),
+        }
+    if len(profile) > 672:
+        return {
+            "status": f"invalid_{name}_forecast",
+            "reason": f"{name.capitalize()} forecast exceeds the seven-day validation horizon.",
+        }
+    usable_profile = list(profile)
+    # A provider may expose a longer time axis than its native forecast coverage.
+    # Trailing null slots are not part of the covered horizon; internal gaps are
+    # still rejected because they would break a valid 24-hour overlap.
+    while usable_profile and usable_profile[-1].get("watts") is None:
+        usable_profile.pop()
+    if len(usable_profile) < HORIZON_SLOTS:
+        return {
+            "status": f"insufficient_{name}_forecast",
+            "reason": (
+                f"{name.capitalize()} forecast has fewer than 96 contiguous "
+                "covered quarter-hour values after trimming its uncovered tail."
+            ),
         }
     timestamps: list[datetime] = []
     values: list[float] = []
-    for index, item in enumerate(profile):
+    for index, item in enumerate(usable_profile):
         stamp = _parse_aware(item.get("datetime"))
         watts = _finite_nonnegative(item.get("watts"))
         if stamp is None or watts is None:
@@ -111,17 +136,50 @@ def optimize_battery_dispatch(
     if isinstance(pv_valid, dict):
         return pv_valid
 
-    load_times, load_watts = load_valid
-    pv_times, pv_watts = pv_valid
-    for index, (load_time, pv_time) in enumerate(zip(load_times, pv_times, strict=True)):
-        if abs((load_time - pv_time).total_seconds()) > 60:
-            return {
-                "status": "forecast_time_mismatch",
-                "reason": f"Load and PV forecasts do not align in slot {index + 1}.",
-            }
+    load_times_all, load_watts_all = load_valid
+    pv_times_all, pv_watts_all = pv_valid
+    load_offset = pv_offset = None
+    # Find a shared, contiguous 24-hour horizon. A one- or two-slot start-time
+    # difference is expected when the PV provider cache and the load learner
+    # refresh on different schedules; a real minute-level offset is not.
+    for load_index in range(len(load_times_all) - HORIZON_SLOTS + 1):
+        for pv_index in range(len(pv_times_all) - HORIZON_SLOTS + 1):
+            if abs(
+                (load_times_all[load_index] - pv_times_all[pv_index]).total_seconds()
+            ) > 60:
+                continue
+            aligned = all(
+                abs(
+                    (
+                        load_times_all[load_index + slot]
+                        - pv_times_all[pv_index + slot]
+                    ).total_seconds()
+                ) <= 60
+                for slot in range(HORIZON_SLOTS)
+            )
+            if aligned:
+                load_offset = load_index
+                pv_offset = pv_index
+                break
+        if load_offset is not None:
+            break
+
+    if load_offset is None or pv_offset is None:
+        return {
+            "status": "forecast_time_mismatch",
+            "reason": (
+                "Load and PV profiles have no common contiguous 96-slot "
+                "quarter-hour horizon within 60 seconds. Check source timestamps "
+                "or forecast coverage; no values were shifted or interpolated."
+            ),
+        }
+
+    load_times = load_times_all[load_offset : load_offset + HORIZON_SLOTS]
+    load_watts = load_watts_all[load_offset : load_offset + HORIZON_SLOTS]
+    pv_watts = pv_watts_all[pv_offset : pv_offset + HORIZON_SLOTS]
 
     confidence_values = []
-    for item in load_profile:
+    for item in load_profile[load_offset : load_offset + HORIZON_SLOTS]:
         confidence = _finite_nonnegative(item.get("confidence_pct"))
         if confidence is None or confidence > 100:
             return {
@@ -135,7 +193,8 @@ def optimize_battery_dispatch(
             "status": "learning_warming_up",
             "reason": (
                 "The learned household-load forecast is not sufficiently established "
-                "for an economic dispatch estimate."
+                "for an economic dispatch estimate. This confidence gate concerns "
+                "household electricity demand, not the ID.4 mobility learner."
             ),
             "minimum_learning_confidence_pct": round(min_confidence, 1),
         }

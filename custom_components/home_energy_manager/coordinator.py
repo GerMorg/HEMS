@@ -28,6 +28,7 @@ from .const import (
     CONF_BATTERY_STANDBY_ENTITY,
     CONF_BATTERY_WEAR_COST,
     CONF_EV_CHARGING_POWER_SIGN,
+    CONF_EV_ODOMETER_ENTITY,
     CONF_EXPORT_COMPENSATION,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
     CONF_GRID_EXPORT_POWER_SIGN,
@@ -126,6 +127,46 @@ def _read_binary_state(
     if max_age_seconds is not None and age > max_age_seconds:
         return None, age
     return state.state == "on", age
+
+
+def _read_odometer(
+    hass: HomeAssistant,
+    entity_id: str | None,
+    now: datetime,
+) -> tuple[float | None, str | None, float | None, str]:
+    """Read an odometer in kilometres and preserve its last actual value-change time."""
+    if not entity_id:
+        return None, None, None, "unmapped"
+    state = hass.states.get(entity_id)
+    if state is None or state.state.lower() in {"unknown", "unavailable", "none", ""}:
+        return None, None, None, "unavailable"
+    try:
+        value = float(state.state)
+    except (TypeError, ValueError, OverflowError):
+        return None, None, None, "invalid_number"
+    if not isfinite(value) or value < 0:
+        return None, None, None, "invalid_number"
+
+    unit = str(state.attributes.get("unit_of_measurement") or "").strip().lower()
+    if unit in {"km", "kilometer", "kilometers", "kilometre", "kilometres"}:
+        value_km = value
+    elif unit in {"mi", "mile", "miles"}:
+        value_km = value * 1.609344
+    else:
+        return None, None, None, "unsupported_unit"
+
+    # last_changed is intentional: last_reported/last_updated may advance on
+    # every cloud poll without a new mileage measurement. Duplicate reports of
+    # an unchanged odometer must never be treated as a completed drive.
+    stamp = state.last_changed or state.last_updated or getattr(state, "last_reported", None)
+    if stamp is None:
+        return None, None, None, "timestamp_unavailable"
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=UTC)
+    age_seconds = (now - stamp).total_seconds()
+    if age_seconds < -60:
+        return None, stamp.isoformat(), age_seconds, "future_timestamp"
+    return round(value_km, 3), stamp.isoformat(), max(0.0, age_seconds), "ok"
 
 
 def _max_age_for_role(role: str, options: dict) -> int:
@@ -788,6 +829,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             now,
             max_age_seconds=None,
         )
+        (
+            ev_odometer_km,
+            ev_odometer_updated_at,
+            ev_odometer_age_seconds,
+            ev_odometer_status,
+        ) = _read_odometer(
+            self.hass,
+            self.options.get(CONF_EV_ODOMETER_ENTITY),
+            now,
+        )
         pv_power_w = normalized.get(ROLE_PV_POWER)
 
         # A Fronius hybrid-system PV channel is generator production, not
@@ -866,9 +917,11 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "total_house_load_w": house_load_w,
                     "pv_power_w": pv_power_w,
                     "ev_charging_power_w": ev_charging_w,
-                    "ev_soc_pct": ev_soc_last_known_pct,
-                    "ev_soc_updated_at": ev_soc_snapshot_at,
-                    "ev_soc_age_seconds": ev_soc_age_seconds,
+                    # ID.4 SoC is deliberately excluded from learning and control.
+                    # Mobility labels use GO-E plug events plus odometer deltas.
+                    "ev_odometer_km": ev_odometer_km,
+                    "ev_odometer_updated_at": ev_odometer_updated_at,
+                    "ev_odometer_age_seconds": ev_odometer_age_seconds,
                     "ev_connected": ev_connected,
                     "ev_connected_age_seconds": ev_connected_age_seconds,
                     "battery_soc_pct": battery_soc,
@@ -1116,6 +1169,11 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             learning_history_days = (max(profile_dates) - min(profile_dates)).days + 1
 
         planning_load_forecasts = total_load_forecast[:96]
+        # The cached PV profile is anchored to its provider retrieval time,
+        # whereas the learned load profile is rebuilt on a five-minute cadence.
+        # Supply a wider rolling horizon so the dispatcher can select their
+        # shared 24-hour window without inventing timestamps or values.
+        dispatch_load_forecasts = total_load_forecast[:120]
 
         grid_limit = float(
             self.options.get(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
@@ -1200,13 +1258,13 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     "watts": item.get("power_w"),
                     "confidence_pct": item.get("confidence_pct"),
                 }
-                for item in planning_load_forecasts
+                for item in dispatch_load_forecasts
             ]
             dispatch_generation = self._shadow_dispatch_generation
             dispatch_job = partial(
                 optimize_battery_dispatch,
                 load_profile,
-                pv_forecast.get("pv_forecast_profile_24h", []),
+                pv_forecast.get("pv_forecast_dispatch_profile", []),
                 battery_soc_pct=battery_soc,
                 battery_soc_age_seconds=battery_soc_age_seconds,
                 load_data_age_seconds=latest_total_load_age_seconds,
@@ -1363,6 +1421,10 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "ev_soc_snapshot_at": ev_soc_snapshot_at,
             "ev_soc_age_seconds": ev_soc_age_seconds,
             "ev_connected_state_age_seconds": ev_connected_age_seconds,
+            "ev_odometer_km": ev_odometer_km,
+            "ev_odometer_updated_at": ev_odometer_updated_at,
+            "ev_odometer_age_seconds": ev_odometer_age_seconds,
+            "ev_odometer_status": ev_odometer_status,
             "mobility_learning": dict(self._mobility_learning_cache or {}),
             "ev_charging_power_w": ev_charging_w,
             # Keep mapped external forecasts separate from the HEMS PV model.

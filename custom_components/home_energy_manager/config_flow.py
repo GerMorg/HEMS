@@ -37,6 +37,7 @@ from .const import (
     CONF_EV_CHARGING_PHASES,
     CONF_EV_CHARGING_POWER_SIGN,
     CONF_EV_CONNECTED_ENTITY,
+    CONF_EV_ODOMETER_ENTITY,
     CONF_EV_CONSUMPTION_KWH_PER_100KM,
     CONF_EV_MAX_CHARGING_CURRENT_A,
     CONF_EV_SCHEDULE_LEAD_HOURS,
@@ -966,6 +967,9 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 probatio.Optional(CONF_EV_CONNECTED_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="binary_sensor")
                 ),
+                probatio.Optional(CONF_EV_ODOMETER_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="sensor")
+                ),
                 probatio.Optional(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="switch")
                 ),
@@ -994,15 +998,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY
                 ): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="switch")
-                ),
-                probatio.Required(
-                    CONF_EV_BATTERY_CAPACITY_KWH,
-                    default=self._options.get(
-                        CONF_EV_BATTERY_CAPACITY_KWH,
-                        defaults[CONF_EV_BATTERY_CAPACITY_KWH],
-                    ),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=0, max=120, step=0.1, mode="box")
                 ),
                 probatio.Required(
                     CONF_EV_CONSUMPTION_KWH_PER_100KM,
@@ -1063,22 +1058,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     ),
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=80, max=100, step=1, mode="slider")
-                ),
-                probatio.Required(
-                    CONF_EV_SOLAR_OVERFLOW_ENABLED,
-                    default=self._options.get(
-                        CONF_EV_SOLAR_OVERFLOW_ENABLED,
-                        defaults[CONF_EV_SOLAR_OVERFLOW_ENABLED],
-                    ),
-                ): selector.BooleanSelector(),
-                probatio.Required(
-                    CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
-                    default=self._options.get(
-                        CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT,
-                        defaults[CONF_EV_SOLAR_OVERFLOW_MAX_SOC_PCT],
-                    ),
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(min=60, max=100, step=1, mode="slider")
                 ),
                 probatio.Required(
                     CONF_BATTERY_PROTECT_SOC_PCT,
