@@ -542,10 +542,12 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "charge_energy_shortfall_wh": ev_control.get("charge_energy_shortfall_wh"),
                 "available_vehicle_energy_wh": ev_control.get("available_vehicle_energy_wh"),
                 "journey_battery_energy_wh": ev_control.get("journey_battery_energy_wh"),
-                "energy_estimate_confidence_pct": ev_control.get(
-                    "energy_estimate_confidence_pct"
-                ),
-                "energy_ledger_updated_at": ev_control.get("energy_ledger_updated_at"),
+                "planning_soc_pct": ev_control.get("planning_soc_pct"),
+                "planning_soc_updated_at": ev_control.get("planning_soc_updated_at"),
+                "planning_soc_age_seconds": ev_control.get("planning_soc_age_seconds"),
+                "planning_battery_capacity_kwh": ev_control.get("planning_battery_capacity_kwh"),
+                "energy_plan_created_at": ev_control.get("ev_energy_plan_created_at"),
+                "energy_plan_trip_key": ev_control.get("ev_energy_plan_trip_key"),
                 "goe_target_energy_wh": ev_control.get("goe_target_energy_wh"),
                 "scheduled_current_a": ev_control.get("scheduled_current_a"),
                 "charging_phases": ev_control.get("charging_phases"),
