@@ -74,6 +74,7 @@ class EnergyHistory:
         self.control_baselines: dict[str, dict[str, Any]] = {}
         self.trip_plan: dict[str, Any] | None = None
         self.trip_draft: dict[str, Any] | None = None
+        self.ev_energy_plan: dict[str, Any] | None = None
         self._profile_month_stores: dict[str, Store] = {}
         self._profile_months: set[str] = set()
         self._dirty_profile_months: set[str] = set()
@@ -112,6 +113,8 @@ class EnergyHistory:
         self.trip_plan = trip_plan if isinstance(trip_plan, dict) else None
         trip_draft = stored.get("trip_draft")
         self.trip_draft = trip_draft if isinstance(trip_draft, dict) else None
+        ev_energy_plan = stored.get("ev_energy_plan")
+        self.ev_energy_plan = ev_energy_plan if isinstance(ev_energy_plan, dict) else None
         self.intervals = (
             stored.get("intervals", []) if isinstance(stored.get("intervals"), list) else []
         )
@@ -241,6 +244,14 @@ class EnergyHistory:
     def clear_trip_plan(self) -> None:
         """Remove an expired or completed one-off journey plan."""
         self.trip_plan = None
+
+    def set_ev_energy_plan(self, plan: dict[str, Any]) -> None:
+        """Persist the frozen ID.4 planning snapshot and GO-E energy shortfall."""
+        self.ev_energy_plan = dict(plan)
+
+    def clear_ev_energy_plan(self) -> None:
+        """Discard the frozen energy estimate when its trip is no longer active."""
+        self.ev_energy_plan = None
 
     def set_trip_draft(self, draft: dict[str, Any]) -> None:
         """Persist editable dashboard inputs for the next one-off journey."""
@@ -651,6 +662,7 @@ class EnergyHistory:
                     "control_baselines": self.control_baselines,
                     "trip_plan": self.trip_plan,
                     "trip_draft": self.trip_draft,
+                    "ev_energy_plan": self.ev_energy_plan,
                 }
             )
             self._last_save = now
