@@ -246,10 +246,6 @@ class EnergyHistory:
         """Persist editable dashboard inputs for the next one-off journey."""
         self.trip_draft = dict(draft)
 
-    def clear_ev_energy_plan(self) -> None:
-        """Discard the frozen energy estimate when its trip is no longer active."""
-        self.ev_energy_plan = None
-
     def record_grid_sample(self, timestamp: datetime, net_import_power_w: float) -> None:
         """Integrate signed net import (import minus export) over elapsed time."""
         power_w = _valid_signed_power(net_import_power_w)
