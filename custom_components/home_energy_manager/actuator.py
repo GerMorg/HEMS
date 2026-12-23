@@ -1532,12 +1532,9 @@ class HEMSControlAdapter:
             preferred_phases=previous_phases,
             priority_override=trip.get("source") == "manual_trip",
             connected=connected,
-            ev_soc_pct=None,
-            target_soc_pct=None,
             departure_at=departure,
             now=now,
             timezone_name=self.hass.config.time_zone or "UTC",
-            battery_capacity_kwh=0.0,
             required_energy_wh=control_energy_wh,
             projected_quarter_net_import_kw=data.get(
                 "projected_quarter_net_import_kw"
@@ -1928,7 +1925,6 @@ class HEMSControlAdapter:
             "departure_at": (
                 departure.isoformat() if departure is not None else trip.get("departure_at")
             ),
-            "target_soc_pct": None,
             "target_energy_wh": target_energy_wh,
             "trip_key": trip.get("trip_key"),
             "reason": schedule.get("reason") or trip.get("reason"),
