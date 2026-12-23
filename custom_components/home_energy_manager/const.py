@@ -5,6 +5,7 @@ from typing import Any
 from homeassistant.const import Platform
 
 DOMAIN = "home_energy_manager"
+EV_SOC_PLANNING_MAX_AGE_SECONDS = 24 * 60 * 60
 
 # ID.4 cloud telemetry is event-driven and may be delayed for hours. Keep the
 # last valid snapshot for planning, while bounding how long it may be reused.
@@ -226,6 +227,7 @@ DEFAULTS = {
     # the exact ID.4 battery variant is confirmed.
     CONF_EV_ODOMETER_ENTITY: None,
     CONF_EV_PLANNING_SOC_ENTITY: None,
+    CONF_EV_BATTERY_CAPACITY_KWH: 0.0,
     CONF_EV_BATTERY_CAPACITY_KWH: 0.0,
     CONF_GOE_PHASE_MODE_ENTITY: None,
     CONF_EV_CONSUMPTION_KWH_PER_100KM: 20.0,
