@@ -1,35 +1,40 @@
 from datetime import UTC, datetime, timedelta
 
 from custom_components.home_energy_manager.hem_core.control import (
-    battery_discharge_limit_pct,
+    recommend_battery_discharge_limit,
     plan_ev_charge,
     plan_ev_charge_with_phase_control,
 )
 
 
-def test_battery_discharge_limit_respects_reserve_and_protection() -> None:
-    assert battery_discharge_limit_pct(
-        battery_soc_pct=90,
-        reserve_pct=30,
-        protection_soc_pct=15,
-        manual_priority=False,
-    ) == 30
-    assert battery_discharge_limit_pct(
-        battery_soc_pct=90,
-        reserve_pct=30,
-        protection_soc_pct=15,
-        manual_priority=True,
-    ) == 30
+def test_battery_discharge_limit_preserves_energy_during_forecast_deficit() -> None:
+    plan = recommend_battery_discharge_limit(
+        projected_quarter_import_kw=5.0,
+        grid_limit_kw=10.0,
+        safety_margin_pct=10.0,
+        battery_soc_pct=25.0,
+        pv_next_24h_kwh=10.0,
+        load_next_24h_kwh=20.0,
+        protect_soc_pct=30.0,
+        saver_discharge_pct=20.0,
+    )
+    assert plan["status"] == "preserve_battery"
+    assert plan["limit_pct"] == 20
 
 
-def test_battery_discharge_limit_can_release_reserve_for_manual_priority() -> None:
-    assert battery_discharge_limit_pct(
-        battery_soc_pct=90,
-        reserve_pct=30,
-        protection_soc_pct=15,
-        manual_priority=True,
-    ) == 15
-
+def test_battery_discharge_limit_releases_power_for_grid_peak() -> None:
+    plan = recommend_battery_discharge_limit(
+        projected_quarter_import_kw=9.5,
+        grid_limit_kw=10.0,
+        safety_margin_pct=10.0,
+        battery_soc_pct=25.0,
+        pv_next_24h_kwh=10.0,
+        load_next_24h_kwh=20.0,
+        protect_soc_pct=30.0,
+        saver_discharge_pct=20.0,
+    )
+    assert plan["status"] == "peak_support"
+    assert plan["limit_pct"] == 100
 
 def _phase_plan_args(now: datetime, departure_hours: float, **overrides):
     args = {
