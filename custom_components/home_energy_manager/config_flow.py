@@ -39,6 +39,8 @@ from .const import (
     CONF_EV_CONSUMPTION_KWH_PER_100KM,
     CONF_EV_MAX_CHARGING_CURRENT_A,
     CONF_EV_ODOMETER_ENTITY,
+    CONF_EV_PLANNING_SOC_ENTITY,
+    CONF_EV_BATTERY_CAPACITY_KWH,
     CONF_EV_SCHEDULE_LEAD_HOURS,
     CONF_EV_TARGET_SOC_BUFFER_PCT,
     CONF_EXPORT_COMPENSATION,
@@ -157,6 +159,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_BATTERY_RESERVE_SOC: (0, 80, False),
         CONF_BATTERY_ROUND_TRIP_EFFICIENCY: (60, 100, False),
         CONF_BATTERY_WEAR_COST: (0.001, 1, False),
+        CONF_EV_BATTERY_CAPACITY_KWH: (0, 120, False),
         CONF_EV_CONSUMPTION_KWH_PER_100KM: (10, 40, False),
         CONF_EV_TARGET_SOC_BUFFER_PCT: (0, 20, False),
         CONF_EV_MAX_CHARGING_CURRENT_A: (6, 32, True),
@@ -963,6 +966,24 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 ),
                 probatio.Optional(CONF_EV_ODOMETER_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="sensor")
+                ),
+                probatio.Optional(
+                    CONF_EV_PLANNING_SOC_ENTITY,
+                    default=self._options.get(
+                        CONF_EV_PLANNING_SOC_ENTITY,
+                        self._options.get("ev_soc_entity"),
+                    ),
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="sensor")
+                ),
+                probatio.Required(
+                    CONF_EV_BATTERY_CAPACITY_KWH,
+                    default=self._options.get(
+                        CONF_EV_BATTERY_CAPACITY_KWH,
+                        defaults[CONF_EV_BATTERY_CAPACITY_KWH],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=0, max=120, step=0.1, mode="box")
                 ),
                 probatio.Optional(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="switch")
