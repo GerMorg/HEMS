@@ -602,13 +602,27 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 ),
                 "connection_sample_count": mobility.get("connection_sample_count"),
                 "departure_transition_count": mobility.get("departure_transition_count"),
-                "departure_odometer_support_count": mobility.get("departure_odometer_support_count"),
-                "departures_without_odometer_count": mobility.get("departures_without_odometer_count"),
-                "reconnect_transition_count": mobility.get("reconnect_transition_count"),
-                "odometer_update_count": mobility.get("odometer_update_count"),
-                "pending_return_odometer_count": mobility.get("pending_return_odometer_count"),
-                "rejected_trip_distances_count": mobility.get("rejected_trip_distances_count"),
-                "matching_completed_trip_support": mobility.get("matching_completed_trip_support"),
+                "departure_odometer_support_count": mobility.get(
+                    "departure_odometer_support_count"
+                ),
+                "departures_without_odometer_count": mobility.get(
+                    "departures_without_odometer_count"
+                ),
+                "reconnect_transition_count": mobility.get(
+                    "reconnect_transition_count"
+                ),
+                "odometer_update_count": mobility.get(
+                    "odometer_update_count"
+                ),
+                "pending_return_odometer_count": mobility.get(
+                    "pending_return_odometer_count"
+                ),
+                "rejected_trip_distances_count": mobility.get(
+                    "rejected_trip_distances_count"
+                ),
+                "matching_completed_trip_support": mobility.get(
+                    "matching_completed_trip_support"
+                ),
             }
 
         if role:
