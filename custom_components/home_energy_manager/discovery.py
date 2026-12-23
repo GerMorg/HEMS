@@ -111,10 +111,6 @@ def _score(role: str, state: State) -> int:
         return 0
     if role == ROLE_GRID_EXPORT_POWER and re.search(r"(import|bezug)", haystack):
         return 0
-    if role == ROLE_EV_SOC and not re.search(
-        r"(id.?4|volkswagen|vehicle|fahrzeug|vag)", haystack
-    ):
-        return 0
     if role == ROLE_PV_POWER and re.search(
         r"(inverter|wechselrichter).*(ac|output)|(ac|output).*(inverter|wechselrichter)",
         haystack,
