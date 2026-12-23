@@ -1683,8 +1683,8 @@ class HEMSControlAdapter:
                 "mode": "eco",
                 "planning_status": "trip_energy_already_available",
                 "reason": (
-                    "The HEMS-owned EV energy estimate already covers the planned "
-                    "journey. No grid top-up is required."
+                    "The stored planning snapshot shows that the vehicle already has "
+                    "enough energy for this trip. No grid top-up is required."
                 ),
             }
 
@@ -2039,8 +2039,13 @@ class HEMSControlAdapter:
                 available_energy_wh if energy_estimate_ready else None
             ),
             "journey_battery_energy_wh": energy_plan.get("journey_battery_energy_wh"),
-            "energy_estimate_confidence_pct": energy_plan.get("confidence_pct"),
-            "energy_ledger_updated_at": energy_plan.get("updated_at"),
+            "planning_soc_pct": energy_plan.get("planning_soc_pct"),
+            "planning_soc_updated_at": energy_plan.get("planning_soc_updated_at"),
+            "planning_soc_age_seconds": energy_plan.get("planning_soc_age_seconds"),
+            "planning_battery_capacity_kwh": energy_plan.get("battery_capacity_kwh"),
+            "ev_energy_plan_created_at": energy_plan.get("created_at"),
+            "ev_energy_plan_trip_key": energy_plan.get("trip_key"),
+            "ev_energy_plan_source": energy_plan.get("source"),
             "scheduled_current_a": schedule.get("current_a"),
             "charging_phases": schedule.get("phases"),
             "phase_mode": schedule.get("phase_mode"),
