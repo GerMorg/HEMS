@@ -2477,6 +2477,7 @@ class HEMSControlAdapter:
             "created_at": datetime.now(UTC).isoformat(),
         }
         self.history.set_trip_plan(plan)
+        self.history.clear_ev_energy_plan()
         await self.history.async_save(force=True)
         await self.coordinator.async_request_refresh()
         return plan
@@ -2484,6 +2485,7 @@ class HEMSControlAdapter:
     async def async_clear_trip(self) -> None:
         """Remove a pending manual trip plan."""
         self.history.clear_trip_plan()
+        self.history.clear_ev_energy_plan()
         await self.history.async_save(force=True)
         await self.coordinator.async_request_refresh()
 
