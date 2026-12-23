@@ -2120,7 +2120,8 @@ def test_manual_trip_target_is_distance_energy_and_ignores_legacy_soc() -> None:
 
     asyncio.run(exercise())
 
-def test_legacy_manual_trip_target_is_calculated_and_persisted_once() -> None:
+
+def test_manual_trip_energy_uses_configured_consumption_without_battery_capacity() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
         plan = {
@@ -2136,23 +2137,22 @@ def test_legacy_manual_trip_target_is_calculated_and_persisted_once() -> None:
             SimpleNamespace(),
             SimpleNamespace(
                 options={
-                    "ev_battery_capacity_kwh": 77.0,
                     "ev_consumption_kwh_per_100km": 20.0,
+                    "ev_charging_efficiency_pct": 90.0,
                     "ev_target_soc_buffer_pct": 5.0,
                 },
                 history=history,
             ),
         )
 
-        first = await adapter._departure_target(now, 50.0)
-        second = await adapter._departure_target(now + timedelta(minutes=10), 55.0)
+        result = await adapter._departure_target(now)
 
-        assert first["target_soc_pct"] == second["target_soc_pct"]
-        assert history.trip_plan["target_soc_pct"] == first["target_soc_pct"]
-        history.async_save.assert_awaited_once()
+        assert result["required_energy_wh"] == 23_334
+        assert result["source"] == "manual_trip"
+        assert "target_soc_pct" not in result
+        history.async_save.assert_not_awaited()
 
     asyncio.run(exercise())
-
 
 def test_ev_control_summary_distinguishes_supervised_default_and_blocked_fallback() -> None:
     assert _ev_control_summary(
