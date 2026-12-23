@@ -174,7 +174,6 @@
         "data": {
           "ev_connected_entity": "go-e: Vehicle connected",
           "ev_planning_soc_entity": "ID.4: SoC (planning only, never live control)",
-          "ev_battery_capacity_kwh": "ID.4 usable battery capacity (kWh)",
           "goe_pv_surplus_switch_entity": "go-e: PV surplus charging (fup)",
           "goe_charge_pause_switch_entity": "go-e: Allow charge pause (acp)",
           "goe_logic_mode_entity": "go-e: Logic mode (lmo)",
@@ -203,7 +202,6 @@
           "goe_current_limit_entity": "Maps go-e amp. HEMS reads the current number entity's live minimum, maximum and step. The APIv2 integration reflects mca (minimum) and ama (maximum); HEMS also requires the 16 A adapter sensor (adi) on the same go-e device and caps at 16 A when it reports an active adapter. The HEMS maximum-current setting is an additional cap. Requested current is rounded down to a supported step and never above verified grid headroom. If the adi sensor is missing or unavailable, scheduled grid charging is blocked.",
           "fronius_discharge_limit_entity": "Maps only “Battery discharge power limit”. HEMS reduces normal discharge when the PV outlook is weak and the battery is below its protection target. It releases discharge for an imminent grid peak or planned battery-to-EV energy shift. The AC power limit is explicitly unsuitable.",
           "fronius_discharge_limit_switch_entity": "Maps “Battery discharge power limiting”. HEMS stores the original value and state and restores both when control is disabled or the integration unloads. The official Fronius 15-minute heartbeat and automatic fallback must be enabled.",
-          "ev_battery_capacity_kwh": "Usable battery capacity of the exact ID.4 variant, not gross capacity. With 0 or an unconfirmed value, automatic grid top-up remains blocked.",
           "ev_planning_soc_entity": "ID.4 SoC entity used only once to calculate the initial energy shortfall for a new trip. The stored shortfall is frozen for the charging session; subsequent SoC updates are ignored.",
           "ev_consumption_kwh_per_100km": "Starting consumption assumption for converting learned or manually planned distance into battery energy. Journey distance is learned from odometer changes.",
           "ev_target_soc_buffer_pct": "Additional energy buffer above the AC energy requirement calculated from journey distance and configured consumption.",
@@ -211,7 +209,6 @@
           "ev_charging_phases": "Fallback phase assumption for power calculations when no go-e phase selection (psm) entity is mapped. With psm mapped, HEMS chooses phases for scheduled grid charging and leaves native automatic phase control active in PV ECO. Without psm, this fixed phase count is retained.",
           "ev_schedule_lead_hours": "Base planning lead time. HEMS starts earlier when the calculated AC energy requirement and currently safe charging current need more time. The calculation is repeated as grid headroom changes.",
           "ev_charging_efficiency_pct": "Converts required battery energy into the AC energy measured by go-e Automatic Stop. 90% is a starting assumption, not a measured value.",
-          "ev_solar_overflow_enabled": "When the conservative PV forecast predicts that the battery will fill and export would follow, HEMS can use some existing battery energy to charge a connected EV beforehand. It plans only above the configured battery protection reserve and never forces grid charging. Validate the behavior against live battery flow and grid import.",
           "battery_protect_soc_pct": "When the conservative PV outlook is below expected household demand, HEMS reduces normal battery discharge below this SoC target. Native minimum reserve and backup reserve remain untouched.",
           "battery_saver_discharge_pct": "Maximum normal discharge power during expected energy scarcity. The cap is released when a grid peak is imminent and measurements are valid.",
           "goe_phase_mode_entity": "Map the go-e APIv2 psm select entity (options 0=automatic, 1=single phase, 2=three phase). In PV ECO mode HEMS selects automatic so the wallbox follows its native ECO thresholds. For scheduled grid/overnight charging HEMS prefers single phase when the departure target is feasible; otherwise it selects three phases when verified live grid headroom allows it. Without a mapping the existing fixed phase assumption remains in use. Validate actual switching on the installed charger."
