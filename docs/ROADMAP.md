@@ -1,6 +1,6 @@
 # HEMS development roadmap
 
-**Current baseline: v0.9.1.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.9.2.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 ## Model lifecycle and activation
 
@@ -16,6 +16,14 @@
 | EV trip planner | Always calculates planning information when a plan or mobility evidence exists | Vehicle planning SoC is a snapshot only; it is never live charging feedback |
 
 The `HEMS model runtime` diagnostic sensor is the single overview of enabled state, runtime status, current action, source, confidence and blocking reason. A model marked enabled is not necessarily ready: `warming_up`, `stale`, `unavailable`, `waiting_*` and `baseline_recovery_blocked` remain meaningful states and must not be presented as successful operation.
+
+## Delivered in v0.9.2 — event-based mobility evidence
+
+- Capture GO-E connected/disconnected transitions and genuine odometer updates on each 15-second coordinator cycle, independently of five-minute energy-learning samples.
+- Persist mobility evidence in a dedicated store immediately when evidence changes; migrate observations from the previous raw-history format.
+- Recalculate mobility learning immediately after connection or odometer events.
+- Keep mobility events separate from household-load profiles so they cannot bias load forecasts.
+- Keep ID.4 SoC planning-only; it is not used by the mobility learner or live charging feedback.
 
 ## Delivered in v0.9.1 — full dispatch schedule integrity
 
@@ -86,10 +94,8 @@ The `HEMS model runtime` diagnostic sensor is the single overview of enabled sta
 - Backtest against measured household/PV history with chronological train/test splits.
 
 ### v0.11 — Mobility learner and vehicle-energy model
-- Complete end-to-end trip lifecycle validation (unplug → drive → reconnect → next valid planning SoC).
-- Validate completed-trip labels and odometer deltas; reject ambiguous transitions and expose why.
 - Learn consumption per kilometre by season/temperature and trip class only after sufficient evidence.
-- Predict recurring departures without overriding manual plans; keep manual plans authoritative.
+- Improve trip-class prediction without overriding manual plans; keep manual plans authoritative.
 
 ### v0.12 — Controlled hardware rollout
 - Validate Fronius sign conventions, WChaMax scaling, paired limit switching, auto-revert and baseline restoration on the actual GEN24/Reserva firmware.
