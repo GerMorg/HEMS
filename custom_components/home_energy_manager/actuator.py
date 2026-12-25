@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
-from math import ceil, floor, isfinite
+from math import isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -58,7 +58,10 @@ from .hem_core.control import (
     plan_ev_charge_with_phase_control,
     recommend_battery_discharge_limit,
 )
-from .hem_core.global_optimizer import recommend_global_dispatch
+from .hem_core.global_optimizer import (
+    fronius_limit_percentage,
+    recommend_global_dispatch,
+)
 from .hem_core.mobility import (
     infer_next_trip_plan,
     required_ev_charge_shortfall_ac_wh,
@@ -1252,28 +1255,27 @@ class HEMSControlAdapter:
                     "reason": readiness_reason,
                 }
         if action in {"force_pv_charge", "force_discharge"}:
-            reference_kw = float(reference_power_w) / 1000.0
-            if action == "force_pv_charge":
-                max_allowed_pct = floor(
-                    min(100.0, float(self._option(
-                        CONF_BATTERY_MAX_CHARGE,
-                        DEFAULTS[CONF_BATTERY_MAX_CHARGE],
-                    )) / reference_kw * 100.0)
+            maximum_power_kw = float(
+                self._option(
+                    CONF_BATTERY_MAX_CHARGE
+                    if action == "force_pv_charge"
+                    else CONF_BATTERY_MAX_DISCHARGE,
+                    DEFAULTS[
+                        CONF_BATTERY_MAX_CHARGE
+                        if action == "force_pv_charge"
+                        else CONF_BATTERY_MAX_DISCHARGE
+                    ],
                 )
-                requested_pct = floor(
-                    float(decision["requested_power_kw"]) / reference_kw * 100.0
-                )
-            else:
-                max_allowed_pct = floor(
-                    min(100.0, float(self._option(
-                        CONF_BATTERY_MAX_DISCHARGE,
-                        DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
-                    )) / reference_kw * 100.0)
-                )
-                requested_pct = ceil(
-                    float(decision["requested_power_kw"]) / reference_kw * 100.0
-                )
-            requested_pct = min(max_allowed_pct, requested_pct)
+            )
+            scaled_limit = fronius_limit_percentage(
+                float(decision["requested_power_kw"]),
+                float(reference_power_w),
+                maximum_power_kw,
+                round_up=action == "force_discharge",
+            )
+            requested_pct, max_allowed_pct = (
+                scaled_limit if scaled_limit is not None else (0, 0)
+            )
             if max_allowed_pct < 1 or requested_pct < 1:
                 if action == "force_pv_charge":
                     decision = {
