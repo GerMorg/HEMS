@@ -93,8 +93,9 @@ The coordinated control follows four priorities:
    demand can still be supplied from the Reserva while extra EV charging is
    covered by the grid and the go-e can pause ECO. The live controller subtracts fresh GO-E charging power directly from the
    current total house load when the EV is connected. The
-   **Subtract wallbox power from household base load** option still controls
-   long-term learning only. If GO-E power is missing or stale, the live battery
+   **Subtract wallbox power from household base load** option prepares the
+   learned base-load forecast for PV-priority decisions; it does not control
+   the live load subtraction. If GO-E power is missing or stale, the live battery
    discharge cap fails closed to 0 kW. When conservative PV P10 minus household-load P90
    indicates surplus over the next two hours and no EV shortfall is planned,
    HEMS can force a **PV-only** battery charge. The charger then receives only
