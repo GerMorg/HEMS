@@ -3002,3 +3002,4 @@ class HEMSControlAdapter:
         if not restore["failures"]:
             self._goe_applied_mode = None
             self._goe_baseline_restore_pending = False
+            self._global_dispatch_action = None
