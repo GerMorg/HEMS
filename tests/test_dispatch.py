@@ -353,3 +353,63 @@ def test_dispatch_accepts_zero_and_full_uncertainty_weights() -> None:
     assert stress["status"] == "ready"
     assert central["forecast_uncertainty_weight_pct"] == 0.0
     assert stress["forecast_uncertainty_weight_pct"] == 100.0
+
+
+
+def test_grid_charge_guard_respects_point_and_stress_import_targets() -> None:
+    from custom_components.home_energy_manager.hem_core.dispatch import (
+        _grid_charge_fits_target,
+    )
+
+    assert _grid_charge_fits_target(2.0, 2.1, 9.0) is True
+    assert _grid_charge_fits_target(2.30, 2.0, 9.0) is False
+    assert _grid_charge_fits_target(2.0, 2.30, 9.0) is False
+    assert _grid_charge_fits_target(2.30, 2.30, None) is True
+
+
+def test_dispatch_reports_conservative_grid_target_and_peak_coverage() -> None:
+    loads, pv = _profiles()
+    result = optimize_battery_dispatch(
+        loads,
+        pv,
+        battery_soc_pct=50,
+        battery_soc_age_seconds=60,
+        load_data_age_seconds=300,
+        pv_forecast_age_seconds=300,
+        battery_capacity_kwh=4,
+        max_charge_kw=4,
+        max_discharge_kw=4,
+        reserve_soc_pct=20,
+        round_trip_efficiency_pct=90,
+        import_price_eur_kwh=0.30,
+        export_price_eur_kwh=0.08,
+        variable_grid_fee_eur_kwh=0.04,
+        battery_wear_cost_eur_kwh=0.05,
+        grid_import_target_kw=9.0,
+    )
+    assert result["status"] == "ready"
+    assert result["grid_import_target_kw"] == 9.0
+    assert result["grid_limit_status"] == "within_target"
+    assert result["grid_limit_exceedance_slots"] == 0
+    assert result["stress_grid_limit_exceedance_slots"] == 0
+
+
+def test_dispatch_rejects_invalid_grid_import_target() -> None:
+    loads, pv = _profiles()
+    result = optimize_battery_dispatch(
+        loads,
+        pv,
+        battery_soc_pct=50,
+        battery_soc_age_seconds=60,
+        load_data_age_seconds=300,
+        pv_forecast_age_seconds=300,
+        battery_capacity_kwh=4,
+        max_charge_kw=4,
+        max_discharge_kw=4,
+        reserve_soc_pct=20,
+        round_trip_efficiency_pct=90,
+        import_price_eur_kwh=0.30,
+        export_price_eur_kwh=0.08,
+        grid_import_target_kw=0.0,
+    )
+    assert result["status"] == "invalid_grid_import_target"

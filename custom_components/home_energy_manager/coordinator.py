@@ -1338,6 +1338,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 battery_wear_cost_eur_kwh=self.options.get(
                     CONF_BATTERY_WEAR_COST, DEFAULTS[CONF_BATTERY_WEAR_COST]
                 ),
+                grid_import_target_kw=grid_limit * (1.0 - margin / 100.0),
             )
             try:
                 dispatch_result = await self.hass.async_add_executor_job(dispatch_job)

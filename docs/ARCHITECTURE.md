@@ -15,6 +15,19 @@ The `HEMS model runtime` diagnostic sensor reports each model's effective state 
 - **Platforms** publish the lean measurement/status sensors, one operating-mode selector and a safe rediscovery button. HEMSControlAdapter is a separate opt-in actuator layer; it creates no additional sensor entities.
 
 
+## v0.9.0 alpha forecast grid-import guard
+
+The economic DP planner receives the already configured grid limit after the
+HEMS safety margin. A battery-charge transition is accepted only when both the
+point forecast and the conservative P90-load/P10-PV scenario remain within
+that 15-minute import target. The schedule reports the target and point/stress
+exceedance counts.
+
+This is deliberately a charge-only forecast guard. It does not force battery
+discharge based on uncertain forecasts. Live peak support remains driven by
+the measured 15-minute import projection and the existing SoC reserve
+protections. No new configuration, entity mapping or sensor is introduced.
+
 ## v0.8.5 quarter-hour economic dispatch
 
 The DP planner publishes all 96 quarter-hour battery targets as well as the
