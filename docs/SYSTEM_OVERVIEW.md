@@ -1,9 +1,13 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.8.4  
+**Version:** 0.8.5  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.8.5 – Viertelstunden-genauer Dispatch
+
+Der Economic Dispatch veröffentlicht jetzt zusätzlich zu seiner 24-Stunden-Stundenübersicht alle 96 Viertelstunden-Sollwerte. Der Global Optimizer verwendet für die aktuelle Fronius-Entscheidung ausschließlich den ersten zeitlich passenden 15-Minuten-Wert. Ein Stundenmittel darf keine frühere oder spätere Ladeentscheidung auslösen. Fehlende, alte oder zeitlich nicht passende Viertelstundenpläne werden nicht als gültige Steuergrundlage akzeptiert.
 
 ## 0.8.4 – Gesamtlast für PV-Überschuss
 

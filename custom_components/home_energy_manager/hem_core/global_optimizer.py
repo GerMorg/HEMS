@@ -333,14 +333,18 @@ def recommend_global_dispatch(
     elif not isinstance(dispatch_plan, dict) or dispatch_plan.get("status") != "ready":
         optimizer_schedule_status = "not_ready"
     else:
-        hourly = dispatch_plan.get("hourly_schedule")
-        if not isinstance(hourly, list) or not hourly or not isinstance(hourly[0], dict):
+        quarter_hour = dispatch_plan.get("quarter_hour_schedule")
+        if (
+            not isinstance(quarter_hour, list)
+            or len(quarter_hour) != 96
+            or not isinstance(quarter_hour[0], dict)
+        ):
             optimizer_schedule_status = "schedule_unavailable"
         elif pv_low is None or load_high is None:
             optimizer_schedule_status = "forecast_unavailable"
         else:
-            first_hour = hourly[0]
-            schedule_timestamp = _forecast_timestamp(first_hour.get("datetime"))
+            first_slot = quarter_hour[0]
+            schedule_timestamp = _forecast_timestamp(first_slot.get("datetime"))
             forecast_timestamp = pv_low[0][0]
             if schedule_timestamp is None:
                 optimizer_schedule_status = "invalid_schedule_timestamp"
@@ -350,7 +354,7 @@ def recommend_global_dispatch(
             ):
                 optimizer_schedule_status = "timestamp_mismatch"
             else:
-                scheduled_charge_w = _finite(first_hour.get("battery_charge_power_w"))
+                scheduled_charge_w = _finite(first_slot.get("battery_charge_power_w"))
                 if scheduled_charge_w is None or not 0 <= scheduled_charge_w <= 50_000:
                     optimizer_schedule_status = "invalid_charge_power"
                 else:

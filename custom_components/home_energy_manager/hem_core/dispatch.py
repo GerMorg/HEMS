@@ -778,6 +778,7 @@ def optimize_battery_dispatch(
         ),
         "peak_grid_import_kw": round(peak_import_kw, 3),
         "hourly_schedule": hourly,
+        "quarter_hour_schedule": slot_results,
         "price_assumptions": {
             "all_in_import_price_eur_kwh": round(import_price, 4),
             "variable_grid_fee_eur_kwh": round(grid_fee, 4),
