@@ -1232,13 +1232,23 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             else None
         )
         mode = self.options.get(CONF_MODE, DEFAULTS[CONF_MODE])
-        if not self.options.get(
+        planning_enabled = self.options.get(
             CONF_SHADOW_ECONOMICS_ENABLED,
             DEFAULTS[CONF_SHADOW_ECONOMICS_ENABLED],
-        ):
+        ) or (
+            mode == MODE_ACTIVE
+            and self.options.get(
+                CONF_GLOBAL_OPTIMIZER_ENABLED,
+                DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],
+            )
+        )
+        if not planning_enabled:
             self._shadow_dispatch_plan = {
                 "status": "disabled",
-                "reason": "Enable 24-hour Shadow economics in the HEMS options.",
+                "reason": (
+                    "Enable the Shadow economic schedule or the Active global optimizer "
+                    "in the HEMS options."
+                ),
             }
         elif mode not in {MODE_SHADOW, MODE_ACTIVE}:
             self._shadow_dispatch_plan = {
@@ -1625,6 +1635,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "completed_quarter_hours": len(self.history.intervals),
             "grid_limit_kw": grid_limit,
             "safety_margin_pct": margin,
+            "global_optimizer_enabled": bool(self.options.get(CONF_GLOBAL_OPTIMIZER_ENABLED, False)),
             "mode": mode,
             "shadow_recommendation": recommendation,
             "last_action": recommendation.get("action"),
