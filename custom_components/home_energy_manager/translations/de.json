@@ -321,6 +321,11 @@
       "clear_id4_trip": {
         "name": "ID.4-Fahrtplan löschen"
       }
+    },
+    "sensor": {
+      "model_runtime_status": {
+        "name": "HEMS-Modelllaufzeit"
+      }
     }
   }
 }
