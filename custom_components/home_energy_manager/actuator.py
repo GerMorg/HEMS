@@ -950,8 +950,10 @@ class HEMSControlAdapter:
         )
         self._global_dispatch_action = None
 
-    def _fronius_global_entities_ready(self) -> tuple[bool, str | None]:
-        """Validate all Fronius controls required for bidirectional dispatch."""
+    def _fronius_global_entities_ready(
+        self, now: datetime
+    ) -> tuple[bool, str | None, float | None]:
+        """Validate Fronius controls and read the Modbus battery power reference."""
         entity_ids = (
             self._option(CONF_FRONIUS_CHARGE_LIMIT_ENTITY),
             self._option(CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY),
@@ -963,7 +965,7 @@ class HEMSControlAdapter:
             return False, (
                 "Map Fronius battery charge limit, charge-limit switch, discharge limit, "
                 "discharge-limit switch and grid-charging status before enabling global dispatch."
-            )
+            ), None
         registry = er.async_get(self.hass)
         entries = [registry.async_get(entity_id) for entity_id in entity_ids]
         if any(
@@ -976,7 +978,7 @@ class HEMSControlAdapter:
             return False, (
                 "All mapped battery controls must be native Fronius entities with a device "
                 "and config entry; template helpers are not accepted as actuators."
-            )
+            ), None
         reference = entries[0]
         if any(
             entry.device_id != reference.device_id
@@ -985,7 +987,7 @@ class HEMSControlAdapter:
         ):
             return False, (
                 "Mapped Fronius battery controls do not all belong to the same inverter."
-            )
+            ), None
         config_entry = self.hass.config_entries.async_get_entry(
             reference.config_entry_id
         )
@@ -996,8 +998,57 @@ class HEMSControlAdapter:
         ):
             return False, (
                 "Fronius automatic power-limit fallback must be enabled before global dispatch."
-            )
-        return True, None
+            ), None
+
+        # Fronius uses WChaMax (battery_power_limit_reference) as the base
+        # for BOTH signed charge/discharge percentage setpoints. Never assume
+        # the configured kW limit equals this Modbus percentage reference.
+        reference_entity = next(
+            (
+                entry.entity_id
+                for entry in er.async_entries_for_device(registry, reference.device_id)
+                if entry.platform == "fronius"
+                and entry.domain == "sensor"
+                and entry.unique_id.endswith(
+                    "-modbus-battery_power_limit_reference"
+                )
+            ),
+            None,
+        )
+        state = self.hass.states.get(reference_entity) if reference_entity else None
+        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            return False, (
+                "Enable the native Fronius sensor 'Battery power limit reference' "
+                "(Modbus WChaMax); it is required to scale signed power limits safely."
+            ), None
+        stamp = (
+            getattr(state, "last_reported", None)
+            or state.last_updated
+            or state.last_changed
+        )
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
+        age = max(0.0, (now - stamp).total_seconds())
+        if age > 900:
+            return False, (
+                "Fronius Battery power limit reference is stale; forced dispatch is blocked."
+            ), None
+        try:
+            reference_w = float(state.state)
+        except (TypeError, ValueError, OverflowError):
+            return False, "Fronius Battery power limit reference is not numeric.", None
+        unit = (state.attributes.get("unit_of_measurement") or "W").lower()
+        if unit == "kw":
+            reference_w *= 1000
+        elif unit not in {"w", "watt", "watts"}:
+            return False, (
+                f"Unsupported Fronius Battery power limit reference unit: {unit}."
+            ), None
+        if not isfinite(reference_w) or not 100 <= reference_w <= 100_000:
+            return False, (
+                "Fronius Battery power limit reference is outside its valid range."
+            ), None
+        return True, None, reference_w
 
     async def _apply_global_battery_dispatch(
         self,
@@ -1155,13 +1206,69 @@ class HEMSControlAdapter:
                 }
                 action = "protect_battery"
 
-        global_entities_ready, readiness_reason = self._fronius_global_entities_ready()
+        global_entities_ready, readiness_reason, reference_power_w = (
+            self._fronius_global_entities_ready(now)
+        )
         if action in {"force_pv_charge", "force_discharge"} and not global_entities_ready:
             return {
                 **decision,
                 "status": "not_ready",
                 "reason": readiness_reason,
             }
+        if action in {"force_pv_charge", "force_discharge"}:
+            reference_kw = float(reference_power_w) / 1000.0
+            if action == "force_pv_charge":
+                max_allowed_pct = floor(
+                    min(100.0, float(self._option(
+                        CONF_BATTERY_MAX_CHARGE,
+                        DEFAULTS[CONF_BATTERY_MAX_CHARGE],
+                    )) / reference_kw * 100.0)
+                )
+                requested_pct = floor(
+                    float(decision["requested_power_kw"]) / reference_kw * 100.0
+                )
+            else:
+                max_allowed_pct = floor(
+                    min(100.0, float(self._option(
+                        CONF_BATTERY_MAX_DISCHARGE,
+                        DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+                    )) / reference_kw * 100.0)
+                )
+                requested_pct = ceil(
+                    float(decision["requested_power_kw"]) / reference_kw * 100.0
+                )
+            requested_pct = min(max_allowed_pct, requested_pct)
+            if max_allowed_pct < 1 or requested_pct < 1:
+                if action == "force_pv_charge":
+                    decision = {
+                        **decision,
+                        "status": "below_fronius_resolution",
+                        "action": "protect_battery",
+                        "limit_pct": 0,
+                        "reason": (
+                            "The forecast surplus is below the smallest safe Fronius "
+                            "charge setpoint. Protect the Reserva without forcing charge."
+                        ),
+                    }
+                    action = "protect_battery"
+                else:
+                    return {
+                        **decision,
+                        "status": "below_fronius_resolution",
+                        "action": "native_self_consumption",
+                        "reason": (
+                            "The projected grid-support request is below the Fronius "
+                            "setpoint resolution; no forced discharge is issued."
+                        ),
+                    }
+            else:
+                decision = {
+                    **decision,
+                    "fronius_reference_power_w": round(float(reference_power_w), 1),
+                    "fronius_limit_pct": requested_pct,
+                    "fronius_maximum_pct": max_allowed_pct,
+                    "limit_pct": -requested_pct,
+                }
 
         roles = {
             "fronius_charge_limit",
@@ -1223,17 +1330,19 @@ class HEMSControlAdapter:
                     "reason": "Could not capture every native Fronius charge/discharge baseline.",
                 }
             if action == "force_pv_charge":
-                # Fronius accepts the opposite-direction minimum only when the
-                # counterpart limit is at least the absolute forced value.
+                # WChaMax is the common percentage base. Respect the configured
+                # battery charge cap while forcing only the forecast surplus.
                 writes = (
-                    (charge_number, 100),
+                    (charge_number, decision["fronius_maximum_pct"]),
                     (charge_switch, True),
                     (discharge_number, decision["limit_pct"]),
                     (discharge_switch, True),
                 )
             else:
+                # The positive discharge limit caps the maximum permitted rate;
+                # the negative charge limit forces only the required minimum.
                 writes = (
-                    (discharge_number, 100),
+                    (discharge_number, decision["fronius_maximum_pct"]),
                     (discharge_switch, True),
                     (charge_number, decision["limit_pct"]),
                     (charge_switch, True),
