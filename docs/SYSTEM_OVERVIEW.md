@@ -312,3 +312,40 @@ Vor produktiver Active-Nutzung muss die konkrete Anlage praktisch geprüft werde
 ## 13. Relevante Quellmodule
 
 `coordinator.py` · `history.py` · `actuator.py` · `sensor.py` · `hem_core/mobility.py` · `hem_core/learning.py` · `hem_core/control.py` · `hem_core/dispatch.py` · `hem_core/solar.py` · `hem_core/forecast_metrics.py` · `hem_core/calendar_features.py`
+
+## v0.7.0 – coordinated Reserva / EV dispatch
+
+The Global optimizer is opt-in and requires **Active** mode. It is not the
+same control as the read-only 24-hour Shadow schedule.
+
+```mermaid
+flowchart TD
+    A[PV P10 forecast] --> E[Global dispatch decision]
+    B[Household load P90] --> E
+    C[Quarter-hour grid projection] --> E
+    D[Reserva SoC and battery power] --> E
+    F[HEMS-owned EV trip shortfall] --> E
+    G[24-hour DP schedule] --> E
+    E --> H{Priority decision}
+    H -->|Urgent manual trip| I[EV departure priority]
+    H -->|Grid peak and SoC above target| J[Forced discharge]
+    H -->|EV connected, SoC below target| K[Protect Reserva / PV-first]
+    H -->|No intervention| L[Native Fronius self-consumption]
+    K --> M[GO-E ECO sees real surplus only]
+```
+
+Priority details:
+- EV trip energy comes from the persisted HEMS plan. The ID.4 cloud SoC is not
+  sampled as live charging feedback.
+- Below the configured soft target (default 55%), HEMS blocks battery discharge
+  while the EV is connected. If the car has no stored energy shortfall and a
+  conservative two-hour PV surplus is forecast, HEMS requests PV-only Reserva
+  charging before GO-E ECO can use the surplus.
+- Forced PV charging requires the Fronius grid-charging status entity to report
+  OFF. HEMS never changes the grid-charging switch.
+- A projected 15-minute import above the safety threshold can force discharge,
+  but only with fresh battery power telemetry and SoC above target + 2%.
+- The Fronius native minimum and backup reserves are not changed. Every HEMS
+  setpoint is captured and restored; Fronius automatic power-limit fallback
+  remains mandatory.
+
