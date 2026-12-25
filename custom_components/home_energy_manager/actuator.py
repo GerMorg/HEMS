@@ -1437,7 +1437,7 @@ class HEMSControlAdapter:
             and ev_control.get("status") == "default_charge"
         )
         battery_soc = data.get("battery_soc_pct")
-        if manual_trip_priority:
+        if manual_trip_priority and self._global_dispatch_action is not None:
             # Remove any previous forced charge/discharge direction before
             # releasing the battery for an explicitly urgent manual trip.
             await self._release_fronius_control()
