@@ -1,9 +1,28 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.7.2  
+**Version:** 0.8.0  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.8.0 – Einheitliche Modell-Runtime
+
+Die Runtime-Diagnose ist unter **HEMS model runtime** zusammengefasst. Sie unterscheidet die automatische Verfügbarkeit der Basismodelle von den expliziten Freigaben für Economic Dispatch und Global Optimizer. Ein aktiviertes Modell ist nicht automatisch betriebsbereit: Datenalter, Quellenverfügbarkeit, Lernhistorie und Hardware-Interlocks bestimmen den tatsächlichen Status.
+
+| Modell | Aktivierung | Voraussetzung für verwertbare Ergebnisse |
+|---|---|---|
+| PV-Prognose | Automatisch | Anlagengeometrie, Standort und Wetterdaten |
+| PV-Verifikation | Automatisch | Gemessene PV-Leistung und zeitlich zuordenbare Prognosen |
+| Haushaltslastlernen | Automatisch | Gültige, zeitgestempelte Lastprofile; Konfidenz wächst mit der Historie |
+| Kalenderfeatures | Automatisch | HA-Zeitzone, Bundesland; optional HA-Kalender |
+| Mobilitätslernen | Bei GO-E-Verbindungs- oder Kilometerstandsquelle | Echte Verbindungsübergänge und neue, plausible Kilometerstände |
+| Netzspitzenabschätzung | Automatisch | Ausreichend lückenlose 15-Minuten-Netzmessungen |
+| Economic Dispatch | Shadow-Economics oder Active + Global Optimizer | Frischer Batterie-SoC, Last- und PV-Prognose mit ausreichender Lastkonfidenz |
+| Global Optimizer | Explizit aktiviert, nur Active darf schreiben | Frische Telemetrie, vollständige Fronius-Zuordnung, Watchdog, Baselines und Readback |
+| EV-Fahrtplanung | Automatisch bei Fahrtplan / Mobilitätsevidenz | Gültige Fahrtdaten; ID.4-SoC nur als einmaliger Planungs-Snapshot |
+
+Die Diagnose zeigt pro Modell Aktivierung, Laufzeitstatus, Ergebnis-/Evidenzwerte und Blockierungsgrund. Monitor und Shadow bleiben schreibfrei. Die ID.4-Cloud-Telemetrie wird nicht zur laufenden EV-Regelung verwendet; diese stützt sich auf GO-E-Rückmeldungen und HEMS-eigene Messwerte.
+
 
 ## 1. Gesamtarchitektur
 
