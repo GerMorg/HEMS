@@ -63,9 +63,79 @@ from custom_components.home_energy_manager.sensor import (
     _active_sensor_descriptions,
     _cleanup_unneeded_sensor_entities,
     _ev_control_summary,
+    _model_runtime_status,
 )
 
 INTEGRATION = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
+
+
+def test_model_runtime_status_exposes_activation_and_dependency_gates() -> None:
+    coordinator = SimpleNamespace(
+        data={
+            "mode": "active",
+            "pv_forecast_status": "ready",
+            "pv_forecast_source": "GeoSphere",
+            "pv_forecast_verified_count": 8,
+            "pv_forecast_verification_metrics": [{"source": "GeoSphere"}],
+            "learning_status": "established",
+            "learning_confidence_pct": 82.0,
+            "learning_support_days": 24,
+            "learning_history_intervals": 1200,
+            "learning_calendar_status": "ready",
+            "mobility_learning": {
+                "status": "learning",
+                "completed_trip_support": 2,
+                "minimum_support": 3,
+                "reason": "Need one more completed trip.",
+            },
+            "shadow_energy_plan_status": "ready",
+            "shadow_energy_plan_reason": None,
+            "control_status": {
+                "ev": {
+                    "planning_status": "trip_energy_already_available",
+                    "source": "manual_trip",
+                    "uses_vehicle_soc_for_live_control": False,
+                },
+                "fronius": {
+                    "status": "active",
+                    "action": "protect_battery",
+                    "reason": "Low Reserva SoC.",
+                },
+            },
+        },
+        options={
+            "mode": "active",
+            "shadow_economics_enabled": False,
+            "global_optimizer_enabled": True,
+        },
+    )
+    status = _model_runtime_status(coordinator)
+    models = status["models"]
+    assert status["operating_mode"] == "active"
+    assert models["pv_forecast"]["status"] == "running"
+    assert models["pv_forecast_verification"]["status"] == "scoring"
+    assert models["household_load_learning"]["status"] == "ready"
+    assert models["mobility_learning"]["completed_trip_support"] == 2
+    assert models["economic_dispatch"]["enabled"] is True
+    assert models["economic_dispatch"]["status"] == "ready"
+    assert models["global_optimizer"]["status"] == "active"
+    assert models["ev_charge_planner"]["uses_vehicle_soc_for_live_control"] is False
+
+
+def test_model_runtime_status_marks_optional_models_disabled_in_monitor() -> None:
+    coordinator = SimpleNamespace(
+        data={"mode": "monitor", "control_status": {}},
+        options={
+            "mode": "monitor",
+            "shadow_economics_enabled": False,
+            "global_optimizer_enabled": False,
+        },
+    )
+    models = _model_runtime_status(coordinator)["models"]
+    assert models["economic_dispatch"]["status"] == "disabled"
+    assert models["global_optimizer"]["status"] == "disabled"
+    assert models["pv_forecast"]["enabled"] is True
+    assert models["household_load_learning"]["enabled"] is True
 
 
 def test_all_home_assistant_modules_import() -> None:
