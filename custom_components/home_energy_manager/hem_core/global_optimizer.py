@@ -7,7 +7,7 @@ before any write is made.
 
 from __future__ import annotations
 
-from math import ceil, isfinite
+from math import ceil, floor, isfinite
 from typing import Any
 
 MAX_SOC_AGE_SECONDS = 15 * 60
