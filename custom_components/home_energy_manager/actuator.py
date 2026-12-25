@@ -1104,7 +1104,7 @@ class HEMSControlAdapter:
             pv_profile=data.get("pv_forecast_profile_24h", []),
             load_profile=data.get("learning_total_load_profile_24h", []),
             dispatch_plan=optimizer_plan if optimizer_plan_ready else None,
-            projected_quarter_net_import_kw=data.get("projected_quarter_net_import_kw"),
+            projected_quarter_import_kw=data.get("projected_quarter_import_kw"),
             quarter_import_status=data.get("quarter_import_status"),
             grid_limit_kw=float(
                 self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
