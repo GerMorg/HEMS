@@ -2225,6 +2225,53 @@ def _global_dispatch_adapter(now: datetime):
     return adapter
 
 
+def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_support() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        adapter = _global_dispatch_adapter(now)
+        captured = {}
+
+        def decide(**kwargs):
+            captured.update(kwargs)
+            return {
+                "status": "ev_priority",
+                "action": "native_ev_priority",
+                "reason": "Manual trip energy takes priority.",
+            }
+
+        data = {
+            "sensor_age_seconds": {
+                "battery_soc": 30,
+                "battery_power": 10,
+            },
+            "battery_soc_pct": 80.0,
+            "battery_power_w": 0.0,
+            "load_forecast_sample_age_seconds": 60,
+            "pv_forecast_age_seconds": 60,
+            "projected_quarter_import_kw": 9.8,
+            "quarter_import_status": "ready",
+            "pv_forecast_profile_24h": [],
+            "learning_total_load_profile_24h": [],
+        }
+        with patch.object(actuator_module, "recommend_global_dispatch", side_effect=decide):
+            result = await adapter._apply_global_battery_dispatch(
+                data,
+                now,
+                ev_control={
+                    "source": "manual_trip",
+                    "priority_override": True,
+                    "grid_limit_overridden": False,
+                    "charge_energy_shortfall_wh": 2500.0,
+                },
+            )
+
+        assert result is None
+        assert captured["ev_priority"] is True
+        assert adapter._write_entity is not None
+
+    asyncio.run(exercise())
+
+
 def test_global_pv_charge_writes_valid_fronius_pair_before_enabling_limits() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
