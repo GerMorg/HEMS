@@ -321,7 +321,7 @@ same control as the read-only 24-hour Shadow schedule.
 ```mermaid
 flowchart TD
     A[Fresh PV P10 forecast] --> H[Global dispatch decision]
-    B[Learned load P90 with confidence >=40%] --> H
+    B[Learned household base-load P90 with confidence >=40%] --> H
     C[Quarter-hour grid projection] --> H
     D[Reserva SoC and battery power] --> H
     E[HEMS-owned EV trip shortfall] --> H
@@ -349,7 +349,7 @@ Priority details:
   fail closed to 0 kW.
   Protection enters below target −1 percentage point and remains until target
   +1 percentage point to avoid oscillation. If the car has no stored energy
-  shortfall and a conservative two-hour PV surplus is forecast, HEMS requests
+  shortfall and a conservative two-hour PV surplus over the learned non-EV household base load is forecast, HEMS requests
   PV-only Reserva charging before GO-E ECO can use the remaining surplus.
 - Forced PV charging requires the Fronius grid-charging status entity to report
   OFF and be no older than five minutes. HEMS never changes the grid-charging
