@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.7.2 alpha / opt-in coordinated battery and EV control (hardware validation pending)**
+> **Current status — v0.8.0 alpha / unified model runtime diagnostics (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -12,7 +12,9 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 > - Calendar- and season-aware household-load forecasts: 15-minute steps for 24 hours, hourly energy estimates for 72 hours and daily estimates for the next seven days, with confidence/support diagnostics.
 > - Two configurable PV array planes, installation coordinates, tilt/azimuth, system losses, module temperature coefficient, NOCT and inverter AC clipping.
 > - Active Helios/GeoSphere PV forecast runtime, separate from optional mapped forecast sensors, with source, coverage, provenance, a 24-hour quarter-hour profile and available confidence bands.
-> - Opt-in 24-hour Shadow battery planning using a deterministic dynamic-programming optimizer, 96 quarter-hour steps, explicit tariff/battery assumptions, reserve and efficiency limits, and battery wear cost.
+> - Opt-in 24-hour battery planning using a deterministic dynamic-programming optimizer, 96 quarter-hour steps, explicit tariff/battery assumptions, reserve and efficiency limits, and battery wear cost. It runs in Shadow when enabled, or as a dependency of the Active Global Optimizer.
+> - A unified **HEMS model runtime** diagnostic sensor reports whether PV forecasting, PV forecast verification, household-load learning, mobility learning, economic dispatch, the Global Optimizer and EV trip planning are running, warming up, disabled or waiting on dependencies.
+> - Foundational models (PV forecast, forecast verification, household-load learning, calendar features and mobility learning) run automatically; economic dispatch and the Global Optimizer remain explicitly opt-in. The registry exposes their effective runtime state instead of adding redundant enable switches.
 > - Direct GeoSphere Austria C-LAEF v2 weather ingestion with ensemble-median and deterministic fallback; the last successful weather response is retained for up to nine hours after a transient outage, with specific errors exposed in PV forecast diagnostics. Optional Helios Forecast remains supported.
 > - Fixed-lead PV forecast verification against locally measured PV power, with source/horizon MAE, RMSE, bias and WAPE metrics once sufficient samples exist.
 > - Explicit per-entity mapping, opt-in discovery, independent flow directions, configurable freshness and plausibility limits, and grouped runtime diagnostics. Optional source sensors are created only when mapped.
