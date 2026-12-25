@@ -47,6 +47,7 @@ from .const import (
     CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
     CONF_GOE_STOP_TIME_ENTITY,
     CONF_GRID_LIMIT_KW,
+    CONF_HOUSE_LOAD_INCLUDES_EV,
     CONF_MODE,
     CONF_SAFETY_MARGIN_PCT,
     DEFAULTS,
@@ -1054,6 +1055,39 @@ class HEMSControlAdapter:
             ), None
         return True, None, reference_w
 
+    def _fresh_house_base_load_power_w(self, data: dict) -> float | None:
+        """Return a household-only load value only when all balance inputs are fresh."""
+        if self._pv_telemetry_issue(data):
+            return None
+        ages = data.get("sensor_age_seconds", {})
+        source = data.get("grid_power_source")
+        grid_roles = (
+            ("grid_import_power", "grid_export_power")
+            if source == "separate_import_export_sensors"
+            else ("grid_power",)
+        )
+        if any(
+            ages.get(role) is None or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS
+            for role in grid_roles
+        ):
+            return None
+        if self._option(
+            CONF_HOUSE_LOAD_INCLUDES_EV,
+            DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
+        ):
+            ev_age = ages.get("ev_charging_power")
+            if (
+                data.get("ev_charging_power_w") is None
+                or ev_age is None
+                or ev_age > GOE_SESSION_ENERGY_MAX_AGE_SECONDS
+            ):
+                return None
+        try:
+            value = float(data.get("house_base_load_power_w"))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        return value if isfinite(value) and 0 <= value <= 100_000 else None
+
     async def _apply_global_battery_dispatch(
         self,
         data: dict,
@@ -1110,7 +1144,7 @@ class HEMSControlAdapter:
             battery_soc_age_seconds=ages.get("battery_soc"),
             battery_power_w=data.get("battery_power_w"),
             battery_power_age_seconds=ages.get("battery_power"),
-            house_base_load_power_w=data.get("house_base_load_power_w"),
+            house_base_load_power_w=self._fresh_house_base_load_power_w(data),
             load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
             pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
             pv_profile=data.get("pv_forecast_profile_24h", []),
@@ -1176,7 +1210,7 @@ class HEMSControlAdapter:
                 "status": "ready",
                 "action": "protect_battery",
                 "protected_house_load_kw": house_load_discharge_cap_kw(
-                    data.get("house_base_load_power_w"),
+                    self._fresh_house_base_load_power_w(data),
                     float(
                         self._option(
                             CONF_BATTERY_MAX_DISCHARGE,
@@ -1245,7 +1279,7 @@ class HEMSControlAdapter:
                     "status": "grid_charging_interlock",
                     "action": "protect_battery",
                     "protected_house_load_kw": house_load_discharge_cap_kw(
-                        data.get("house_base_load_power_w"),
+                        self._fresh_house_base_load_power_w(data),
                         float(
                             self._option(
                                 CONF_BATTERY_MAX_DISCHARGE,
