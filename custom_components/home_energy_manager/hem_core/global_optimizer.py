@@ -27,6 +27,50 @@ def _finite(value: Any) -> float | None:
     return result if isfinite(result) else None
 
 
+def fronius_limit_percentage(
+    requested_power_kw: float,
+    reference_power_w: float,
+    maximum_power_kw: float,
+    *,
+    round_up: bool = False,
+) -> tuple[int, int] | None:
+    """Scale a requested battery power to Fronius' native WChaMax percentage.
+
+    The first item is the signed setpoint magnitude; the second is the positive
+    counterpart limit. PV-only charging rounds down to avoid demanding more
+    than the conservative solar surplus. Grid-peak discharge rounds up so the
+    requested support is not rounded away. Both directions remain bounded by
+    the configured AC power cap and the inverter's 100% reference.
+    """
+    requested = _finite(requested_power_kw)
+    reference = _finite(reference_power_w)
+    maximum = _finite(maximum_power_kw)
+    if (
+        requested is None
+        or reference is None
+        or maximum is None
+        or requested <= 0
+        or reference < 100
+        or maximum <= 0
+        or round_up not in {True, False}
+    ):
+        return None
+    maximum_pct = min(
+        100,
+        floor(maximum * 1000.0 / reference * 100.0 + 1e-9),
+    )
+    requested_raw = requested * 1000.0 / reference * 100.0
+    requested_pct = (
+        ceil(requested_raw - 1e-9)
+        if round_up
+        else floor(requested_raw + 1e-9)
+    )
+    requested_pct = min(maximum_pct, requested_pct)
+    if maximum_pct < 1 or requested_pct < 1:
+        return None
+    return requested_pct, maximum_pct
+
+
 def _forecast_band(
     profile: list[dict[str, Any]],
     *,
