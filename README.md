@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.7.1 alpha / opt-in coordinated battery and EV control (hardware validation pending)**
+> **Current status — v0.7.2 alpha / opt-in coordinated battery and EV control (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -76,7 +76,7 @@ The 24-hour dynamic-programming battery schedule can now be used as the planning
 layer for the opt-in **Global optimizer**. This is separate from the
 read-only **Shadow economics** switch. The global optimizer only acts when
 both the integration operating mode is **Active** and **Global optimizer in
-Active** is enabled.
+Active** is enabled on the **Device control** options page.
 
 The coordinated control follows four priorities:
 
@@ -93,9 +93,13 @@ The coordinated control follows four priorities:
    demand can still be supplied from the Reserva while extra EV charging is
    covered by the grid and the go-e can pause ECO. The live controller subtracts fresh GO-E charging power directly from the
    current total house load when the EV is connected. The
-   **Subtract wallbox power from household base load** option still controls
-   long-term learning only. If GO-E power is missing or stale, the live battery
-   discharge cap fails closed to 0 kW. When conservative PV P10 minus household-load P90
+   **Subtract wallbox power from household base load** option prepares the
+   learned base-load forecast for PV-priority decisions; it does not control
+   the live load subtraction. PV-priority forecasting uses that non-EV base-load
+   profile, never the all-in profile that can contain current EV charging.
+   If GO-E power or the configured vehicle-connection state is missing, stale
+   or invalid, the live battery discharge cap fails closed to 0 kW while the
+   Reserva is below its target. When conservative PV P10 minus household-load P90
    indicates surplus over the next two hours and no EV shortfall is planned,
    HEMS can force a **PV-only** battery charge. The charger then receives only
    the surplus left after the Reserva has first access to PV.

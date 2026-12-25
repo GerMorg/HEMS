@@ -1123,9 +1123,15 @@ class HEMSControlAdapter:
 
         optimizer_plan = data.get("shadow_energy_plan")
         ages = data.get("sensor_age_seconds", {})
+        connection_entity = self._option(CONF_EV_CONNECTED_ENTITY)
         connected, _connection_age = _boolean_state(
-            self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
+            self.hass, connection_entity, now
         )
+        # A configured but stale/unknown GO-E connection signal is not proof
+        # that the car is unplugged. At low Reserva SoC, treat it as possibly
+        # connected; missing fresh connection/load data then yields a 0 kW
+        # discharge allowance instead of silently releasing the battery.
+        ev_connection_uncertain = bool(connection_entity) and connected is None
         battery_soc = data.get("battery_soc_pct")
         battery_soc_age = ages.get("battery_soc")
         target_soc = float(
@@ -1167,7 +1173,7 @@ class HEMSControlAdapter:
             load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
             pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
             pv_profile=data.get("pv_forecast_profile_24h", []),
-            load_profile=data.get("learning_total_load_profile_24h", []),
+            load_profile=data.get("learning_load_profile_24h", []),
             dispatch_plan=optimizer_plan if optimizer_plan_ready else None,
             projected_quarter_import_kw=data.get("projected_quarter_import_kw"),
             quarter_import_status=data.get("quarter_import_status"),
@@ -1208,7 +1214,7 @@ class HEMSControlAdapter:
         if (
             decision.get("action") not in {"protect_battery", "force_pv_charge", "force_discharge"}
             and decision.get("action") != "native_ev_priority"
-            and connected is True
+            and (connected is True or ev_connection_uncertain)
             and battery_soc is not None
             and battery_soc_age is not None
             and battery_soc_age <= 900
@@ -1242,9 +1248,17 @@ class HEMSControlAdapter:
                 "battery_soc_pct": round(float(battery_soc), 1),
                 "target_soc_pct": round(target_soc, 1),
                 "reason": (
-                    "The EV is connected and the Reserva is below its target. "
-                    "Battery discharge is blocked because a safe alternative "
-                    "dispatch could not be calculated from current data."
+                    (
+                        "The configured GO-E connection signal is stale or unavailable. "
+                        "The vehicle is treated as possibly connected; battery discharge "
+                        "is capped to 0 kW until connection and load telemetry are fresh."
+                    )
+                    if ev_connection_uncertain
+                    else (
+                        "The EV is connected and the Reserva is below its target. "
+                        "Battery discharge is limited to measured household base load "
+                        "plus a 25% margin; missing live load data fails closed to 0 kW."
+                    )
                 ),
             }
 

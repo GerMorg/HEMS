@@ -7,7 +7,7 @@ import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import probatio
 from homeassistant.config_entries import OptionsFlowWithReload
@@ -2240,6 +2240,8 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
                 "reason": "Manual trip energy takes priority.",
             }
 
+        base_load_profile = [{"datetime": "base", "watts": 900.0}]
+        total_load_profile = [{"datetime": "total", "watts": 4500.0}]
         data = {
             "sensor_age_seconds": {
                 "battery_soc": 30,
@@ -2252,7 +2254,8 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
             "projected_quarter_import_kw": 9.8,
             "quarter_import_status": "ready",
             "pv_forecast_profile_24h": [],
-            "learning_total_load_profile_24h": [],
+            "learning_load_profile_24h": base_load_profile,
+            "learning_total_load_profile_24h": total_load_profile,
         }
         with patch.object(actuator_module, "recommend_global_dispatch", side_effect=decide):
             result = await adapter._apply_global_battery_dispatch(
@@ -2268,7 +2271,72 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
 
         assert result is None
         assert captured["ev_priority"] is True
+        assert captured["load_profile"] is base_load_profile
         adapter._write_entity.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+def test_stale_ev_connection_fails_closed_for_low_reserva() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        adapter = _global_dispatch_adapter(now)
+        adapter.coordinator.options["ev_connected_entity"] = "binary_sensor.goe_connected"
+        stale = now - timedelta(minutes=10)
+        state = SimpleNamespace(
+            state="off",
+            last_reported=stale,
+            last_updated=stale,
+            last_changed=stale,
+        )
+        adapter.hass.states.get = lambda entity_id: (
+            state if entity_id == "binary_sensor.goe_connected" else None
+        )
+        adapter._write_entity = AsyncMock(return_value=True)
+        captured = {}
+
+        def decide(**kwargs):
+            captured.update(kwargs)
+            return {
+                "status": "ready",
+                "action": "native_self_consumption",
+                "reason": "No forced dispatch was otherwise required.",
+            }
+
+        data = {
+            "sensor_age_seconds": {
+                "battery_soc": 30,
+                "battery_power": 10,
+            },
+            "battery_soc_pct": 40.0,
+            "battery_power_w": 0.0,
+            "load_forecast_sample_age_seconds": 60,
+            "pv_forecast_age_seconds": 60,
+            "projected_quarter_import_kw": 2.0,
+            "quarter_import_status": "ready",
+            "pv_forecast_profile_24h": [],
+            "learning_load_profile_24h": [],
+            "learning_total_load_profile_24h": [],
+        }
+        with patch.object(actuator_module, "recommend_global_dispatch", side_effect=decide):
+            result = await adapter._apply_global_battery_dispatch(
+                data, now, ev_control=None
+            )
+
+        assert captured["ev_connected"] is None
+        assert captured["house_base_load_power_w"] is None
+        assert result["status"] == "active"
+        assert result["action"] == "protect_battery"
+        assert result["protected_house_load_kw"] == 0.0
+        assert "possibly connected" in result["reason"]
+        assert adapter._write_entity.await_args_list == [
+            call("switch.fronius_charge_limit", False),
+            call("switch.fronius_discharge_limit", False),
+            call("number.fronius_charge_limit", 40),
+            call("number.fronius_discharge_limit", 0),
+            call("switch.fronius_charge_limit", True),
+            call("switch.fronius_discharge_limit", True),
+        ]
 
     asyncio.run(exercise())
 
@@ -2736,6 +2804,31 @@ def test_economics_form_exposes_only_configurable_assumptions() -> None:
             "battery_round_trip_efficiency_pct",
             "battery_wear_cost_eur_kwh",
         } <= fields
+
+    asyncio.run(exercise())
+
+
+def test_global_optimizer_toggle_is_configured_on_device_control_page() -> None:
+    async def exercise() -> None:
+        flow = HEMSOptionsFlow()
+        flow.flow_id = "test-flow"
+        flow.handler = "test-entry"
+        flow.context = {}
+        flow._options = {}
+
+        economics = await flow.async_step_economics()
+        economics_fields = {
+            getattr(key, "schema", key)
+            for key in economics["data_schema"].schema
+        }
+        control = await flow.async_step_control()
+        control_fields = {
+            getattr(key, "schema", key)
+            for key in control["data_schema"].schema
+        }
+
+        assert "global_optimizer_enabled" not in economics_fields
+        assert "global_optimizer_enabled" in control_fields
 
     asyncio.run(exercise())
 

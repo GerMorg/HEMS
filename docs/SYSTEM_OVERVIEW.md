@@ -1,6 +1,6 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.6.15  
+**Version:** 0.7.2  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
@@ -21,14 +21,11 @@ flowchart TD
     F --> O["Batterie-Dispatch-Optimierer<br/>96 Zeitschritte · dynamische Programmierung"]
     F2 --> O
     L2 --> E["EV-Abfahrtsplaner"]
-    F --> E2["PV-Überschuss-/Solar-Overflow-Planer"]
-    F2 --> E2
     E --> R["Prioritäts- und Sicherheitsentscheidung"]
-    E2 --> R
     O --> D["Shadow-Ergebnis<br/>keine Gerätebefehle"]
     R --> G["Guarded Control Adapter<br/>nur Active · Baselines · Readback"]
     G --> GOE["go-e APIv2 Entitäten<br/>ECO / Next Trip / Default + DWO"]
-    G --> FR["Fronius Entitäten<br/>Entladeleistungsbegrenzung"]
+    G --> FR["Fronius Entitäten<br/>gekoppelte Lade-/Entladeleistungsgrenzen"]
     H --> Q["Diagnose / Datenqualität"]
     L2 --> Q
     G --> Q
@@ -50,8 +47,9 @@ Der Coordinator normalisiert Eingaben. Die reinen Kernmodule unter `hem_core/` b
 | `forecast_provider.py` | PV-Wetterquellen, Cache und Abrufzeit | Wetterprofil und Quellenstatus |
 | `hem_core/solar.py` | PV-Physikmodell | AC-PV-Leistungsprognose |
 | `hem_core/forecast_metrics.py` | Nachträgliche Prognoseprüfung | MAE/RMSE/Bias/WAPE; diagnostisch |
-| `hem_core/control.py` | EV-Ladeplan, Solar-Overflow und Batterie-Entladeempfehlung | Begrenzte Sollwertentscheidung |
+| `hem_core/control.py` | EV-Ladebedarf und legacy Batterie-Entladeempfehlung | Begrenzte Sollwertentscheidung |
 | `hem_core/dispatch.py` | 24-h-Batterie-Kostenoptimierung | Shadow-Zeitplan; keine Gerätebefehle |
+| `hem_core/global_optimizer.py` | Priorisierte Reserva-/EV-Dispatch-Regeln, SoC-Hysterese und Leistungsgrenzen | Reine Entscheidung; keine HA-Geräteschreibzugriffe |
 | `actuator.py` | GO-e-/Fronius-Schreiben und Wiederherstellung | Einziger HEMS-Geräteschreiber |
 | `sensor.py` | Messwerte und aggregierte Diagnose | HA-Sensoren; keine Gerätebefehle |
 
@@ -103,7 +101,7 @@ flowchart TD
 - Ungültige oder stale Messwerte werden nicht stillschweigend zu null Watt.
 - PV-Leistung bezeichnet Generatorleistung, nicht den gesamten Hybrid-Wechselrichter-AC-Ausgang.
 - Hausverbrauch: `PV + Netzbezug − Netzeinspeisung − Batterieladung + Batterieentladung`. Batteriefluss wird nur durch eine frische Messung oder einen ausdrücklich bestätigten Fronius-Standby-Zustand aufgelöst.
-- Die EV-Verbindungsentität wird für **historische Lernlabels** als zuletzt bekannter `on`-/`off`-Zustand verwendet. Ihr Alter wird mitprotokolliert. Das beeinflusst keine Live-Steuerfreigabe: `actuator.py` prüft die Verbindung weiterhin mit maximal 120 Sekunden Alter.
+- Die EV-Verbindungsentität wird für **historische Lernlabels** als zuletzt bekannter `on`-/`off`-Zustand verwendet; ihr Alter bleibt sichtbar. Die Live-Regelung verlangt höchstens 120 Sekunden Alter. Ist eine Verbindungsentität konfiguriert, aber stale/unknown, gilt das nicht als „Auto abgesteckt“: Bei Reserva-SoC unter dem Schutz-Ziel behandelt der Global Optimizer das Fahrzeug vorsorglich als möglicherweise verbunden und begrenzt die Batterieentladung auf 0 kW, bis Verbindungs- und Lastdaten wieder frisch sind.
 - Lastprofile werden in UTC-15-Minuten-Buckets gesammelt und für lokale Prognosen in die HA-Zeitzone konvertiert. Tagesaggregation berücksichtigt 23-/24-/25-Stunden-Tage.
 
 ## 5. Mobilitätslernen – ID.4
@@ -269,23 +267,103 @@ Import-/Exportpreise sind im aktuellen Modell über 24 Stunden konstant. Monatli
 
 ## 10. Fronius-Batterie-Steuerpfad
 
+Der Fronius-Aktor hat zwei Betriebsvarianten: Mit deaktiviertem Global Optimizer
+bleibt die bisherige Entlade-Schutzregel aktiv. Ist der Global Optimizer
+ausdrücklich aktiviert und HEMS in **Active**, verwendet er die gekoppelte
+Lade-/Entladebegrenzung. Der 24-h-DP-Fahrplan bleibt ein Schattenmodell; er
+wird nicht Slot für Slot an Fronius übertragen. Er kann lediglich eine
+begrenzte Dispatch-Entscheidung beeinflussen.
+
 ```mermaid
 flowchart TD
-    A["EV-Ergebnis aus demselben Zyklus"] --> B{"Manuelle Fahrtpriorität<br/>und Default/Basic aktiv?"}
-    B -->|"Ja"| C{"Batterie-SoC frisch<br/>über max(Reserve, Protect)?"}
-    C -->|"Ja"| D["Entladefreigabe 100 %<br/>Baseline sichern"]
-    C -->|"Nein"| E["Keine erzwungene Entladung;<br/>native Reserve maßgeblich"]
-    B -->|"Nein"| F{"Grid-Projektion, PV- und<br/>Lastprognose aktuell?"}
-    F -->|"Nein"| G["Fronius-Baseline wiederherstellen"]
-    F -->|"Ja"| H["Peak- / Forecast-Defizit-Logik"]
-    H --> I{"Peak nahe Netzlimit?"}
-    I -->|"Ja"| J["Entladegrenze 100 %"]
-    I -->|"Nein"| K{"PV-Defizit + SoC<br/>unter Schutz-Schwelle?"}
-    K -->|"Ja"| L["Konfigurierte Saver-Grenze"]
-    K -->|"Nein"| J
+    A["Active + Global optimizer aktiviert?"] -->|"Nein"| L["Legacy Entlade-Schutzregel"]
+    A -->|"Ja"| B{"Manueller dringender Fahrt-Kurzbedarf?"}
+    B -->|"Ja"| C["Manuelle EV-Priorität bleibt maßgeblich"]
+    B -->|"Nein"| D{"Prognostizierter 15-min-Netzbezug<br/>über Sicherheitsgrenze?"}
+    D -->|"Ja"| E{"SoC über gemeinsamem Ziel +2 pp<br/>und Batterieleistung frisch?"}
+    E -->|"Ja"| F["Begrenzte erzwungene Entladung"]
+    E -->|"Nein"| G{"Reserva unter Ziel −1 pp<br/>oder Hysterese aktiv?"}
+    D -->|"Nein"| G
+    G -->|"Nein"| H["Native Fronius-Eigenverbrauchsregelung"]
+    G -->|"Ja"| I{"EV frisch verbunden oder<br/>Verbindungsstatus stale/unknown?"}
+    I -->|"Nein"| H
+    I -->|"Ja"| J{"PV P10 − Haushaltsgrundlast P90<br/>ergibt 2-h-Überschuss und kein EV-Kurzbedarf?"}
+    J -->|"Ja"| K["PV-only Ladung anfordern<br/>Netzladen muss frisch OFF sein"]
+    J -->|"Nein"| M["Hausgrundlast +25% erlauben;<br/>bei unsicheren Messwerten 0 kW"]
+    F --> N["WChaMax + Gerätemapping + Baseline prüfen"]
+    K --> N
+    M --> N
+    L --> O["Legacy-Entladegrenze sichern und schreiben"]
+    C --> O
+    N --> P["Gekoppelte Lade-/Entladegrenzen<br/>sicher setzen und rücklesen"]
+    O --> Q["Bei Übergang / Disable / Unload restaurieren"]
+    P --> Q
+    H --> Q
 ```
 
-Manuelle EV-Priorität kann die Fronius-Entladeleistungsbegrenzung vorübergehend auf 100 % freigeben, aber nur oberhalb der höheren Grenze aus HEMS-Batteriereserve und Batterie-Schutz-SoC. Der EV-Regelkreis verwendet ausschließlich GO-e-Livewerte und HEMS-eigene Energie-/Zeitberechnungen; ID.4-SoC, Reichweite und Fahrzeug-Cloud-Leistungswerte sind keine Regler-Eingänge. Sie schaltet keine Backup-Funktion um und ändert weder native Batterie-Minimum-SoC- noch Netzladeparameter.
+### 10.1 Prioritäten und Sicherheitsregeln
+
+1. **Manuelle Fahrt:** Ein bestätigter manueller Fahrt-Kurzbedarf bleibt Vorrang vor
+   dem Global Dispatch. Die EV-Regelung verwendet den beim Erstellen des Plans
+   gespeicherten Kurzbedarf; ein späterer ID.4-SoC-Cloudwert wird nicht als
+   Live-Regelgröße nachgeführt.
+2. **Netzspitze:** Unterstützungsentladung ist nur erlaubt, wenn der
+   projizierte 15-Minuten-Netzbezug die konfigurierte Sicherheitsgrenze
+   überschreitet, der Batterie-SoC mindestens zwei Prozentpunkte über dem
+   gemeinsamen Schutz-Ziel liegt und die Batterieleistung frisch ist.
+   Die konfigurierte Entladeleistung bleibt die harte Obergrenze.
+3. **Reserva-Schutz bei EV:** Unterhalb Ziel −1 Prozentpunkt wird die
+   Schutzregel aktiviert und erst oberhalb Ziel +1 Prozentpunkt gelöst.
+   Bei bestätigter Verbindung darf die Reserva die gemessene Haushaltsgrundlast
+   plus 25% Puffer versorgen. Dazu zieht HEMS frische GO-E-Ladeleistung vom
+   aktuellen Gesamt-Hausverbrauch ab. Ist die Wallboxleistung oder die
+   Grundlastbilanz nicht frisch, beträgt die erlaubte Entladung 0 kW.
+4. **Unklarer Verbindungszustand:** Ist eine GO-E-Verbindungsentität
+   konfiguriert, aber stale/unknown, gilt das nicht als „Fahrzeug abgesteckt“.
+   Bei niedriger Reserva behandelt HEMS das Fahrzeug als möglicherweise
+   verbunden und erlaubt vorerst 0 kW Batterieentladung. Erst ein frischer
+   Status löst diese konservative Annahme auf.
+5. **PV zuerst:** Liegt kein gespeicherter EV-Kurzbedarf vor und zeigt der
+   konservative PV-P10- minus Haushaltsgrundlast-P90-Forecast einen Überschuss
+   in den nächsten zwei Stunden, kann die Reserva diesen Überschuss vor dem
+   go-e-ECO-Laden aufnehmen. Für diese Prognose wird das gelernte
+   Haushaltsgrundlastprofil verwendet, nicht die Gesamtlast mit Wallboxladung.
+6. **Netzladen bleibt tabu:** Eine erzwungene PV-Ladung wird nur versucht, wenn
+   der native Fronius-Status „Battery grid charging“ frisch (maximal fünf
+   Minuten) **OFF** meldet. HEMS ändert diesen Schalter niemals. Ein fehlender
+   oder stale Status blockiert die erzwungene Ladung.
+7. **Native Regelung:** Wenn keine priorisierte Sonderaktion notwendig ist,
+   stellt HEMS seine temporären Begrenzungen wieder her und überlässt die
+   Regelung Fronius GEN24.
+
+### 10.2 Fronius-Schnittstelle und Baseline-Wiederherstellung
+
+- Die gekoppelte Global-Steuerung benötigt native Lade-/Entladeleistungs-
+  Entitäten und die beiden zugehörigen Freigabeschalter desselben Fronius-
+  Geräts und derselben Config-Entry. Die offizielle automatische
+  Power-Limit-Rückstellung muss aktiviert sein.
+- Der native Sensor **Battery power limit reference (WChaMax)** wird am
+  selben Wechselrichter gesucht und muss frisch (maximal 15 Minuten) sein.
+  HEMS skaliert alle Leistungsgrenzen anhand dieses Referenzwerts statt eine
+  Nennleistung des Wechselrichters zu unterstellen.
+- Beim Wechsel einer erzwungenen Aktion deaktiviert HEMS beide
+  Begrenzungsschalter, schreibt zuerst die gültigen positiven Obergrenzen und
+  danach den erforderlichen negativen Mindestwert, aktiviert beide Schalter
+  und prüft das Readback. Negative Sollwerte erzwingen die jeweilige
+  Gegenrichtung; positive Sollwerte begrenzen die Maximalleistung.
+- Vor der ersten Änderung werden alle Originalwerte und Schalterzustände
+  gesichert. Beim Aktionswechsel, beim Verlassen von Active, bei Fehlern und
+  beim Entladen der Integration werden die Originalwerte wiederhergestellt.
+  Eine fehlgeschlagene Wiederherstellung blockiert weitere aktive Steuerung.
+- HEMS verändert weder native Mindestreserve noch Backupreserve,
+  Wechselrichter-AC-Leistungsgrenze oder den Netzladeschalter. Die
+  15-Minuten-Fronius-Wächterfunktion bleibt Eigentum der offiziellen
+  Fronius-Integration.
+
+Der Global Optimizer ist damit ein **deterministischer, erklärbarer
+Prioritätsregler**, kein selbstlernendes Black-Box-Modell. Lernen und
+Prognosen verbessern seine Eingaben; sie ersetzen keine Schutzregeln. Vor
+unbeaufsichtigtem Betrieb sind Hardware-in-the-Loop-Tests erforderlich.
 
 ## 11. Auditbefunde in Version 0.6.15
 
@@ -321,7 +399,7 @@ same control as the read-only 24-hour Shadow schedule.
 ```mermaid
 flowchart TD
     A[Fresh PV P10 forecast] --> H[Global dispatch decision]
-    B[Learned load P90 with confidence >=40%] --> H
+    B[Learned household base-load P90 with confidence >=40%] --> H
     C[Quarter-hour grid projection] --> H
     D[Reserva SoC and battery power] --> H
     E[HEMS-owned EV trip shortfall] --> H
@@ -349,20 +427,30 @@ Priority details:
   fail closed to 0 kW.
   Protection enters below target −1 percentage point and remains until target
   +1 percentage point to avoid oscillation. If the car has no stored energy
-  shortfall and a conservative two-hour PV surplus is forecast, HEMS requests
+  shortfall and a conservative two-hour PV surplus over the learned non-EV household base load is forecast, HEMS requests
   PV-only Reserva charging before GO-E ECO can use the remaining surplus.
 - Forced PV charging requires the Fronius grid-charging status entity to report
   OFF and be no older than five minutes. HEMS never changes the grid-charging
   switch. The native Fronius Battery power limit reference (WChaMax) sensor is
   automatically discovered on the same inverter and used to scale percentage
   commands; it must be enabled and fresh within 15 minutes.
+- The PV-first decision uses the learned household **base-load** profile,
+  excluding GO-E charging when the learning option is enabled. It must not use
+  the all-in profile, otherwise current EV charging can hide PV surplus and
+  misclassify household demand. For live household protection, GO-E power is
+  always subtracted from the current derived total load when the car is
+  freshly confirmed connected.
 - A projected 15-minute import above the safety threshold can force discharge,
   but only with fresh battery power telemetry and SoC above target +2%. The
   configured charge/discharge kW limits are converted to WChaMax percentages
   and remain hard upper bounds.
 - The 24-hour DP economic schedule is optional. When tariff prices are not
   configured, the optimizer can still make forecast-based safety and PV-first
-  decisions from fresh PV, learned household load, battery and grid data.
+  decisions from fresh PV, learned household base load, battery and grid data.
+  If a configured GO-E connection entity is stale or unknown while the Reserva
+  is below target, the actuator treats the EV as possibly connected and
+  clamps battery discharge to 0 kW; stale state is never interpreted as an
+  unplugged vehicle.
 - The Fronius native minimum and backup reserves are not changed. Every HEMS
   setpoint is captured and restored; Fronius automatic power-limit fallback
   remains mandatory.
