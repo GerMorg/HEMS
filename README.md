@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.6.15 alpha / opt-in guarded control (hardware validation pending)**
+> **Current status — v0.7.0 alpha / opt-in coordinated battery and EV control (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -69,6 +69,50 @@ HEMS stores compact measurement and forecast-verification history locally in Hom
 - Home Assistant-specific code lives in **custom_components/home_energy_manager/**.
 - Run **pip install -r requirements-test.txt**, then **ruff check .** and **pytest**.
 - See **docs/ARCHITECTURE.md** and **docs/ROADMAP.md**.
+
+## Global optimizer and Reserva priority
+
+The 24-hour dynamic-programming battery schedule can now be used as the planning
+layer for the opt-in **Global optimizer**. This is separate from the
+read-only **Shadow economics** switch. The global optimizer only acts when
+both the integration operating mode is **Active** and **Global optimizer in
+Active** is enabled.
+
+The coordinated control follows four priorities:
+
+1. A manual urgent ID.4 departure remains the highest EV priority. The stored
+   trip energy shortfall is used; later ID.4 cloud SoC updates are not read by
+   the live charging loop.
+2. A projected 15-minute grid peak may use the Reserva only while its SoC is
+   above the configured HEMS target plus a 2 percentage-point hysteresis.
+   HEMS calculates the additional discharge needed to return below the
+   configured safety threshold.
+3. Below the Reserva target (default 55%), an attached EV may not use the
+   battery as a buffer for short cloud gaps. HEMS temporarily limits battery
+   discharge to 0%; the go-e then sees the resulting real grid import and can
+   pause ECO. When conservative PV P10 minus household-load P90 indicates
+   surplus over the next two hours and no EV shortfall is planned, HEMS can
+   force a **PV-only** battery charge. The charger then receives only the
+   surplus left after the Reserva has first access to PV.
+4. Otherwise, native Fronius self-consumption and go-e ECO remain in control.
+
+**Fronius entity mapping for global dispatch:** in addition to the existing
+Battery discharge power limit and its enable switch, map Battery charge power
+limit, its enable switch, and Battery grid charging. All five entities must
+belong to the same Fronius inverter. The charge/discharge values use Fronius'
+signed percentage semantics: a negative discharge limit forces charging; a
+negative charge limit forces discharging. HEMS sets the opposite limit to
+100% so the pair remains valid. PV-only forced charging is permitted only
+when the mapped Battery grid charging switch is positively confirmed OFF.
+HEMS never changes that switch, because Fronius does not automatically revert
+it on a Home Assistant outage. HEMS does not write Battery minimum reserve,
+backup reserve, or inverter AC power limit.
+
+The Global optimizer's target is a **soft SoC target**, not a new native
+Fronius reserve. The native minimum and backup reserves remain authoritative.
+Fronius automatic power-limit fallback must be enabled. Active dispatch is
+still an alpha feature and must be observed against the physical installation
+before unattended operation.
 
 ## Current limitations
 
