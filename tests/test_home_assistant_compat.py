@@ -2229,6 +2229,7 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
     async def exercise() -> None:
         now = datetime.now(UTC)
         adapter = _global_dispatch_adapter(now)
+        adapter._write_entity = AsyncMock(return_value=True)
         captured = {}
 
         def decide(**kwargs):
@@ -2267,7 +2268,7 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
 
         assert result is None
         assert captured["ev_priority"] is True
-        assert adapter._write_entity is not None
+        adapter._write_entity.assert_not_awaited()
 
     asyncio.run(exercise())
 
