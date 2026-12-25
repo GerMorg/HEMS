@@ -1088,8 +1088,12 @@ class HEMSControlAdapter:
             and ev_control.get("priority_override")
             and ev_control.get("grid_limit_overridden")
         )
+        optimizer_plan_ready = (
+            isinstance(optimizer_plan, dict)
+            and optimizer_plan.get("status") == "ready"
+        )
         if (
-            (not isinstance(optimizer_plan, dict) or optimizer_plan.get("status") != "ready")
+            not optimizer_plan_ready
             and connected is True
             and battery_soc is not None
             and battery_soc_age is not None
@@ -1118,9 +1122,10 @@ class HEMSControlAdapter:
                     "is unavailable."
                 ),
             }
-        elif not isinstance(optimizer_plan, dict) or optimizer_plan.get("status") != "ready":
-            return None
         else:
+            # The economic DP schedule is optional. The real-time safety and
+            # PV-priority decision can still work from fresh forecasts if the
+            # tariff/cost model is not configured or is still warming up.
             decision = recommend_global_dispatch(
                 battery_soc_pct=data.get("battery_soc_pct"),
                 battery_soc_age_seconds=ages.get("battery_soc"),
@@ -1130,7 +1135,7 @@ class HEMSControlAdapter:
                 pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
                 pv_profile=data.get("pv_forecast_profile_24h", []),
                 load_profile=data.get("learning_total_load_profile_24h", []),
-                dispatch_plan=optimizer_plan,
+                dispatch_plan=optimizer_plan if optimizer_plan_ready else None,
                 projected_quarter_net_import_kw=data.get("projected_quarter_net_import_kw"),
                 quarter_import_status=data.get("quarter_import_status"),
                 grid_limit_kw=float(
