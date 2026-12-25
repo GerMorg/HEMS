@@ -52,6 +52,8 @@ from .const import (
     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
     CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY,
     CONF_GEOSPHERE_MODEL,
+    CONF_GLOBAL_OPTIMIZER_ENABLED,
+    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
@@ -63,8 +65,6 @@ from .const import (
     CONF_GRID_IMPORT_POWER_SIGN,
     CONF_GRID_LIMIT_KW,
     CONF_GRID_POWER_SIGN,
-    CONF_GLOBAL_OPTIMIZER_ENABLED,
-    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
     CONF_HOUSE_LOAD_INCLUDES_EV,
     CONF_IMPORT_ENERGY_PRICE,
     CONF_LATITUDE,
@@ -1043,7 +1043,9 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 probatio.Optional(CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="switch")
                 ),
-                probatio.Optional(CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY): selector.EntitySelector(
+                probatio.Optional(
+                    CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY
+                ): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="switch")
                 ),
                 probatio.Required(
