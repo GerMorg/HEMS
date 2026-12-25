@@ -1,6 +1,7 @@
 """Tests for coordinated battery/EV dispatch decisions."""
 
 from custom_components.home_energy_manager.hem_core.global_optimizer import (
+    fronius_limit_percentage,
     recommend_global_dispatch,
 )
 
@@ -46,6 +47,31 @@ def _recommend(**overrides):
     }
     args.update(overrides)
     return recommend_global_dispatch(**args)
+
+
+def test_fronius_pv_charge_setpoint_uses_wchamax_and_rounds_down():
+    assert fronius_limit_percentage(
+        requested_power_kw=1.19,
+        reference_power_w=10_000,
+        maximum_power_kw=4.0,
+    ) == (11, 40)
+
+
+def test_fronius_peak_discharge_rounds_up_but_respects_configured_cap():
+    assert fronius_limit_percentage(
+        requested_power_kw=2.01,
+        reference_power_w=10_000,
+        maximum_power_kw=4.0,
+        round_up=True,
+    ) == (21, 40)
+
+
+def test_fronius_setpoint_below_one_percent_is_not_forced():
+    assert fronius_limit_percentage(
+        requested_power_kw=0.05,
+        reference_power_w=10_000,
+        maximum_power_kw=4.0,
+    ) is None
 
 
 def test_connected_ev_cannot_drain_low_reserva_during_cloud_gaps():
