@@ -171,6 +171,107 @@ def _forecast_bands_aligned(
     )
 
 
+def _dispatch_schedule_diagnostics(
+    dispatch_plan: dict[str, Any] | None,
+    *,
+    pv_low: list[tuple[float, float]] | None,
+    load_high: list[tuple[float, float]] | None,
+    max_charge_kw: float,
+    max_discharge_kw: float,
+) -> dict[str, Any]:
+    """Validate all 96 DP slots before accepting the current quarter-hour target."""
+    diagnostics: dict[str, Any] = {
+        "optimizer_schedule_status": "not_available",
+        "optimizer_scheduled_charge_kw": None,
+        "optimizer_scheduled_discharge_kw": None,
+        "optimizer_scheduled_grid_import_kw": None,
+        "optimizer_scheduled_stress_grid_import_kw": None,
+        "optimizer_schedule_validated_slots": 0,
+    }
+    if dispatch_plan is None:
+        return diagnostics
+    if not isinstance(dispatch_plan, dict) or dispatch_plan.get("status") != "ready":
+        diagnostics["optimizer_schedule_status"] = "not_ready"
+        return diagnostics
+    slots = dispatch_plan.get("quarter_hour_schedule")
+    if not isinstance(slots, list) or len(slots) != 96:
+        diagnostics["optimizer_schedule_status"] = "schedule_unavailable"
+        return diagnostics
+    if not pv_low or not load_high:
+        diagnostics["optimizer_schedule_status"] = "forecast_unavailable"
+        return diagnostics
+
+    previous_timestamp: float | None = None
+    first_timestamp: float | None = None
+    validated: list[dict[str, float]] = []
+    for slot in slots:
+        if not isinstance(slot, dict):
+            diagnostics["optimizer_schedule_status"] = "invalid_schedule_slot"
+            return diagnostics
+        timestamp = _forecast_timestamp(slot.get("datetime"))
+        if timestamp is None:
+            diagnostics["optimizer_schedule_status"] = "invalid_schedule_timestamp"
+            return diagnostics
+        if previous_timestamp is not None and (
+            abs(timestamp - previous_timestamp - FORECAST_SLOT_SECONDS)
+            > FORECAST_SLOT_TOLERANCE_SECONDS
+        ):
+            diagnostics["optimizer_schedule_status"] = "invalid_schedule_timeline"
+            return diagnostics
+        if first_timestamp is None:
+            first_timestamp = timestamp
+        previous_timestamp = timestamp
+        charge_w = _finite(slot.get("battery_charge_power_w"))
+        discharge_w = _finite(slot.get("battery_discharge_power_w"))
+        grid_w = _finite(slot.get("grid_import_power_w"))
+        stress_grid_w = _finite(slot.get("stress_grid_import_power_w"))
+        if (
+            charge_w is None
+            or discharge_w is None
+            or grid_w is None
+            or stress_grid_w is None
+            or not 0 <= charge_w <= max_charge_kw * 1000.0 + 1.0
+            or not 0 <= discharge_w <= max_discharge_kw * 1000.0 + 1.0
+            or not 0 <= grid_w <= 100_000
+            or not 0 <= stress_grid_w <= 100_000
+        ):
+            diagnostics["optimizer_schedule_status"] = "invalid_schedule_power"
+            return diagnostics
+        if charge_w > 1.0 and discharge_w > 1.0:
+            diagnostics["optimizer_schedule_status"] = "simultaneous_charge_discharge"
+            return diagnostics
+        validated.append(
+            {
+                "charge_kw": charge_w / 1000.0,
+                "discharge_kw": discharge_w / 1000.0,
+                "grid_import_kw": grid_w / 1000.0,
+                "stress_grid_import_kw": stress_grid_w / 1000.0,
+            }
+        )
+
+    if (
+        first_timestamp is None
+        or abs(first_timestamp - pv_low[0][0]) > FORECAST_ALIGNMENT_TOLERANCE_SECONDS
+        or abs(first_timestamp - load_high[0][0]) > FORECAST_ALIGNMENT_TOLERANCE_SECONDS
+    ):
+        diagnostics["optimizer_schedule_status"] = "timestamp_mismatch"
+        return diagnostics
+    current = validated[0]
+    diagnostics.update(
+        {
+            "optimizer_schedule_status": "used",
+            "optimizer_scheduled_charge_kw": round(current["charge_kw"], 3),
+            "optimizer_scheduled_discharge_kw": round(current["discharge_kw"], 3),
+            "optimizer_scheduled_grid_import_kw": round(current["grid_import_kw"], 3),
+            "optimizer_scheduled_stress_grid_import_kw": round(
+                current["stress_grid_import_kw"], 3
+            ),
+            "optimizer_schedule_validated_slots": len(validated),
+        }
+    )
+    return diagnostics
+
+
 def house_load_discharge_cap_kw(
     house_base_load_power_w: float | None,
     max_discharge_kw: float,
@@ -324,47 +425,21 @@ def recommend_global_dispatch(
     ev_shortfall = _finite(ev_charge_shortfall_wh)
     ev_has_known_shortfall = ev_shortfall is not None
     ev_needs_energy = ev_has_known_shortfall and ev_shortfall > 100.0
-    # None means that no trustworthy economic schedule is available. A valid
-    # 0.0 kW schedule is an explicit optimizer decision and must not be treated
-    # as missing: a truthy fallback would otherwise erase that decision.
-    optimizer_charge_kw: float | None = None
-    if dispatch_plan is None:
-        optimizer_schedule_status = "not_available"
-    elif not isinstance(dispatch_plan, dict) or dispatch_plan.get("status") != "ready":
-        optimizer_schedule_status = "not_ready"
-    else:
-        quarter_hour = dispatch_plan.get("quarter_hour_schedule")
-        if (
-            not isinstance(quarter_hour, list)
-            or len(quarter_hour) != 96
-            or not isinstance(quarter_hour[0], dict)
-        ):
-            optimizer_schedule_status = "schedule_unavailable"
-        elif pv_low is None or load_high is None:
-            optimizer_schedule_status = "forecast_unavailable"
-        else:
-            first_slot = quarter_hour[0]
-            schedule_timestamp = _forecast_timestamp(first_slot.get("datetime"))
-            forecast_timestamp = pv_low[0][0]
-            if schedule_timestamp is None:
-                optimizer_schedule_status = "invalid_schedule_timestamp"
-            elif (
-                abs(schedule_timestamp - forecast_timestamp)
-                > FORECAST_ALIGNMENT_TOLERANCE_SECONDS
-            ):
-                optimizer_schedule_status = "timestamp_mismatch"
-            else:
-                scheduled_charge_w = _finite(first_slot.get("battery_charge_power_w"))
-                if scheduled_charge_w is None or not 0 <= scheduled_charge_w <= 50_000:
-                    optimizer_schedule_status = "invalid_charge_power"
-                else:
-                    optimizer_charge_kw = scheduled_charge_w / 1000.0
-                    optimizer_schedule_status = "used"
+    schedule_diagnostics = _dispatch_schedule_diagnostics(
+        dispatch_plan,
+        pv_low=pv_low,
+        load_high=load_high,
+        max_charge_kw=charge_limit,
+        max_discharge_kw=discharge_limit,
+    )
+    optimizer_charge_kw = schedule_diagnostics["optimizer_scheduled_charge_kw"]
+    optimizer_schedule_status = schedule_diagnostics["optimizer_schedule_status"]
 
     if ev_priority:
         return {
             "status": "ev_priority",
             "action": "native_ev_priority",
+            **schedule_diagnostics,
             "reason": (
                 "An urgent manual departure takes precedence; the global optimizer "
                 "will not force battery dispatch."
@@ -398,6 +473,7 @@ def recommend_global_dispatch(
             "power_limited": desired_kw + 1e-6 < required_discharge_kw,
             "battery_soc_pct": round(soc, 1),
             "safe_grid_import_kw": round(safe_grid_kw, 3),
+            **schedule_diagnostics,
             "reason": (
                 "The projected 15-minute grid import exceeds the safety target. "
                 "The Reserva may discharge only the additional power required "
@@ -440,12 +516,7 @@ def recommend_global_dispatch(
                     "requested_power_kw": round(desired_kw, 3),
                     "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
                     "forecast_alignment_status": forecast_alignment_status,
-                    "optimizer_schedule_status": optimizer_schedule_status,
-                    "optimizer_scheduled_charge_kw": (
-                        round(optimizer_charge_kw, 3)
-                        if optimizer_charge_kw is not None
-                        else None
-                    ),
+                    **schedule_diagnostics,
                     "battery_soc_pct": round(soc, 1),
                     "target_soc_pct": round(target, 1),
                     "reason": (
@@ -464,12 +535,7 @@ def recommend_global_dispatch(
             "protected_house_load_kw": protected_house_load_kw,
             "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
             "forecast_alignment_status": forecast_alignment_status,
-            "optimizer_schedule_status": optimizer_schedule_status,
-            "optimizer_scheduled_charge_kw": (
-                round(optimizer_charge_kw, 3)
-                if optimizer_charge_kw is not None
-                else None
-            ),
+            **schedule_diagnostics,
             "battery_soc_pct": round(soc, 1),
             "target_soc_pct": round(target, 1),
             "reason": (
@@ -504,12 +570,7 @@ def recommend_global_dispatch(
             "status": "forecast_unavailable",
             "action": "none",
             "forecast_alignment_status": forecast_alignment_status,
-            "optimizer_schedule_status": optimizer_schedule_status,
-            "optimizer_scheduled_charge_kw": (
-                round(optimizer_charge_kw, 3)
-                if optimizer_charge_kw is not None
-                else None
-            ),
+            **schedule_diagnostics,
             "reason": (
                 "The conservative PV P10 and household-load P90 forecasts must both "
                 "cover the next two hours with valid, matching quarter-hour timestamps."
@@ -522,6 +583,7 @@ def recommend_global_dispatch(
         "battery_soc_pct": round(soc, 1),
         "target_soc_pct": round(target, 1),
         "safe_grid_import_kw": round(safe_grid_kw, 3),
+        **schedule_diagnostics,
         "reason": (
             "No forced action is justified; Fronius native self-consumption "
             "remains in control."

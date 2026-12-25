@@ -1,6 +1,6 @@
 # HEMS development roadmap
 
-**Current baseline: v0.9.0 alpha.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.9.1.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 ## Model lifecycle and activation
 
@@ -16,6 +16,14 @@
 | EV trip planner | Always calculates planning information when a plan or mobility evidence exists | Vehicle planning SoC is a snapshot only; it is never live charging feedback |
 
 The `HEMS model runtime` diagnostic sensor is the single overview of enabled state, runtime status, current action, source, confidence and blocking reason. A model marked enabled is not necessarily ready: `warming_up`, `stale`, `unavailable`, `waiting_*` and `baseline_recovery_blocked` remain meaningful states and must not be presented as successful operation.
+
+## Delivered in v0.9.1 — full dispatch schedule integrity
+
+- Validate all 96 quarter-hour schedule rows before accepting the current slot, including timezone-aware timestamps, contiguous 15-minute intervals, finite bounded charge/discharge/grid values and mutually exclusive battery direction.
+- Expose the current scheduled charge, discharge, point grid import and stress grid import through the existing Global Optimizer model-runtime diagnostics.
+- Keep DP discharge and grid-import values advisory. Live peak support remains based on measured quarter-hour projection, while hard SoC and actuator interlocks retain priority.
+- Malformed future slots invalidate the complete schedule rather than allowing a partial schedule to appear trustworthy.
+- No new entities, options or control actions.
 
 ## Delivered in v0.9.0 alpha — grid-aware battery charging
 

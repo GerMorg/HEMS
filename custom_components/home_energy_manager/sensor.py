@@ -487,6 +487,18 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
             "optimizer_scheduled_charge_kw": fronius_control.get(
                 "optimizer_scheduled_charge_kw"
             ),
+            "optimizer_scheduled_discharge_kw": fronius_control.get(
+                "optimizer_scheduled_discharge_kw"
+            ),
+            "optimizer_scheduled_grid_import_kw": fronius_control.get(
+                "optimizer_scheduled_grid_import_kw"
+            ),
+            "optimizer_scheduled_stress_grid_import_kw": fronius_control.get(
+                "optimizer_scheduled_stress_grid_import_kw"
+            ),
+            "optimizer_schedule_validated_slots": fronius_control.get(
+                "optimizer_schedule_validated_slots"
+            ),
         },
         "ev_charge_planner": {
             "enabled": True,
