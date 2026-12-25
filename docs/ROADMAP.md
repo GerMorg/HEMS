@@ -10,7 +10,7 @@
 | PV forecast verification | Always records and verifies forecasts when measured PV data are available | Valid PV power samples; metrics appear after sufficient verified intervals |
 | Household load learning | Always learns and forecasts base and total household demand | Valid timestamped load history; confidence increases as history accumulates |
 | Calendar features | Always enrich load learning | Austrian state and optional read-only HA calendar |
-| Mobility learning | Always evaluates available vehicle connection / odometer evidence | GO-E connection and odometer signals; completed-trip support accumulates only from valid transitions |
+| Mobility learning | Always evaluates available vehicle connection / odometer evidence | GO-E connection signal; odometer additionally required to label completed-trip distances |
 | 24-hour economic dispatch | Opt-in; read-only | Enable Shadow economics, or enable Global Optimizer while operating mode is Active |
 | Global Reserva optimizer | Opt-in; may actuate only in Active | Enable Global Optimizer; native Fronius mappings, WChaMax, watchdog and fresh telemetry must pass |
 | EV trip planner | Always calculates planning information when a plan or mobility evidence exists | Vehicle planning SoC is a snapshot only; it is never live charging feedback |
