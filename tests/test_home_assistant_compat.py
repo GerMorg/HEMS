@@ -7,7 +7,7 @@ import tomllib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import probatio
 from homeassistant.config_entries import OptionsFlowWithReload
@@ -2186,6 +2186,141 @@ def test_trip_plan_button_enables_after_form_and_live_prerequisites_are_ready() 
 
     history.trip_draft["time_confirmed"] = False
     assert HEMSPlanTripButton.available.fget(button) is False
+
+
+def _global_dispatch_adapter(now: datetime):
+    states = {
+        "switch.fronius_grid_charging": SimpleNamespace(
+            state="off",
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
+    }
+    hass = SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: states.get(entity_id)))
+    coordinator = SimpleNamespace(
+        history=SimpleNamespace(control_baselines={}),
+        options={
+            "global_optimizer_enabled": True,
+            "global_optimizer_target_soc_pct": 55.0,
+            "battery_capacity_kwh": 10.0,
+            "battery_max_charge_kw": 4.0,
+            "battery_max_discharge_kw": 4.0,
+            "battery_reserve_soc_pct": 20.0,
+            "grid_limit_kw": 10.0,
+            "safety_margin_pct": 10.0,
+            "fronius_charge_limit_entity": "number.fronius_charge_limit",
+            "fronius_charge_limit_switch_entity": "switch.fronius_charge_limit",
+            "fronius_discharge_limit_entity": "number.fronius_discharge_limit",
+            "fronius_discharge_limit_switch_entity": "switch.fronius_discharge_limit",
+            "fronius_grid_charging_switch_entity": "switch.fronius_grid_charging",
+        },
+    )
+    adapter = HEMSControlAdapter(hass, coordinator)
+    adapter._fronius_global_entities_ready = lambda _now: (True, None, 10_000.0)
+    adapter._capture_baseline = AsyncMock(return_value=True)
+    adapter.async_restore_originals = AsyncMock(
+        return_value={"restored": [], "failures": []}
+    )
+    return adapter
+
+
+def test_global_pv_charge_writes_valid_fronius_pair_before_enabling_limits() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        adapter = _global_dispatch_adapter(now)
+        writes = []
+
+        async def write(entity_id, value):
+            writes.append((entity_id, value))
+            return True
+
+        adapter._write_entity = write
+        decision = {
+            "status": "ready",
+            "action": "force_pv_charge",
+            "requested_power_kw": 2.0,
+            "limit_pct": -20,
+        }
+        data = {
+            "sensor_age_seconds": {
+                "battery_soc": 30,
+                "battery_power": 10,
+            },
+            "battery_soc_pct": 40.0,
+            "battery_power_w": 0.0,
+            "load_forecast_sample_age_seconds": 60,
+            "pv_forecast_age_seconds": 60,
+            "projected_quarter_import_kw": 0.0,
+            "quarter_import_status": "ready",
+            "pv_forecast_profile_24h": [],
+            "learning_total_load_profile_24h": [],
+        }
+        with patch.object(actuator_module, "recommend_global_dispatch", return_value=decision):
+            result = await adapter._apply_global_battery_dispatch(data, now, ev_control=None)
+
+        assert result["status"] == "active"
+        assert result["fronius_action"] == "force_pv_charge"
+        assert writes == [
+            ("switch.fronius_charge_limit", False),
+            ("switch.fronius_discharge_limit", False),
+            ("number.fronius_charge_limit", 100),
+            ("number.fronius_discharge_limit", -20),
+            ("number.fronius_charge_limit", 40),
+            ("switch.fronius_charge_limit", True),
+            ("switch.fronius_discharge_limit", True),
+        ]
+
+    asyncio.run(exercise())
+
+
+def test_global_peak_discharge_uses_positive_discharge_cap_and_negative_charge_floor() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        adapter = _global_dispatch_adapter(now)
+        writes = []
+
+        async def write(entity_id, value):
+            writes.append((entity_id, value))
+            return True
+
+        adapter._write_entity = write
+        decision = {
+            "status": "ready",
+            "action": "force_discharge",
+            "requested_power_kw": 2.01,
+            "limit_pct": -21,
+        }
+        data = {
+            "sensor_age_seconds": {
+                "battery_soc": 30,
+                "battery_power": 10,
+            },
+            "battery_soc_pct": 80.0,
+            "battery_power_w": 0.0,
+            "load_forecast_sample_age_seconds": 60,
+            "pv_forecast_age_seconds": 60,
+            "projected_quarter_import_kw": 9.8,
+            "quarter_import_status": "ready",
+            "pv_forecast_profile_24h": [],
+            "learning_total_load_profile_24h": [],
+        }
+        with patch.object(actuator_module, "recommend_global_dispatch", return_value=decision):
+            result = await adapter._apply_global_battery_dispatch(data, now, ev_control=None)
+
+        assert result["status"] == "active"
+        assert result["fronius_action"] == "force_discharge"
+        assert writes == [
+            ("switch.fronius_charge_limit", False),
+            ("switch.fronius_discharge_limit", False),
+            ("number.fronius_discharge_limit", 100),
+            ("number.fronius_charge_limit", -21),
+            ("number.fronius_discharge_limit", 40),
+            ("switch.fronius_charge_limit", True),
+            ("switch.fronius_discharge_limit", True),
+        ]
+
+    asyncio.run(exercise())
 
 
 def test_manual_trip_priority_releases_fronius_battery_above_protection_reserve() -> None:
