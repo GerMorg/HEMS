@@ -1,9 +1,19 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.1  
+**Version:** 0.9.2  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.9.2 – Ereignisbasierte Mobilitätshistorie
+
+GO-E-Verbindungswechsel und echte Kilometerstandsänderungen werden bei jedem
+15-Sekunden-Coordinator-Zyklus separat erfasst. Sie sind nicht mehr an die
+fünfminütige Energielern-Stichprobe gekoppelt. Die Mobilitätsevidenz wird in
+einem eigenen HA-Store unmittelbar persistiert und bei Änderungen neu bewertet.
+Vorhandene Mobilitätsdaten aus der alten Rohhistorie werden migriert.
+Zusätzliche Ereignisse beeinflussen weder die Haushaltslastprofile noch die
+Live-Laderegelung. Der ID.4-SoC bleibt ausschließlich ein Planungs-Snapshot.
 
 ## 0.9.0 alpha – Prognosebasierte Netzgrenze für Batterieladung
 
@@ -101,9 +111,10 @@ flowchart TD
     A["Home Assistant Entitäten<br/>Fronius · go-e · ID.4 · Wetter/Kalender"] --> B["Coordinator<br/>Mapping · Zeitstempel · Einheiten · Freshness"]
     B --> C["Energiebilanz<br/>PV + Netzbezug − Einspeisung − Batterieladung<br/>+ Batterieentladung"]
     B --> H["Rohhistorie<br/>5-Minuten-Samples · 45 Tage"]
+    B --> M["Mobilitätsereignisse<br/>GO-E-Übergänge + Kilometerstandsänderungen"]
     C --> H
     H --> L1["Lastlernen<br/>15-Minuten-Profile · 730 Tage"]
-    H --> L2["Mobilitätslernen<br/>GO-E-An-/Abstecken + Kilometerstand"]
+    M --> L2["Mobilitätslernen<br/>persistente Ereignisfolge"]
     W["Wetter-/PV-Quellen"] --> P["PV-Prognose<br/>Wetter → Einstrahlung → PV-Leistung"]
     L1 --> F["Lastprognose<br/>P10 / P50 / P90 · 24 h bis 7 Tage"]
     P --> F2["PV-Prognoseprofil<br/>24 h"]
@@ -129,7 +140,7 @@ Der Coordinator normalisiert Eingaben. Die reinen Kernmodule unter `hem_core/` b
 |---|---|---|
 | `coordinator.py` | Datenaufnahme, Normalisierung, Aggregation und Orchestrierung | Gemeinsamer Snapshot; kein Geräteprotokoll |
 | `discovery.py` | Vorschläge zur Sensorzuordnung | Vorschläge; automatische Zuordnung nur nach Opt-in |
-| `history.py` | Persistenz von Rohsamples, Netzintervallen, PV-Verifikation und Lastprofilen | HA Store; kein Aktor |
+| `history.py` | Persistenz von Rohsamples, separater Mobilitätsereignisse, Netzintervallen, PV-Verifikation und Lastprofilen | HA Store; kein Aktor |
 | `hem_core/energy.py` | Einheiten, Energiebilanz, Peak-/Energie-Helfer | Reine Berechnungen |
 | `hem_core/learning.py` | Kalender-/Saison-bewusste Lastprognose | P10/P50/P90 über bis zu 672 Slots |
 | `hem_core/mobility.py` | Fahrtmuster, Abfahrtszeit, Kilometerstands-Distanzen und Abfahrtsmuster | Mobilitätsplan und Evidenzzähler; read-only |
