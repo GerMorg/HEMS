@@ -385,11 +385,12 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
     fronius_control = control.get("fronius") or {}
     mobility = data.get("mobility_learning") or {}
     forecast_status = data.get("pv_forecast_status", "unavailable")
+    forecast_points = int(data.get("pv_forecast_points") or 0)
     learning_status = data.get("learning_status", "warming_up")
     economics_enabled = bool(options.get("shadow_economics_enabled", False))
     global_enabled = bool(options.get("global_optimizer_enabled", False))
     dispatch_enabled = economics_enabled or (mode == "active" and global_enabled)
-    forecast_ok = forecast_status not in {"unavailable", "error", "outside_area", None}
+    forecast_ok = forecast_points > 0 and bool(data.get("pv_forecast_profile_24h"))
     learning_ready = learning_status == "established"
     verification_count = int(data.get("pv_forecast_verified_count") or 0)
 
@@ -399,6 +400,7 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
             "pv_forecast": {
                 "enabled": True,
                 "status": "running" if forecast_ok else forecast_status,
+                "forecast_points": forecast_points,
                 "source": data.get("pv_forecast_source"),
                 "reason": data.get("pv_forecast_error"),
             },
