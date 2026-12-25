@@ -17,7 +17,12 @@ def _profiles(*, surplus: bool = False):
             f"{(index % 4) * 15:02d}:00+01:00"
         )
         pv.append({"datetime": timestamp, "watts": pv_w, "p10": pv_w * 0.85})
-        load.append({"datetime": timestamp, "watts": load_w, "p90_w": load_w * 1.1})
+        load.append({
+            "datetime": timestamp,
+            "watts": load_w,
+            "p90_w": load_w * 1.1,
+            "confidence_pct": 90.0,
+        })
     return pv, load
 
 
@@ -136,6 +141,19 @@ def test_stale_battery_power_blocks_forced_peak_discharge():
         battery_power_age_seconds=61,
     )
     assert result["action"] == "native_self_consumption"
+
+
+def test_missing_cost_schedule_does_not_block_pv_priority():
+    result = _recommend(surplus=True, dispatch_plan={"status": "import_price_not_configured"})
+    assert result["action"] == "force_pv_charge"
+
+
+def test_low_household_load_confidence_blocks_forced_pv_charge():
+    pv, load = _profiles(surplus=True)
+    for point in load[:8]:
+        point["confidence_pct"] = 20.0
+    result = _recommend(pv_profile=pv, load_profile=load)
+    assert result["action"] == "protect_battery"
 
 
 def test_missing_forecast_still_protects_connected_ev_battery():
