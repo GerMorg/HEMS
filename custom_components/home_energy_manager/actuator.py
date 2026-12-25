@@ -79,6 +79,7 @@ EV_CONNECTION_MAX_AGE_SECONDS = 120
 GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
 GOE_WRITE_VERIFY_TIMEOUT_SECONDS = 3.0
 GOE_SESSION_ENERGY_MAX_AGE_SECONDS = 120
+EV_CHARGING_POWER_MAX_AGE_SECONDS = 60
 GOE_CHARGE_ENERGY_LIMIT_ROLE = "goe_charge_energy_limit"
 GOE_LMO_DEFAULT = "3"
 GOE_LMO_ECO = "4"
@@ -1079,7 +1080,7 @@ class HEMSControlAdapter:
             if (
                 data.get("ev_charging_power_w") is None
                 or ev_age is None
-                or ev_age > GOE_SESSION_ENERGY_MAX_AGE_SECONDS
+                or ev_age > EV_CHARGING_POWER_MAX_AGE_SECONDS
             ):
                 return None
         try:
