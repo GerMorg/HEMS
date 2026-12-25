@@ -32,6 +32,7 @@ from .const import (
     CONF_EV_PLANNING_SOC_ENTITY,
     CONF_EXPORT_COMPENSATION,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
+    CONF_GLOBAL_OPTIMIZER_ENABLED,
     CONF_GRID_EXPORT_POWER_SIGN,
     CONF_GRID_IMPORT_POWER_SIGN,
     CONF_GRID_LIMIT_KW,
@@ -1635,7 +1636,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "completed_quarter_hours": len(self.history.intervals),
             "grid_limit_kw": grid_limit,
             "safety_margin_pct": margin,
-            "global_optimizer_enabled": bool(self.options.get(CONF_GLOBAL_OPTIMIZER_ENABLED, False)),
+            "global_optimizer_enabled": bool(
+                self.options.get(CONF_GLOBAL_OPTIMIZER_ENABLED, False)
+            ),
             "mode": mode,
             "shadow_recommendation": recommendation,
             "last_action": recommendation.get("action"),
