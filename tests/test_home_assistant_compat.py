@@ -2323,6 +2323,87 @@ def test_global_peak_discharge_uses_positive_discharge_cap_and_negative_charge_f
     asyncio.run(exercise())
 
 
+def test_global_fronius_restore_disables_both_limits_before_restoring_values() -> None:
+    async def exercise() -> None:
+        baselines = {
+            "fronius_charge_limit": {
+                "entity_id": "number.fronius_charge_limit",
+                "domain": "number",
+                "value": 40.0,
+            },
+            "fronius_charge_limit_switch": {
+                "entity_id": "switch.fronius_charge_limit",
+                "domain": "switch",
+                "value": True,
+            },
+            "fronius_discharge_limit": {
+                "entity_id": "number.fronius_discharge_limit",
+                "domain": "number",
+                "value": 100.0,
+            },
+            "fronius_discharge_limit_switch": {
+                "entity_id": "switch.fronius_discharge_limit",
+                "domain": "switch",
+                "value": True,
+            },
+        }
+
+        class History:
+            control_baselines = baselines
+
+            def remove_control_baselines(self, roles):
+                for role in roles:
+                    self.control_baselines.pop(role, None)
+
+            async def async_save(self, force=False):
+                return None
+
+        coordinator = SimpleNamespace(
+            history=History(),
+            options={
+                "fronius_charge_limit_entity": "number.fronius_charge_limit",
+                "fronius_charge_limit_switch_entity": "switch.fronius_charge_limit",
+                "fronius_discharge_limit_entity": "number.fronius_discharge_limit",
+                "fronius_discharge_limit_switch_entity": "switch.fronius_discharge_limit",
+            },
+        )
+        adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+        writes = []
+
+        async def write(entity_id, value):
+            writes.append((entity_id, value))
+            return True
+
+        adapter._write_entity = write
+        result = await adapter.async_restore_originals(
+            roles={
+                "fronius_charge_limit",
+                "fronius_charge_limit_switch",
+                "fronius_discharge_limit",
+                "fronius_discharge_limit_switch",
+            }
+        )
+
+        assert result["failures"] == []
+        assert result["restored"] == [
+            "fronius_charge_limit",
+            "fronius_charge_limit_switch",
+            "fronius_discharge_limit",
+            "fronius_discharge_limit_switch",
+        ]
+        assert writes == [
+            ("switch.fronius_charge_limit", False),
+            ("switch.fronius_discharge_limit", False),
+            ("number.fronius_charge_limit", 40.0),
+            ("switch.fronius_charge_limit", True),
+            ("number.fronius_discharge_limit", 100.0),
+            ("switch.fronius_discharge_limit", True),
+        ]
+        assert adapter.history.control_baselines == {}
+
+    asyncio.run(exercise())
+
+
 def test_manual_trip_priority_releases_fronius_battery_above_protection_reserve() -> None:
     async def exercise() -> None:
         coordinator = SimpleNamespace(
