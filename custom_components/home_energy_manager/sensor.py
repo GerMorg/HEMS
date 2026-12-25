@@ -384,9 +384,8 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
     ev_control = control.get("ev") or {}
     fronius_control = control.get("fronius") or {}
     mobility = data.get("mobility_learning") or {}
-    mobility_configured = bool(
-        options.get("ev_connected_entity") or options.get("ev_odometer_entity")
-    )
+    connection_configured = bool(options.get("ev_connected_entity"))
+    odometer_configured = bool(options.get("ev_odometer_entity"))
     forecast_status = data.get("pv_forecast_status", "unavailable")
     forecast_points = int(data.get("pv_forecast_points") or 0)
     learning_status = data.get("learning_status", "warming_up")
@@ -401,6 +400,7 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
     models = {
         "pv_forecast": {
             "enabled": True,
+            "ready": forecast_ok,
             "status": "running" if forecast_ok else forecast_status,
             "forecast_points": forecast_points,
             "source": data.get("pv_forecast_source"),
@@ -408,12 +408,14 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
         },
         "pv_forecast_verification": {
             "enabled": True,
+            "ready": verification_count >= 4,
             "status": "calibrating" if verification_count < 4 else "scoring",
             "verified_intervals": verification_count,
             "metrics": data.get("pv_forecast_verification_metrics", []),
         },
         "household_load_learning": {
             "enabled": True,
+            "ready": learning_ready,
             "status": "ready" if learning_ready else learning_status,
             "confidence_pct": data.get("learning_confidence_pct"),
             "support_days": data.get("learning_support_days"),
@@ -421,29 +423,39 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
         },
         "calendar_features": {
             "enabled": True,
+            "ready": data.get("learning_calendar_status") == "ready",
             "status": data.get("learning_calendar_status", "warming_up"),
             "austrian_state": data.get("learning_calendar_state"),
             "reason": data.get("learning_calendar_error"),
         },
         "mobility_learning": {
-            "enabled": mobility_configured,
+            "enabled": connection_configured,
+            "ready": connection_configured and mobility.get("status") == "learned",
             "status": (
                 mobility.get("status", "warming_up")
-                if mobility_configured
-                else "not_configured"
+                if connection_configured
+                else "connection_entity_not_configured"
             ),
+            "connection_entity_configured": connection_configured,
+            "odometer_entity_configured": odometer_configured,
             "completed_trip_support": mobility.get("completed_trip_support", 0),
             "minimum_support": mobility.get("minimum_support", 3),
-            "reason": mobility.get("reason"),
+            "reason": (
+                mobility.get("reason")
+                if connection_configured
+                else "Map the GO-E vehicle-connection entity to collect trip boundaries."
+            ),
         },
         "grid_peak_estimator": {
             "enabled": True,
+            "ready": data.get("quarter_import_status") == "ready",
             "status": data.get("quarter_import_status", "waiting_for_grid_samples"),
             "projected_import_kw": data.get("projected_quarter_import_kw"),
             "headroom_kw": data.get("quarter_import_headroom_kw"),
         },
         "economic_dispatch": {
             "enabled": dispatch_enabled,
+            "ready": dispatch_enabled and data.get("shadow_energy_plan_status") == "ready",
             "status": (
                 data.get("shadow_energy_plan_status", "waiting")
                 if dispatch_enabled
@@ -469,6 +481,11 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
         },
         "global_optimizer": {
             "enabled": global_enabled,
+            "ready": (
+                global_enabled
+                and mode == "active"
+                and fronius_control.get("status") in {"active", "ready"}
+            ),
             "status": (
                 fronius_control.get("status", "waiting_for_control_cycle")
                 if global_enabled and mode == "active"
@@ -501,7 +518,15 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
             ),
         },
         "ev_charge_planner": {
-            "enabled": True,
+            "enabled": bool(options.get("ev_connected_entity")),
+            "ready": ev_control.get("planning_status", ev_control.get("status"))
+            in {
+                "trip_energy_already_available",
+                "eco",
+                "automatic_stop",
+                "default_charge",
+                "default_charge_waiting_for_energy",
+            },
             "status": ev_control.get(
                 "planning_status", ev_control.get("status", "waiting")
             ),
@@ -510,10 +535,7 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
             "uses_vehicle_soc_for_live_control": False,
         },
     }
-    models_ready = sum(
-        1 for model in models.values()
-        if model.get("status") in {"ready", "running", "established", "active", "scoring"}
-    )
+    models_ready = sum(1 for model in models.values() if model.get("ready") is True)
     return {
         "operating_mode": mode,
         "models_ready": models_ready,
