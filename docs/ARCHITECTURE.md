@@ -22,7 +22,7 @@
 The battery planner is still a read-only 24-hour dynamic-programming solver.
 When **Global optimizer in Active** is enabled, the Fronius actuator consumes
 its ready schedule together with the live grid projection, battery SoC,
-fresh battery power, conservative PV P10 and household-load P90 forecasts,
+fresh battery power, conservative PV P10 and learned household-base-load P90 forecasts,
 and the existing HEMS-owned EV trip shortfall. No ID.4 live SoC enters this
 decision.
 
@@ -108,7 +108,7 @@ native minimum or backup reserve.
 The cost optimizer still uses constant import/export prices across its
 24-hour horizon. Its schedule is an optional economic input: without tariff
 prices, the global safety/priority decisions can still use fresh PV P10,
-household-load P90 (with at least 40% learning confidence), battery and grid
+household-base-load P90 (with at least 40% learning confidence), battery and grid
 telemetry. It does not yet include a time-varying tariff, explicit capacity-fee
 function, or a full joint EV/battery mixed-integer schedule.
 The global layer coordinates the high-priority control rules around the
