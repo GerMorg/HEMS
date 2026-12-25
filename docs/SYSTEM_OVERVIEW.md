@@ -1,9 +1,13 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.8.3  
+**Version:** 0.8.4  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.8.4 – Gesamtlast für PV-Überschuss
+
+Der Global Optimizer verwendet für die konservative PV-Überschussberechnung das gelernte Gesamtlastprofil einschließlich EV-Verbrauch. Die separat abgeleitete Haushaltsgrundlast bleibt ausschließlich die Bezugsgröße für die Begrenzung der Reserva-Entladung. Damit wird ein bereits ladender ID.4 nicht fälschlich als ungenutzter PV-Überschuss interpretiert.
 
 ## 0.8.3 – Verbindlichkeit des Economic Dispatch
 
