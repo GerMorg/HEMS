@@ -66,6 +66,14 @@ class EnergyHistory:
             serialize_in_event_loop=False,
         )
         self.samples: list[dict[str, Any]] = []
+        self.mobility_samples: list[dict[str, Any]] = []
+        self._mobility_dirty = False
+        self._mobility_store = Store(
+            hass,
+            STORAGE_VERSION,
+            f"{DOMAIN}_{entry_id}_mobility",
+            serialize_in_event_loop=False,
+        )
         self.intervals: list[dict[str, Any]] = []
         self.pv_forecasts: list[dict[str, Any]] = []
         self.load_profiles: list[dict[str, Any]] = []
@@ -99,10 +107,39 @@ class EnergyHistory:
         """Load the rolling raw store and month-partitioned long-term load profiles."""
         stored = await self._store.async_load()
         if not isinstance(stored, dict):
-            return
+            stored = {}
         self.samples = (
             stored.get("samples", []) if isinstance(stored.get("samples"), list) else []
         )
+        # Migrate old five-minute mobility observations and merge the dedicated
+        # event stream without duplicating identical observations.
+        legacy_mobility = [
+            item for item in self.samples
+            if isinstance(item, dict) and isinstance(item.get("ev_connected"), bool)
+        ]
+        mobility_store = await self._mobility_store.async_load()
+        stored_mobility = (
+            mobility_store.get("samples", [])
+            if isinstance(mobility_store, dict)
+            and isinstance(mobility_store.get("samples"), list)
+            else []
+        )
+        merged_mobility: dict[tuple[Any, ...], dict[str, Any]] = {}
+        for item in [*legacy_mobility, *stored_mobility]:
+            if not isinstance(item, dict) or not isinstance(item.get("ev_connected"), bool):
+                continue
+            timestamp = item.get("timestamp")
+            if not isinstance(timestamp, str):
+                continue
+            identity = (
+                timestamp, item.get("ev_connected"), item.get("ev_odometer_km"),
+                item.get("ev_odometer_updated_at"),
+            )
+            merged_mobility[identity] = dict(item)
+        self.mobility_samples = sorted(
+            merged_mobility.values(), key=lambda item: str(item.get("timestamp", ""))
+        )
+        self._mobility_dirty = bool(legacy_mobility) and not stored_mobility
         baselines = stored.get("control_baselines", {})
         self.control_baselines = (
             {str(key): value for key, value in baselines.items() if isinstance(value, dict)}
@@ -210,6 +247,56 @@ class EnergyHistory:
             if latest_profile_epoch is None or sample_bucket > latest_profile_epoch:
                 self._record_load_profile(sample)
         self._trim()
+        await self.async_save_mobility()
+
+    def add_mobility_sample(
+        self,
+        timestamp: datetime,
+        *,
+        ev_connected: bool | None,
+        ev_odometer_km: float | None,
+        ev_odometer_updated_at: str | None,
+    ) -> bool:
+        """Record changed GO-E connection and odometer evidence separately."""
+        if timestamp.tzinfo is None or not isinstance(ev_connected, bool):
+            return False
+        try:
+            odometer = float(ev_odometer_km) if ev_odometer_km is not None else None
+        except (TypeError, ValueError, OverflowError):
+            odometer = None
+        if odometer is not None and (
+            not isfinite(odometer) or not 0 <= odometer <= 2_000_000
+        ):
+            odometer = None
+        sample = {
+            "timestamp": timestamp.astimezone(UTC).isoformat(),
+            "ev_connected": ev_connected,
+            "ev_odometer_km": odometer,
+            "ev_odometer_updated_at": ev_odometer_updated_at,
+        }
+        if self.mobility_samples:
+            previous = self.mobility_samples[-1]
+            signature = (
+                sample["ev_connected"], sample["ev_odometer_km"],
+                sample["ev_odometer_updated_at"],
+            )
+            previous_signature = (
+                previous.get("ev_connected"), previous.get("ev_odometer_km"),
+                previous.get("ev_odometer_updated_at"),
+            )
+            if signature == previous_signature:
+                return False
+        self.mobility_samples.append(sample)
+        self._mobility_dirty = True
+        self._trim()
+        return True
+
+    async def async_save_mobility(self) -> None:
+        """Persist trip-boundary evidence immediately in its own compact store."""
+        if not self._mobility_dirty:
+            return
+        await self._mobility_store.async_save({"samples": self.mobility_samples})
+        self._mobility_dirty = False
 
     def capture_control_baseline(
         self, role: str, *, entity_id: str, domain: str, value: Any
@@ -591,6 +678,10 @@ class EnergyHistory:
             for forecast in self.pv_forecasts
             if _timestamp_in_range(forecast.get("issued_at"), raw_cutoff_ts)
         ][-5000:]
+        self.mobility_samples = [
+            sample for sample in self.mobility_samples
+            if _timestamp_in_range(sample.get("timestamp"), raw_cutoff_ts)
+        ][-20_000:]
 
         profile_cutoff_ts = (
             now - timedelta(days=PROFILE_RETENTION_DAYS)
@@ -630,6 +721,8 @@ class EnergyHistory:
             and (self._dirty_profile_months or self._removed_profile_months)
         ):
             return
+
+        await self.async_save_mobility()
 
         if profiles_due:
             for month_key in sorted(self._dirty_profile_months):
