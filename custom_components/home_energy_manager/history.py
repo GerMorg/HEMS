@@ -124,6 +124,14 @@ class EnergyHistory:
             and isinstance(mobility_store.get("samples"), list)
             else []
         )
+        def mobility_identity(item: dict[str, Any]) -> tuple[Any, ...]:
+            return (
+                item.get("timestamp"),
+                item.get("ev_connected"),
+                item.get("ev_odometer_km"),
+                item.get("ev_odometer_updated_at"),
+            )
+
         merged_mobility: dict[tuple[Any, ...], dict[str, Any]] = {}
         for item in [*legacy_mobility, *stored_mobility]:
             if not isinstance(item, dict) or not isinstance(item.get("ev_connected"), bool):
@@ -131,15 +139,16 @@ class EnergyHistory:
             timestamp = item.get("timestamp")
             if not isinstance(timestamp, str):
                 continue
-            identity = (
-                timestamp, item.get("ev_connected"), item.get("ev_odometer_km"),
-                item.get("ev_odometer_updated_at"),
-            )
-            merged_mobility[identity] = dict(item)
+            merged_mobility[mobility_identity(item)] = dict(item)
         self.mobility_samples = sorted(
             merged_mobility.values(), key=lambda item: str(item.get("timestamp", ""))
         )
-        self._mobility_dirty = bool(legacy_mobility) and not stored_mobility
+        stored_identities = {
+            mobility_identity(item)
+            for item in stored_mobility
+            if isinstance(item, dict) and isinstance(item.get("ev_connected"), bool)
+        }
+        self._mobility_dirty = set(merged_mobility) != stored_identities
         baselines = stored.get("control_baselines", {})
         self.control_baselines = (
             {str(key): value for key, value in baselines.items() if isinstance(value, dict)}
@@ -678,10 +687,13 @@ class EnergyHistory:
             for forecast in self.pv_forecasts
             if _timestamp_in_range(forecast.get("issued_at"), raw_cutoff_ts)
         ][-5000:]
-        self.mobility_samples = [
+        retained_mobility = [
             sample for sample in self.mobility_samples
             if _timestamp_in_range(sample.get("timestamp"), raw_cutoff_ts)
         ][-20_000:]
+        if len(retained_mobility) != len(self.mobility_samples):
+            self._mobility_dirty = True
+        self.mobility_samples = retained_mobility
 
         profile_cutoff_ts = (
             now - timedelta(days=PROFILE_RETENTION_DAYS)
