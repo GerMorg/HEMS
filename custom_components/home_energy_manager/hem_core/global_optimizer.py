@@ -62,6 +62,7 @@ def recommend_global_dispatch(
     pv_forecast_age_seconds: float | None,
     pv_profile: list[dict[str, Any]],
     load_profile: list[dict[str, Any]],
+    dispatch_plan: dict[str, Any] | None = None,
     projected_quarter_net_import_kw: float | None,
     quarter_import_status: str | None,
     grid_limit_kw: float,
@@ -149,6 +150,13 @@ def recommend_global_dispatch(
     ev_shortfall = _finite(ev_charge_shortfall_wh)
     ev_has_known_shortfall = ev_shortfall is not None
     ev_needs_energy = ev_has_known_shortfall and ev_shortfall > 100.0
+    optimizer_charge_kw = 0.0
+    if isinstance(dispatch_plan, dict) and dispatch_plan.get("status") == "ready":
+        hourly = dispatch_plan.get("hourly_schedule")
+        if isinstance(hourly, list) and hourly and isinstance(hourly[0], dict):
+            scheduled_charge_w = _finite(hourly[0].get("battery_charge_power_w"))
+            if scheduled_charge_w is not None and 0 <= scheduled_charge_w <= 50_000:
+                optimizer_charge_kw = scheduled_charge_w / 1000.0
 
     if ev_priority:
         return {
@@ -201,7 +209,12 @@ def recommend_global_dispatch(
         )
         if solar_surplus_kwh >= 0.20 and not ev_needs_energy:
             average_surplus_kw = solar_surplus_kwh / 2.0
-            desired_kw = min(charge_limit, max(0.2, average_surplus_kw))
+            # The DP schedule is the economic planning layer; the PV P10 /
+            # load P90 surplus is the real-time safety bound on PV-only charging.
+            desired_kw = min(
+                charge_limit,
+                max(0.2, min(average_surplus_kw, optimizer_charge_kw or average_surplus_kw)),
+            )
             percent = min(40, max(1, ceil(desired_kw / charge_limit * 100.0)))
             return {
                 "status": "ready",
@@ -209,6 +222,7 @@ def recommend_global_dispatch(
                 "limit_pct": -percent,
                 "requested_power_kw": round(desired_kw, 3),
                 "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
+                "optimizer_scheduled_charge_kw": round(optimizer_charge_kw, 3),
                 "battery_soc_pct": round(soc, 1),
                 "target_soc_pct": round(target, 1),
                 "reason": (
