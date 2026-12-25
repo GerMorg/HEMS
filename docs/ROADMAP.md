@@ -1,6 +1,6 @@
 # HEMS development roadmap
 
-**Current baseline: v0.8.1 alpha.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.8.2 alpha.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 ## Model lifecycle and activation
 
@@ -16,6 +16,13 @@
 | EV trip planner | Always calculates planning information when a plan or mobility evidence exists | Vehicle planning SoC is a snapshot only; it is never live charging feedback |
 
 The `HEMS model runtime` diagnostic sensor is the single overview of enabled state, runtime status, current action, source, confidence and blocking reason. A model marked enabled is not necessarily ready: `warming_up`, `stale`, `unavailable`, `waiting_*` and `baseline_recovery_blocked` remain meaningful states and must not be presented as successful operation.
+
+## Delivered in v0.8.2
+
+- Require valid timezone-aware, contiguous quarter-hour PV P10 and household-load P90 forecasts for the Global Optimizer's two-hour surplus calculation.
+- Align both forecast series slot-by-slot within 60 seconds and validate conservative quantile direction.
+- Block forced PV-only charging when either forecast is missing, malformed, internally discontinuous or time-misaligned; retain independent battery protection and measured grid-peak handling.
+- Expose forecast alignment status in the decision result and add regression tests for offset windows, internal gaps, naive timestamps and inverted bands.
 
 ## Delivered in v0.8.1
 

@@ -7,6 +7,7 @@ before any write is made.
 
 from __future__ import annotations
 
+from datetime import datetime
 from math import ceil, floor, isfinite
 from typing import Any
 
@@ -15,6 +16,9 @@ MAX_BATTERY_POWER_AGE_SECONDS = 60
 MAX_LOAD_AGE_SECONDS = 60 * 60
 MAX_PV_AGE_SECONDS = 6 * 60 * 60
 FORECAST_LOOKAHEAD_SLOTS = 8  # two hours at 15-minute resolution
+FORECAST_SLOT_SECONDS = 15 * 60
+FORECAST_SLOT_TOLERANCE_SECONDS = 1
+FORECAST_ALIGNMENT_TOLERANCE_SECONDS = 60
 
 
 def _finite(value: Any) -> float | None:
@@ -71,21 +75,53 @@ def fronius_limit_percentage(
     return requested_pct, maximum_pct
 
 
+def _forecast_timestamp(value: Any) -> float | None:
+    """Parse an aware forecast timestamp into an epoch, rejecting ambiguous time."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    try:
+        timestamp = parsed.timestamp()
+    except (OverflowError, OSError, ValueError):
+        return None
+    return timestamp if isfinite(timestamp) else None
+
+
 def _forecast_band(
     profile: list[dict[str, Any]],
     *,
-    lower_key: str,
+    band_key: str,
     fallback_key: str,
     fallback_factor: float,
+    conservative_high: bool,
     min_confidence_pct: float | None = None,
-) -> list[float] | None:
-    """Read a conservative forecast band without inventing missing intervals."""
+) -> list[tuple[float, float]] | None:
+    """Read a timestamped conservative band without inventing or shifting intervals."""
     if not isinstance(profile, list) or len(profile) < FORECAST_LOOKAHEAD_SLOTS:
         return None
-    values: list[float] = []
+    values: list[tuple[float, float]] = []
+    previous_timestamp: float | None = None
     for item in profile[:FORECAST_LOOKAHEAD_SLOTS]:
         if not isinstance(item, dict):
             return None
+        timestamp = _forecast_timestamp(item.get("datetime"))
+        if timestamp is None:
+            return None
+        if previous_timestamp is not None and (
+            abs(timestamp - previous_timestamp - FORECAST_SLOT_SECONDS)
+            > FORECAST_SLOT_TOLERANCE_SECONDS
+        ):
+            return None
+        previous_timestamp = timestamp
+
         if min_confidence_pct is not None:
             confidence = _finite(item.get("confidence_pct"))
             if (
@@ -94,15 +130,45 @@ def _forecast_band(
                 or confidence > 100
             ):
                 return None
-        raw = item.get(lower_key)
-        value = _finite(raw)
-        if value is None:
-            base = _finite(item.get(fallback_key))
-            value = base * fallback_factor if base is not None else None
+
+        base = _finite(item.get(fallback_key))
+        if base is None or not 0 <= base <= 100_000:
+            return None
+        raw_band = item.get(band_key)
+        if raw_band is None:
+            value = base * fallback_factor
+        else:
+            value = _finite(raw_band)
+            if value is None or (
+                conservative_high and value + 1e-6 < base
+            ) or (
+                not conservative_high and value - 1e-6 > base
+            ):
+                return None
         if value is None or value < 0 or value > 100_000:
             return None
-        values.append(value)
+        values.append((timestamp, value))
     return values
+
+
+def _forecast_bands_aligned(
+    pv_band: list[tuple[float, float]] | None,
+    load_band: list[tuple[float, float]] | None,
+) -> bool:
+    """Require each PV and load value to refer to the same quarter-hour."""
+    return (
+        pv_band is not None
+        and load_band is not None
+        and len(pv_band) == FORECAST_LOOKAHEAD_SLOTS
+        and len(load_band) == FORECAST_LOOKAHEAD_SLOTS
+        and all(
+            abs(pv_timestamp - load_timestamp)
+            <= FORECAST_ALIGNMENT_TOLERANCE_SECONDS
+            for (pv_timestamp, _), (load_timestamp, _) in zip(
+                pv_band, load_band, strict=True
+            )
+        )
+    )
 
 
 def house_load_discharge_cap_kw(
@@ -221,14 +287,28 @@ def recommend_global_dispatch(
         }
 
     pv_low = _forecast_band(
-        pv_profile, lower_key="p10", fallback_key="watts", fallback_factor=0.85
+        pv_profile,
+        band_key="p10",
+        fallback_key="watts",
+        fallback_factor=0.85,
+        conservative_high=False,
     )
     load_high = _forecast_band(
         load_profile,
-        lower_key="p90_w",
+        band_key="p90_w",
         fallback_key="watts",
         fallback_factor=1.10,
+        conservative_high=True,
         min_confidence_pct=40.0,
+    )
+    forecast_bands_aligned = _forecast_bands_aligned(pv_low, load_high)
+    if not forecast_bands_aligned:
+        # Never combine values from different quarter-hours. Battery protection
+        # remains available, but forced PV charging must fail closed.
+        pv_low = None
+        load_high = None
+    forecast_alignment_status = (
+        "aligned" if forecast_bands_aligned else "unavailable_or_misaligned"
     )
     # Positive battery_power_w means charging, negative means discharging.
     battery_power_fresh = (
@@ -305,8 +385,10 @@ def recommend_global_dispatch(
         # the cloud-gap safety gate for a connected EV and a low Reserva.
         solar_surplus_kwh = (
             sum(
-                max(0.0, pv - load) * 0.25 / 1000.0
-                for pv, load in zip(pv_low, load_high, strict=True)
+                max(0.0, pv_value - load_value) * 0.25 / 1000.0
+                for (_, pv_value), (_, load_value) in zip(
+                    pv_low, load_high, strict=True
+                )
             )
             if pv_low is not None and load_high is not None
             else 0.0
@@ -326,6 +408,7 @@ def recommend_global_dispatch(
                 "limit_pct": -percent,
                 "requested_power_kw": round(desired_kw, 3),
                 "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
+                "forecast_alignment_status": forecast_alignment_status,
                 "optimizer_scheduled_charge_kw": round(optimizer_charge_kw, 3),
                 "battery_soc_pct": round(soc, 1),
                 "target_soc_pct": round(target, 1),
@@ -344,6 +427,7 @@ def recommend_global_dispatch(
             "action": "protect_battery",
             "protected_house_load_kw": protected_house_load_kw,
             "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
+            "forecast_alignment_status": forecast_alignment_status,
             "battery_soc_pct": round(soc, 1),
             "target_soc_pct": round(target, 1),
             "reason": (
@@ -377,9 +461,10 @@ def recommend_global_dispatch(
         return {
             "status": "forecast_unavailable",
             "action": "none",
+            "forecast_alignment_status": forecast_alignment_status,
             "reason": (
                 "The conservative PV P10 and household-load P90 forecasts must both "
-                "cover the next two hours."
+                "cover the next two hours with valid, matching quarter-hour timestamps."
             ),
         }
 

@@ -1,9 +1,26 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.8.1  
+**Version:** 0.8.2  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.8.2 – Zeitliche Absicherung des Global Optimizers
+
+Die zweistündige PV-Prioritätsentscheidung verwendet PV-P10 und Haushaltslast-P90.
+Beide Reihen müssen jetzt gültige zeitzonenbewusste Zeitstempel besitzen,
+innerhalb der jeweiligen Reihe lückenlos in 15-Minuten-Schritten verlaufen und
+slotweise höchstens 60 Sekunden auseinanderliegen. Außerdem werden vorhandene
+Quantile auf ihre konservative Richtung geprüft (PV-P10 nicht über der
+Punktprognose, Last-P90 nicht darunter).
+
+Bei fehlenden, ungültigen, naiven oder zeitlich versetzten Prognosen wird kein
+PV-Überschuss aus unterschiedlichen Zeitfenstern zusammengesetzt. Eine
+bestehende Batterieschutzentscheidung bleibt verfügbar; erzwungenes
+PV-Laden wird dagegen unterbunden. Die Diagnoseentscheidung enthält
+`forecast_alignment_status`. Die Prüfung greift nicht in den unabhängigen
+manuellen Fahrtvorrang, die gemessene Netzspitzenentscheidung oder die
+Frische-/Fronius-/Baselineschutzschichten ein.
 
 ## 0.8.1 – Unsicherheitsbewusste 24-Stunden-Planung
 
