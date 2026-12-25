@@ -396,6 +396,11 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
     forecast_ok = forecast_points > 0 and bool(data.get("pv_forecast_profile_24h"))
     learning_ready = learning_status == "established"
     verification_count = int(data.get("pv_forecast_verified_count") or 0)
+    calendar_source_status = data.get("learning_calendar_status", "warming_up")
+    calendar_state = data.get("learning_calendar_state")
+    calendar_ready = bool(calendar_state) and calendar_source_status in {
+        "ready", "not_configured"
+    }
 
     models = {
         "pv_forecast": {
@@ -423,10 +428,16 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
         },
         "calendar_features": {
             "enabled": True,
-            "ready": data.get("learning_calendar_status") == "ready",
-            "status": data.get("learning_calendar_status", "warming_up"),
-            "austrian_state": data.get("learning_calendar_state"),
-            "reason": data.get("learning_calendar_error"),
+            "ready": calendar_ready,
+            "status": (
+                "ready" if calendar_ready else calendar_source_status
+            ),
+            "austrian_state": calendar_state,
+            "reason": (
+                "Built-in Austrian calendar features are available; no optional HA calendar is mapped."
+                if calendar_ready and calendar_source_status == "not_configured"
+                else data.get("learning_calendar_error")
+            ),
         },
         "mobility_learning": {
             "enabled": connection_configured,
