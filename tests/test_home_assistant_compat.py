@@ -151,7 +151,9 @@ def test_model_runtime_counts_learned_mobility_only_with_goe_connection_entity()
                 "minimum_support": 3,
                 "reason": None,
             },
-            "control_status": {},
+            "control_status": {
+                "ev": {"planning_status": "manual_trip", "status": "eco"},
+            },
         },
         options={
             "mode": "shadow",
@@ -166,7 +168,8 @@ def test_model_runtime_counts_learned_mobility_only_with_goe_connection_entity()
     assert mobility["status"] == "learned"
     assert mobility["connection_entity_configured"] is True
     assert mobility["odometer_entity_configured"] is True
-    assert status["models_ready"] >= 1
+    assert status["models"]["ev_charge_planner"]["ready"] is True
+    assert status["models_ready"] >= 2
 
 
 def test_austrian_calendar_features_are_ready_without_optional_ha_calendar() -> None:
