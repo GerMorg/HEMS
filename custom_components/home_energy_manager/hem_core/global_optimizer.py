@@ -365,7 +365,8 @@ def recommend_global_dispatch(
             "status": "insufficient_data",
             "action": "none",
             "reason": (
-                "Fresh battery telemetry and a complete optimizer configuration are required."
+                "Fresh battery telemetry and a complete optimizer "
+                "configuration are required."
             ),
         }
     if (
@@ -433,7 +434,6 @@ def recommend_global_dispatch(
         max_discharge_kw=discharge_limit,
     )
     optimizer_charge_kw = schedule_diagnostics["optimizer_scheduled_charge_kw"]
-    optimizer_schedule_status = schedule_diagnostics["optimizer_schedule_status"]
 
     if ev_priority:
         return {
@@ -505,7 +505,11 @@ def recommend_global_dispatch(
             desired_kw = min(
                 charge_limit,
                 average_surplus_kw,
-                optimizer_charge_kw if optimizer_charge_kw is not None else average_surplus_kw,
+                (
+                    optimizer_charge_kw
+                    if optimizer_charge_kw is not None
+                    else average_surplus_kw
+                ),
             )
             if desired_kw > 0.0:
                 percent = min(40, max(1, ceil(desired_kw / charge_limit * 100.0)))
@@ -558,9 +562,12 @@ def recommend_global_dispatch(
             "battery_soc_pct": round(soc, 1),
             "target_soc_pct": round(target, 1),
             "ev_charge_shortfall_wh": round(ev_shortfall, 0),
+            **schedule_diagnostics,
             "reason": (
-                "The vehicle has a planned energy shortfall, but the Reserva is below its target. "
-                "The Reserva may serve household base load while the EV remains a higher-priority "
+                "The vehicle has a planned energy shortfall, but the Reserva "
+                "is below its target. "
+                "The Reserva may serve household base load while the EV remains "
+                "a higher-priority "
                 "load only when the trip plan requires energy."
             ),
         }

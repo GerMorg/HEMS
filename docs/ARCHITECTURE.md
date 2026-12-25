@@ -15,6 +15,22 @@ The `HEMS model runtime` diagnostic sensor reports each model's effective state 
 - **Platforms** publish the lean measurement/status sensors, one operating-mode selector and a safe rediscovery button. HEMSControlAdapter is a separate opt-in actuator layer; it creates no additional sensor entities.
 
 
+## v0.9.1 complete dispatch schedule integrity
+
+Before the Global Optimizer accepts a current quarter-hour target, it validates
+all 96 slots: timezone-aware timestamps, contiguous 15-minute intervals,
+bounded finite charge/discharge and grid-import values, and no simultaneous
+battery charging and discharging. A malformed future slot invalidates the
+schedule as a whole.
+
+The existing model-runtime diagnostics expose the current slot's accepted
+charge target, discharge target, point grid import and stress grid import, plus
+the number of validated slots. Discharge and grid-import targets remain
+advisory in this release. Real-time peak support still uses measured quarter-
+hour import projection; manual trip priority, SoC reserves, Fronius interlocks
+and baseline recovery remain authoritative. No new entities or options are
+introduced.
+
 ## v0.9.0 alpha forecast grid-import guard
 
 The economic DP planner receives the already configured grid limit after the
