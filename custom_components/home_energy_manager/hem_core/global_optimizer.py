@@ -135,13 +135,6 @@ def recommend_global_dispatch(
     load_high = _forecast_band(
         load_profile, lower_key="p90_w", fallback_key="watts", fallback_factor=1.10
     )
-    if pv_low is None or load_high is None:
-        return {
-            "status": "forecast_unavailable",
-            "action": "none",
-            "reason": "The conservative PV P10 and household-load P90 forecasts must both cover the next two hours.",
-        }
-
     # Positive battery_power_w means charging, negative means discharging.
     battery_power_fresh = (
         battery_w is not None
@@ -189,11 +182,15 @@ def recommend_global_dispatch(
         }
 
     if soc < target - 1.0 and ev_connected is True:
-        # Do not let a cloud-induced EV charging dip draw the Reserva down.
-        # The go-e sees the resulting genuine grid import and can pause ECO.
-        solar_surplus_kwh = sum(
-            max(0.0, pv - load) * 0.25 / 1000.0
-            for pv, load in zip(pv_low, load_high, strict=True)
+        # Battery protection does not depend on a working forecast. This is
+        # the cloud-gap safety gate for a connected EV and a low Reserva.
+        solar_surplus_kwh = (
+            sum(
+                max(0.0, pv - load) * 0.25 / 1000.0
+                for pv, load in zip(pv_low, load_high, strict=True)
+            )
+            if pv_low is not None and load_high is not None
+            else 0.0
         )
         if solar_surplus_kwh >= 0.20 and not ev_needs_energy:
             average_surplus_kw = solar_surplus_kwh / 2.0
@@ -237,6 +234,13 @@ def recommend_global_dispatch(
                 "The vehicle has a planned energy shortfall, but the Reserva is below its target. "
                 "Use PV first and prevent cloud dips from draining the household battery."
             ),
+        }
+
+    if pv_low is None or load_high is None:
+        return {
+            "status": "forecast_unavailable",
+            "action": "none",
+            "reason": "The conservative PV P10 and household-load P90 forecasts must both cover the next two hours.",
         }
 
     return {
