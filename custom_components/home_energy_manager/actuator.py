@@ -1068,6 +1068,7 @@ class HEMSControlAdapter:
                 pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
                 pv_profile=data.get("pv_forecast_profile_24h", []),
                 load_profile=data.get("learning_total_load_profile_24h", []),
+                dispatch_plan=optimizer_plan,
                 projected_quarter_net_import_kw=data.get("projected_quarter_net_import_kw"),
                 quarter_import_status=data.get("quarter_import_status"),
                 grid_limit_kw=float(
