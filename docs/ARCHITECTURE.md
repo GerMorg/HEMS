@@ -91,10 +91,11 @@ flowchart TD
   No AC output limit is written. In case of missing/stale data, incomplete
   mapping, unsupported native entity, failed readback or unavailable baseline,
   HEMS does not issue the corresponding forced action.
-- A negative signed setpoint and a switch state are only valid while all
-  counterpart limits remain within the inverter's combined limit rule. HEMS
-  writes +100% to the opposing limit before applying the negative setpoint,
-  then restores original values and states when leaving that dispatch action.
+- A negative signed setpoint and a switch state are only valid while the
+  counterpart limit keeps the combined Fronius charge/discharge window valid.
+  HEMS writes the configured positive maximum (converted against WChaMax)
+  before applying the negative minimum, then restores original values and
+  states when leaving that dispatch action.
 
 The cost optimizer still uses constant import/export prices across its
 24-hour horizon. Its schedule is an optional economic input: without tariff
