@@ -462,7 +462,9 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
             "load_p90_fallback_slots": economic_plan.get("load_p90_fallback_slots"),
             "pv_p10_explicit_slots": economic_plan.get("pv_p10_explicit_slots"),
             "pv_p10_fallback_slots": economic_plan.get("pv_p10_fallback_slots"),
-            "estimated_risk_adjusted_savings_eur": economic_plan.get("estimated_risk_adjusted_savings_eur"),
+            "estimated_risk_adjusted_savings_eur": economic_plan.get(
+                "estimated_risk_adjusted_savings_eur"
+            ),
             "stress_peak_grid_import_kw": economic_plan.get("stress_peak_grid_import_kw"),
         },
         "global_optimizer": {

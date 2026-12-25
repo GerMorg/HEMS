@@ -169,7 +169,10 @@ def _build_stress_forecast(
         if base is None or base > 100_000:
             return {
                 "status": f"invalid_{name}_forecast_band",
-                "reason": f"{name.capitalize()} stress input at slot {index + 1} has no valid point forecast.",
+                "reason": (
+                    f"{name.capitalize()} stress input at slot {index + 1} "
+                    "has no valid point forecast."
+                ),
             }
         raw_band = item.get(band_key)
         if raw_band is None:
@@ -195,7 +198,10 @@ def _build_stress_forecast(
         if not isfinite(value) or value < 0 or value > 100_000:
             return {
                 "status": f"invalid_{name}_forecast_band",
-                "reason": f"The {name} fallback at slot {index + 1} exceeds the 100 kW plausibility limit.",
+                "reason": (
+                    f"The {name} fallback at slot {index + 1} exceeds the "
+                    "100 kW plausibility limit."
+                ),
             }
         values.append(value)
     if len(values) != HORIZON_SLOTS:
@@ -787,7 +793,7 @@ def optimize_battery_dispatch(
             "No monthly capacity-charge or tax bracket optimization is included.",
             (
                 "P10/P90 are empirical historical ranges, not calibrated probability guarantees; "
-                "the 25% stress weight is a planning preference."
+                "the configured stress weight is a planning preference."
             ),
             (
                 "Missing PV P10 and load P90 slots use explicit 85%/110% point-forecast "
