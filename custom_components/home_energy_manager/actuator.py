@@ -1254,6 +1254,26 @@ class HEMSControlAdapter:
                 }
                 action = "protect_battery"
             else:
+                if self._global_dispatch_action is not None:
+                    restore = await self.async_restore_originals(
+                        roles={
+                            "fronius_charge_limit",
+                            "fronius_charge_limit_switch",
+                            "fronius_discharge_limit",
+                            "fronius_discharge_limit_switch",
+                        }
+                    )
+                    self._global_dispatch_action = None
+                    if restore.get("failures"):
+                        return {
+                            **decision,
+                            "status": "baseline_restore_failed",
+                            "reason": (
+                                "A previous forced Fronius action could not be restored "
+                                "after the native WChaMax reference became unavailable."
+                            ),
+                            "restore": restore,
+                        }
                 return {
                     **decision,
                     "status": "not_ready",
@@ -1295,6 +1315,22 @@ class HEMSControlAdapter:
                     }
                     action = "protect_battery"
                 else:
+                    restore = await self.async_restore_originals(
+                        roles={
+                            "fronius_charge_limit",
+                            "fronius_charge_limit_switch",
+                            "fronius_discharge_limit",
+                            "fronius_discharge_limit_switch",
+                        }
+                    )
+                    self._global_dispatch_action = None
+                    if restore.get("failures"):
+                        return {
+                            **decision,
+                            "status": "baseline_restore_failed",
+                            "reason": "A previous forced Fronius action could not be restored.",
+                            "restore": restore,
+                        }
                     return {
                         **decision,
                         "status": "below_fronius_resolution",
