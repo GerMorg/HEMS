@@ -869,13 +869,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                         ),
                     ): selector.BooleanSelector(),
                     probatio.Required(
-                        CONF_GLOBAL_OPTIMIZER_ENABLED,
-                        default=self._options.get(
-                            CONF_GLOBAL_OPTIMIZER_ENABLED,
-                            DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],
-                        ),
-                    ): selector.BooleanSelector(),
-                    probatio.Required(
                         CONF_IMPORT_ENERGY_PRICE,
                         default=self._options.get(
                             CONF_IMPORT_ENERGY_PRICE,
@@ -973,6 +966,13 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
         defaults = DEFAULTS
         schema = probatio.Schema(
             {
+                probatio.Required(
+                    CONF_GLOBAL_OPTIMIZER_ENABLED,
+                    default=self._options.get(
+                        CONF_GLOBAL_OPTIMIZER_ENABLED,
+                        DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],
+                    ),
+                ): selector.BooleanSelector(),
                 probatio.Optional(CONF_EV_CONNECTED_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="binary_sensor")
                 ),

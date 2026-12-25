@@ -22,7 +22,7 @@
 The battery planner is still a read-only 24-hour dynamic-programming solver.
 When **Global optimizer in Active** is enabled, the Fronius actuator consumes
 its ready schedule together with the live grid projection, battery SoC,
-fresh battery power, conservative PV P10 and household-load P90 forecasts,
+fresh battery power, conservative PV P10 and learned household-base-load P90 forecasts,
 and the existing HEMS-owned EV trip shortfall. No ID.4 live SoC enters this
 decision.
 
@@ -108,7 +108,7 @@ native minimum or backup reserve.
 The cost optimizer still uses constant import/export prices across its
 24-hour horizon. Its schedule is an optional economic input: without tariff
 prices, the global safety/priority decisions can still use fresh PV P10,
-household-load P90 (with at least 40% learning confidence), battery and grid
+household-base-load P90 (with at least 40% learning confidence), battery and grid
 telemetry. It does not yet include a time-varying tariff, explicit capacity-fee
 function, or a full joint EV/battery mixed-integer schedule.
 The global layer coordinates the high-priority control rules around the
@@ -136,7 +136,7 @@ validation.
 11. Fixed forecast horizons are stored and later verified against local five-minute PV readings. Snapshot issue timestamps are tied to the source retrieval time, making repeated coordinator polls idempotent. MAE, RMSE, bias and WAPE are exposed by source and lead time after at least four verified intervals. These metrics are diagnostic only; automatic residual or ensemble calibration is not enabled.
 12. The optional economic planner requires explicit tariff and battery parameters, timestamped battery SoC no older than 15 minutes, a valid household-load sample no older than one hour, a PV forecast retrieval no older than six hours, 96 load predictions and a complete aligned 24-hour PV profile. It uses 96 quarter-hour steps and dynamic programming over discretized battery energy states. Charging/discharging losses, a soft reserve, AC power limits, throughput wear cost and a terminal SoC at least equal to the initial SoC are included. Import, export and wear costs are compared with a no-battery baseline. The CPU-heavy solver runs through Home Assistant's executor; obsolete results are discarded if settings change during calculation.
 13. Import and export prices are held constant over the 24-hour horizon. Hourly schedule rows are exposed as diagnostics; no future command plan is persisted or sent to a device.
-14. Monitor and Shadow modes remain read-only; Active is the single explicit permission for the guarded device writers. There is no separate activation toggle. The coordinator invokes two guarded loops: (a) go-e ECO/PV-surplus and, when supported by mobility or solar-overflow plans, native Automatic Stop; (b) Fronius battery-discharge-power limiting only. Each write requires mapped entities, live states, valid freshness and a persisted original baseline.
+14. Monitor and Shadow modes remain read-only; Active is the single explicit permission for the guarded device writers. There is no separate activation toggle. The coordinator invokes two guarded loops: (a) go-e ECO/PV-surplus and native Automatic Stop/Default only for a persisted departure shortfall; (b) Fronius battery charge/discharge pair control for the opt-in Global optimizer, or the legacy discharge-protection policy when the global optimizer is disabled. Each write requires mapped native entities, live states, valid freshness, a persisted original baseline and readback. A configured but stale/unknown GO-E connection signal is treated as possibly connected at low Reserva SoC, so battery discharge fails closed to 0 kW rather than assuming the vehicle is unplugged.
 
 ## Safety model
 
