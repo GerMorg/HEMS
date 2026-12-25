@@ -12,8 +12,9 @@ short cloud gaps.
 
 The live controller subtracts fresh GO-E charging power directly from the
 current total-house-load balance whenever the EV is connected. The
-**Subtract wallbox power from household base load** option controls the
-long-term learning profile only. If the live GO-E power sensor is missing,
+**Subtract wallbox power from household base load** option prepares the
+learned non-EV base-load forecast for PV-priority decisions; it does not
+control the live subtraction. If the live GO-E power sensor is missing,
 stale or invalid, the permitted battery discharge falls back to 0 kW.
 
 The existing hysteresis remains: protection enters below target −1 percentage
