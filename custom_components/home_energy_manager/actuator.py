@@ -1131,7 +1131,7 @@ class HEMSControlAdapter:
         target_soc = float(
             self._option(
                 CONF_BATTERY_PROTECT_SOC_PCT,
-                DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
+                DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
             )
         )
         manual_trip_shortfall = None
@@ -1538,8 +1538,8 @@ class HEMSControlAdapter:
             "managed": True,
             "fronius_action": action,
             "target_soc_pct": self._option(
-                CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
-                DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
+                CONF_BATTERY_PROTECT_SOC_PCT,
+                DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
             ),
         }
 
