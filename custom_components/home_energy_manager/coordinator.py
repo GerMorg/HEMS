@@ -431,6 +431,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
+        self._last_mobility_signature: tuple[bool, float | None, str | None] | None = None
         self._mobility_learning_cache: dict | None = None
         self._last_mobility_learning_calculation = 0.0
         self._load_forecast_cache: list[dict] | None = None
@@ -646,6 +647,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         try:
             await self.control_adapter.async_shutdown()
             await self.history.async_save(force=True)
+            await self.history.async_save_mobility()
         except Exception as err:  # noqa: BLE001 - unload must still finish cleanly
             _LOGGER.error("Unable to persist final HEMS history snapshot: %s", err)
 
@@ -876,6 +878,24 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             or self.options.get("ev_soc_entity"),
             now,
         )
+        # Capture GO-E connection and odometer changes on every 15-second
+        # coordinator cycle, independently of five-minute energy learning.
+        # This stream never feeds live EV control.
+        mobility_sample_added = False
+        if ev_connected is not None:
+            mobility_signature = (
+                ev_connected, ev_odometer_km, ev_odometer_updated_at
+            )
+            if mobility_signature != self._last_mobility_signature:
+                mobility_sample_added = self.history.add_mobility_sample(
+                    now,
+                    ev_connected=ev_connected,
+                    ev_odometer_km=ev_odometer_km,
+                    ev_odometer_updated_at=ev_odometer_updated_at,
+                )
+                self._last_mobility_signature = mobility_signature
+                if mobility_sample_added:
+                    await self.history.async_save_mobility()
         pv_power_w = normalized.get(ROLE_PV_POWER)
 
         # A Fronius hybrid-system PV channel is generator production, not
@@ -972,11 +992,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         if (
             self._mobility_learning_cache is None
             or learning_sample_added
+            or mobility_sample_added
             or now.timestamp() - self._last_mobility_learning_calculation
             >= LEARNING_SAMPLE_SECONDS
         ):
             self._mobility_learning_cache = infer_next_trip_plan(
-                self.history.samples,
+                self.history.mobility_samples,
                 now=now,
                 timezone_name=self.hass.config.time_zone or "UTC",
                 buffer_pct=float(self.options.get("ev_target_soc_buffer_pct", 5.0)),
