@@ -61,6 +61,24 @@ def test_pv_surplus_is_reserved_for_battery_before_unneeded_ev_charge():
     assert "grid charging must remain disabled" in result["reason"]
 
 
+def test_low_battery_protection_is_held_until_soc_clears_hysteresis():
+    result = _recommend(
+        battery_soc_pct=55.5,
+        previous_action="protect_battery",
+        projected_quarter_net_import_kw=2.0,
+    )
+    assert result["action"] == "protect_battery"
+
+
+def test_battery_protection_releases_above_hysteresis_band():
+    result = _recommend(
+        battery_soc_pct=56.1,
+        previous_action="protect_battery",
+        projected_quarter_net_import_kw=2.0,
+    )
+    assert result["action"] == "native_self_consumption"
+
+
 def test_manual_ev_priority_wins_over_global_dispatch():
     result = _recommend(ev_priority=True, projected_quarter_net_import_kw=12.0)
     assert result["action"] == "native_ev_priority"
