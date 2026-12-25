@@ -44,28 +44,25 @@ The optimizer is deliberately split into planning and actuation:
 
 ```mermaid
 flowchart TD
-    A[Active + Global optimizer enabled] --> B{24 h battery plan ready?}
-    B -- no --> C{EV connected and Reserva below target?}
-    C -- yes --> D[Limit battery discharge to 0%]
-    C -- no --> E[Legacy guarded battery policy]
-    B -- yes --> F{Urgent manual trip priority?}
-    F -- yes --> G[Keep native EV priority]
-    F -- no --> H{15 min grid import above safety target?}
-    H -- yes --> I{Fresh battery power and SoC above target + 2%?}
-    I -- yes --> J[Force only required battery discharge]
-    I -- no --> K{Reserva below target?}
-    H -- no --> K
-    K -- yes --> L{EV connected?}
-    L -- yes --> M{PV P10 - load P90 surplus and no EV shortfall?}
-    M -- yes --> N[Force PV-only battery charge]
-    M -- no --> D
-    L -- no --> O[Native self-consumption]
-    K -- no --> O
-    J --> P[Restore captured baselines on next transition]
-    N --> P
-    D --> P
-    G --> P
-    O --> P
+    A[Active + Global optimizer enabled] --> B[Read SoC, grid, PV P10, load P90 and optional DP schedule]
+    B --> C{Urgent manual trip priority?}
+    C -- yes --> D[Keep native EV priority]
+    C -- no --> E{Grid peak above safe 15 min target?}
+    E -- yes --> F{Fresh battery power and SoC above target + 2%?}
+    F -- yes --> G[Force bounded battery discharge]
+    F -- no --> H{Reserva below target or hysteresis hold?}
+    E -- no --> H
+    H -- yes --> I{EV connected?}
+    I -- yes --> J{Conservative PV surplus and no EV shortfall?}
+    J -- yes --> K[Force PV-only battery charge]
+    J -- no --> L[Limit battery discharge to 0%]
+    I -- no --> M[Native self-consumption]
+    H -- no --> M
+    G --> N[Restore captured baselines on next transition]
+    K --> N
+    L --> N
+    D --> N
+    M --> N
 ```
 
 ### Signed Fronius setpoints and safeguards
