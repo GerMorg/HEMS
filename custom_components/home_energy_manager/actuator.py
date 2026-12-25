@@ -1091,7 +1091,14 @@ class HEMSControlAdapter:
             and battery_soc is not None
             and battery_soc_age is not None
             and battery_soc_age <= 900
-            and float(battery_soc) < target_soc - 1.0
+            and (
+                float(battery_soc) < target_soc - 1.0
+                or (
+                    self._global_dispatch_action
+                    in {"protect_battery", "force_pv_charge"}
+                    and float(battery_soc) <= target_soc + 1.0
+                )
+            )
             and not ev_priority
         ):
             # Cloud-gap protection is a safety gate, not an economic forecast.
@@ -1160,6 +1167,7 @@ class HEMSControlAdapter:
                     else None
                 ),
                 ev_priority=ev_priority,
+                previous_action=self._global_dispatch_action,
             )
 
         action = decision.get("action")
