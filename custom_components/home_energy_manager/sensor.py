@@ -434,7 +434,8 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
             ),
             "austrian_state": calendar_state,
             "reason": (
-                "Built-in Austrian calendar features are available; no optional HA calendar is mapped."
+                "Built-in Austrian calendar features are available; "
+                "no optional HA calendar is mapped."
                 if calendar_ready and calendar_source_status == "not_configured"
                 else data.get("learning_calendar_error")
             ),
