@@ -15,10 +15,22 @@ The `HEMS model runtime` diagnostic sensor reports each model's effective state 
 - **Platforms** publish the lean measurement/status sensors, one operating-mode selector and a safe rediscovery button. HEMSControlAdapter is a separate opt-in actuator layer; it creates no additional sensor entities.
 
 
+## v0.8.5 quarter-hour economic dispatch
+
+The DP planner publishes all 96 quarter-hour battery targets as well as the
+24-hour hourly summary. The Global Optimizer uses the first 15-minute target
+for its current decision and validates its timezone-aware timestamp against
+the PV/load forecast horizon. Hourly averages remain presentation data and
+cannot authorize an immediate actuator setpoint.
+
+Missing, malformed or misaligned quarter-hour schedules are rejected as
+control inputs. A valid explicit 0 W target remains a real decision and is
+never replaced by a truthy fallback expression.
+
 ## v0.8.3 economic schedule authority
 
 A ready 24-hour DP schedule is authoritative for the next battery charging
-decision. The first hourly charge target is accepted only when its timezone-
+decision. The first quarter-hour charge target is accepted only when its timezone-
 aware timestamp matches the validated PV/load forecast horizon. A valid
 explicit 0 W target remains a real decision and is never replaced by a truthy
 fallback expression.

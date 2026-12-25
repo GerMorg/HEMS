@@ -320,3 +320,21 @@ def test_dispatch_schedule_with_invalid_charge_power_is_not_applied() -> None:
     assert result["action"] == "force_pv_charge"
     assert result["optimizer_schedule_status"] == "invalid_charge_power"
     assert result["optimizer_scheduled_charge_kw"] is None
+
+
+
+def test_hourly_average_is_not_used_as_current_quarter_hour_target() -> None:
+    pv, load = _profiles(surplus=True)
+    dispatch_plan = {
+        "status": "ready",
+        "hourly_schedule": [
+            {"datetime": pv[0]["datetime"], "battery_charge_power_w": 400.0}
+        ],
+    }
+    result = _recommend(
+        pv_profile=pv, load_profile=load, dispatch_plan=dispatch_plan
+    )
+    assert result["action"] == "force_pv_charge"
+    assert result["optimizer_schedule_status"] == "schedule_unavailable"
+    assert result["optimizer_scheduled_charge_kw"] is None
+    assert result["requested_power_kw"] > 0.4
