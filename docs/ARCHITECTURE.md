@@ -92,7 +92,10 @@ flowchart TD
   connected; `house_load_includes_ev_charger` remains for long-term learning
   only. If GO-E power is missing, stale or invalid, the cap fails closed to
   0 kW.
-- The target SoC does not change the Fronius native minimum or backup reserve.
+- The global optimizer reuses the existing `battery_protect_soc_pct` option as
+its one shared target with the legacy battery-protection rule; it introduces
+no duplicate target setting. This soft target does not change the Fronius
+native minimum or backup reserve.
   No AC output limit is written. In case of missing/stale data, incomplete
   mapping, unsupported native entity, failed readback or unavailable baseline,
   HEMS does not issue the corresponding forced action.
