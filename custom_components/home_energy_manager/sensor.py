@@ -532,14 +532,17 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
         "ev_charge_planner": {
             "enabled": bool(options.get("ev_connected_entity")),
             "ready": bool(options.get("ev_connected_entity"))
-            and ev_control.get("planning_status", ev_control.get("status"))
-            in {
-                "trip_energy_already_available",
-                "eco",
-                "automatic_stop",
-                "default_charge",
-                "default_charge_waiting_for_energy",
-            },
+            and (
+                ev_control.get("planning_status") == "trip_energy_already_available"
+                or ev_control.get("status")
+                in {
+                    "eco",
+                    "automatic_stop",
+                    "default_charge",
+                    "default_charge_target_reached",
+                    "default_charge_waiting_for_energy",
+                }
+            ),
             "status": ev_control.get(
                 "planning_status", ev_control.get("status", "waiting")
             ),
