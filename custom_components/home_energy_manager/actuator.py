@@ -1092,8 +1092,57 @@ class HEMSControlAdapter:
             isinstance(optimizer_plan, dict)
             and optimizer_plan.get("status") == "ready"
         )
+        # The economic DP schedule is an optional input. Forecast-based PV
+        # priority can still run when no import tariff has been configured.
+        decision = recommend_global_dispatch(
+            battery_soc_pct=data.get("battery_soc_pct"),
+            battery_soc_age_seconds=ages.get("battery_soc"),
+            battery_power_w=data.get("battery_power_w"),
+            battery_power_age_seconds=ages.get("battery_power"),
+            load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
+            pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
+            pv_profile=data.get("pv_forecast_profile_24h", []),
+            load_profile=data.get("learning_total_load_profile_24h", []),
+            dispatch_plan=optimizer_plan if optimizer_plan_ready else None,
+            projected_quarter_net_import_kw=data.get("projected_quarter_net_import_kw"),
+            quarter_import_status=data.get("quarter_import_status"),
+            grid_limit_kw=float(
+                self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
+            ),
+            safety_margin_pct=float(
+                self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
+            ),
+            battery_capacity_kwh=float(
+                self._option(CONF_BATTERY_CAPACITY, DEFAULTS[CONF_BATTERY_CAPACITY])
+            ),
+            max_charge_kw=float(
+                self._option(CONF_BATTERY_MAX_CHARGE, DEFAULTS[CONF_BATTERY_MAX_CHARGE])
+            ),
+            max_discharge_kw=float(
+                self._option(
+                    CONF_BATTERY_MAX_DISCHARGE,
+                    DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+                )
+            ),
+            reserve_soc_pct=float(
+                self._option(
+                    CONF_BATTERY_RESERVE_SOC,
+                    DEFAULTS[CONF_BATTERY_RESERVE_SOC],
+                )
+            ),
+            target_soc_pct=target_soc,
+            ev_connected=connected,
+            ev_charge_shortfall_wh=(
+                ev_control.get("charge_energy_shortfall_wh")
+                if isinstance(ev_control, dict)
+                else None
+            ),
+            ev_priority=ev_priority,
+            previous_action=self._global_dispatch_action,
+        )
         if (
-            not optimizer_plan_ready
+            decision.get("action") not in {"protect_battery", "force_pv_charge", "force_discharge"}
+            and decision.get("action") != "native_ev_priority"
             and connected is True
             and battery_soc is not None
             and battery_soc_age is not None
@@ -1108,9 +1157,10 @@ class HEMSControlAdapter:
             )
             and not ev_priority
         ):
-            # Cloud-gap protection is a safety gate, not an economic forecast.
-            # It remains available when tariff or forecast data are incomplete.
+            # Missing/stale forecasts or an incomplete tariff model must not
+            # let a connected EV drain a low Reserva through a cloud gap.
             decision = {
+                **decision,
                 "status": "ready",
                 "action": "protect_battery",
                 "limit_pct": 0,
@@ -1118,65 +1168,10 @@ class HEMSControlAdapter:
                 "target_soc_pct": round(target_soc, 1),
                 "reason": (
                     "The EV is connected and the Reserva is below its target. "
-                    "Battery discharge is blocked even though the full economic forecast "
-                    "is unavailable."
+                    "Battery discharge is blocked because a safe alternative "
+                    "dispatch could not be calculated from current data."
                 ),
             }
-        else:
-            # The economic DP schedule is optional. The real-time safety and
-            # PV-priority decision can still work from fresh forecasts if the
-            # tariff/cost model is not configured or is still warming up.
-            decision = recommend_global_dispatch(
-                battery_soc_pct=data.get("battery_soc_pct"),
-                battery_soc_age_seconds=ages.get("battery_soc"),
-                battery_power_w=data.get("battery_power_w"),
-                battery_power_age_seconds=ages.get("battery_power"),
-                load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
-                pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
-                pv_profile=data.get("pv_forecast_profile_24h", []),
-                load_profile=data.get("learning_total_load_profile_24h", []),
-                dispatch_plan=optimizer_plan if optimizer_plan_ready else None,
-                projected_quarter_net_import_kw=data.get("projected_quarter_net_import_kw"),
-                quarter_import_status=data.get("quarter_import_status"),
-                grid_limit_kw=float(
-                    self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
-                ),
-                safety_margin_pct=float(
-                    self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
-                ),
-                battery_capacity_kwh=float(
-                    self._option(CONF_BATTERY_CAPACITY, DEFAULTS[CONF_BATTERY_CAPACITY])
-                ),
-                max_charge_kw=float(
-                    self._option(CONF_BATTERY_MAX_CHARGE, DEFAULTS[CONF_BATTERY_MAX_CHARGE])
-                ),
-                max_discharge_kw=float(
-                    self._option(
-                        CONF_BATTERY_MAX_DISCHARGE,
-                        DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
-                    )
-                ),
-                reserve_soc_pct=float(
-                    self._option(
-                        CONF_BATTERY_RESERVE_SOC,
-                        DEFAULTS[CONF_BATTERY_RESERVE_SOC],
-                    )
-                ),
-                target_soc_pct=float(
-                    self._option(
-                        CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
-                        DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
-                    )
-                ),
-                ev_connected=connected,
-                ev_charge_shortfall_wh=(
-                    ev_control.get("charge_energy_shortfall_wh")
-                    if isinstance(ev_control, dict)
-                    else None
-                ),
-                ev_priority=ev_priority,
-                previous_action=self._global_dispatch_action,
-            )
 
         action = decision.get("action")
         managed_actions = {"protect_battery", "force_pv_charge", "force_discharge"}
