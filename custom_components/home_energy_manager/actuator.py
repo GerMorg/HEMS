@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
-from math import isfinite
+from math import ceil, floor, isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -1193,7 +1193,22 @@ class HEMSControlAdapter:
         if action == "force_pv_charge":
             grid_charging_id = self._option(CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY)
             grid_state = self.hass.states.get(grid_charging_id) if grid_charging_id else None
-            if grid_state is None or grid_state.state != "off":
+            grid_state_age = None
+            if grid_state is not None:
+                stamp = (
+                    getattr(grid_state, "last_reported", None)
+                    or grid_state.last_updated
+                    or grid_state.last_changed
+                )
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
+                grid_state_age = max(0.0, (now - stamp).total_seconds())
+            if (
+                grid_state is None
+                or grid_state.state != "off"
+                or grid_state_age is None
+                or grid_state_age > 300
+            ):
                 decision = {
                     **decision,
                     "status": "grid_charging_interlock",
@@ -1201,7 +1216,7 @@ class HEMSControlAdapter:
                     "limit_pct": 0,
                     "reason": (
                         "PV-only forced charging is blocked because Fronius grid charging "
-                        "is not positively confirmed OFF. Battery discharge is blocked instead."
+                        "is not freshly confirmed OFF. Battery discharge is blocked instead."
                     ),
                 }
                 action = "protect_battery"
@@ -1210,11 +1225,24 @@ class HEMSControlAdapter:
             self._fronius_global_entities_ready(now)
         )
         if action in {"force_pv_charge", "force_discharge"} and not global_entities_ready:
-            return {
-                **decision,
-                "status": "not_ready",
-                "reason": readiness_reason,
-            }
+            if action == "force_pv_charge":
+                decision = {
+                    **decision,
+                    "status": "not_ready",
+                    "action": "protect_battery",
+                    "limit_pct": 0,
+                    "reason": (
+                        f"{readiness_reason} Battery discharge will be blocked, "
+                        "but no forced PV charge will be issued."
+                    ),
+                }
+                action = "protect_battery"
+            else:
+                return {
+                    **decision,
+                    "status": "not_ready",
+                    "reason": readiness_reason,
+                }
         if action in {"force_pv_charge", "force_discharge"}:
             reference_kw = float(reference_power_w) / 1000.0
             if action == "force_pv_charge":
