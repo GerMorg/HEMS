@@ -1,9 +1,30 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.8.0  
+**Version:** 0.8.1  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.8.1 – Unsicherheitsbewusste 24-Stunden-Planung
+
+Der Economic Dispatch verarbeitet jetzt nicht nur die mittlere Prognose,
+sondern zusätzlich ein konservatives Stressszenario aus Haushaltslast-P90 und
+PV-P10. Die dynamische Programmierung minimiert eine gewichtete Kombination
+aus Punktprognose-Kosten und Stressszenario-Kosten sowie den Batterieverschleiß.
+Das Standardgewicht von 25 % ist eine bewusst gewählte Risiko-Präferenz und
+keine statistische Eintrittswahrscheinlichkeit.
+
+Vorhandene empirische Quantile werden zeitstempelgenau übernommen. Fehlende
+Werte werden nicht erfunden oder verschoben: Für einzelne fehlende Slots gilt
+transparent 110 % der Last-Punktprognose beziehungsweise 85 % der PV-Prognose.
+Ein vorhandenes, aber ungültiges oder invertiertes Quantil blockiert den
+Wirtschaftsplan. Die Diagnose weist explizite Quantil- und Fallback-Slots aus.
+
+Die bisherigen Punktprognose-Kosten und Einsparungen bleiben erhalten.
+Stresskosten, Stress-Netzspitze und risikogewichtete Einsparungen erscheinen
+getrennt in der Modell-Runtime-Diagnose und im Diagnose-Download. Der
+Optimierer bleibt read-only; Aktorfreigaben und Schutzlogik werden nicht
+verändert. Empirische P10/P90-Bänder sind keine garantierten Worst-Case-Grenzen.
 
 ## 0.8.0 – Einheitliche Modell-Runtime
 

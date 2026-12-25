@@ -63,6 +63,28 @@ async def async_get_config_entry_diagnostics(
             "horizon_hours": data.get("house_load_forecast_horizon_hours"),
             "training_samples": data.get("learned_samples"),
         },
+        "economic_dispatch": {
+            "status": data.get("shadow_energy_plan_status"),
+            "reason": data.get("shadow_energy_plan_reason"),
+            "plan": {
+                key: value
+                for key, value in (data.get("shadow_energy_plan") or {}).items()
+                if key in {
+                    "forecast_uncertainty_weight_pct",
+                    "forecast_stress_model",
+                    "forecast_stress_is_probability",
+                    "load_p90_explicit_slots",
+                    "load_p90_fallback_slots",
+                    "pv_p10_explicit_slots",
+                    "pv_p10_fallback_slots",
+                    "baseline_risk_adjusted_cost_eur",
+                    "optimized_risk_adjusted_total_cost_eur",
+                    "estimated_risk_adjusted_savings_eur",
+                    "stress_peak_grid_import_kw",
+                    "model_limitations",
+                }
+            },
+        },
         "history": {
             "learning_samples": len(coordinator.history.samples),
             "completed_quarter_hours": len(coordinator.history.intervals),
