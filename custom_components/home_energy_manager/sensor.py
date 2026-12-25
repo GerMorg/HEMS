@@ -384,6 +384,9 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
     ev_control = control.get("ev") or {}
     fronius_control = control.get("fronius") or {}
     mobility = data.get("mobility_learning") or {}
+    mobility_configured = bool(
+        options.get("ev_connected_entity") or options.get("ev_odometer_entity")
+    )
     forecast_status = data.get("pv_forecast_status", "unavailable")
     forecast_points = int(data.get("pv_forecast_points") or 0)
     learning_status = data.get("learning_status", "warming_up")
@@ -394,9 +397,7 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
     learning_ready = learning_status == "established"
     verification_count = int(data.get("pv_forecast_verified_count") or 0)
 
-    return {
-        "operating_mode": mode,
-        "models": {
+    models = {
             "pv_forecast": {
                 "enabled": True,
                 "status": "running" if forecast_ok else forecast_status,
@@ -416,14 +417,29 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
                 "confidence_pct": data.get("learning_confidence_pct"),
                 "support_days": data.get("learning_support_days"),
                 "history_intervals": data.get("learning_history_intervals"),
-                "calendar_status": data.get("learning_calendar_status"),
+            },
+            "calendar_features": {
+                "enabled": True,
+                "status": data.get("learning_calendar_status", "warming_up"),
+                "austrian_state": data.get("learning_calendar_state"),
+                "reason": data.get("learning_calendar_error"),
             },
             "mobility_learning": {
-                "enabled": True,
-                "status": mobility.get("status", "warming_up"),
+                "enabled": mobility_configured,
+                "status": (
+                    mobility.get("status", "warming_up")
+                    if mobility_configured
+                    else "not_configured"
+                ),
                 "completed_trip_support": mobility.get("completed_trip_support", 0),
                 "minimum_support": mobility.get("minimum_support", 3),
                 "reason": mobility.get("reason"),
+            },
+            "grid_peak_estimator": {
+                "enabled": True,
+                "status": data.get("quarter_import_status", "waiting_for_grid_samples"),
+                "projected_import_kw": data.get("projected_quarter_import_kw"),
+                "headroom_kw": data.get("quarter_import_headroom_kw"),
             },
             "economic_dispatch": {
                 "enabled": dispatch_enabled,
@@ -459,6 +475,16 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
                 "uses_vehicle_soc_for_live_control": False,
             },
         },
+    }
+    models_ready = sum(
+        1 for model in models.values()
+        if model.get("status") in {"ready", "running", "established", "active", "scoring"}
+    )
+    return {
+        "operating_mode": mode,
+        "models_ready": models_ready,
+        "models_total": len(models),
+        "models": models,
     }
 
 
