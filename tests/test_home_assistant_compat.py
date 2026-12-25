@@ -169,6 +169,23 @@ def test_model_runtime_counts_learned_mobility_only_with_goe_connection_entity()
     assert status["models_ready"] >= 1
 
 
+def test_austrian_calendar_features_are_ready_without_optional_ha_calendar() -> None:
+    coordinator = SimpleNamespace(
+        data={
+            "mode": "monitor",
+            "learning_calendar_status": "not_configured",
+            "learning_calendar_state": "niederoesterreich",
+            "control_status": {},
+        },
+        options={"mode": "monitor"},
+    )
+    calendar = _model_runtime_status(coordinator)["models"]["calendar_features"]
+    assert calendar["enabled"] is True
+    assert calendar["ready"] is True
+    assert calendar["status"] == "ready"
+    assert "Built-in Austrian calendar" in calendar["reason"]
+
+
 def test_odometer_without_goe_connection_does_not_enable_mobility_learning() -> None:
     coordinator = SimpleNamespace(
         data={
