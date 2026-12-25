@@ -17,6 +17,9 @@ from homeassistant.helpers.event import (
 
 from .const import (
     BATTERY_STANDBY_MAX_AGE_SECONDS,
+    CONF_BATTERY_CAPACITY,
+    CONF_BATTERY_MAX_CHARGE,
+    CONF_BATTERY_MAX_DISCHARGE,
     CONF_BATTERY_PROTECT_SOC_PCT,
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
@@ -29,8 +32,11 @@ from .const import (
     CONF_EV_MAX_CHARGING_CURRENT_A,
     CONF_EV_SCHEDULE_LEAD_HOURS,
     CONF_EV_TARGET_SOC_BUFFER_PCT,
+    CONF_FRONIUS_CHARGE_LIMIT_ENTITY,
+    CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY,
     CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY,
     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
+    CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
@@ -38,6 +44,8 @@ from .const import (
     CONF_GOE_PHASE_MODE_ENTITY,
     CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
     CONF_GOE_STOP_TIME_ENTITY,
+    CONF_GLOBAL_OPTIMIZER_ENABLED,
+    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
     CONF_GRID_LIMIT_KW,
     CONF_MODE,
     CONF_SAFETY_MARGIN_PCT,
@@ -50,6 +58,7 @@ from .hem_core.control import (
     plan_ev_charge_with_phase_control,
     recommend_battery_discharge_limit,
 )
+from .hem_core.global_optimizer import recommend_global_dispatch
 from .hem_core.mobility import (
     infer_next_trip_plan,
     required_ev_charge_shortfall_ac_wh,
@@ -78,8 +87,10 @@ BASELINE_RESTORE_PRIORITY = {
     "goe_pv_surplus": 50,
     "goe_allow_pause": 60,
     "goe_logic_mode": 70,
+    "fronius_charge_limit": 75,
+    "fronius_charge_limit_switch": 76,
     "fronius_discharge_limit": 80,
-    "fronius_discharge_limit_switch": 90,
+    "fronius_discharge_limit_switch": 81,
 }
 
 
@@ -133,6 +144,7 @@ class HEMSControlAdapter:
         self._goe_applied_mode: str | None = None
         self._goe_baseline_restore_pending = False
         self._baseline_recovery_blocked = False
+        self._global_dispatch_action: str | None = None
 
     @property
     def baseline_recovery_blocked(self) -> bool:
