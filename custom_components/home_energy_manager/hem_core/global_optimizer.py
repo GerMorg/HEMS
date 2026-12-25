@@ -112,7 +112,9 @@ def recommend_global_dispatch(
         return {
             "status": "insufficient_data",
             "action": "none",
-            "reason": "Fresh battery telemetry and a complete optimizer configuration are required.",
+            "reason": (
+                "Fresh battery telemetry and a complete optimizer configuration are required."
+            ),
         }
     if (
         soc < 0 or soc > 100 or soc_age > MAX_SOC_AGE_SECONDS
@@ -127,7 +129,10 @@ def recommend_global_dispatch(
         return {
             "status": "invalid_or_stale_data",
             "action": "none",
-            "reason": "One or more battery, forecast or grid inputs are outside their safe range or stale.",
+            "reason": (
+                "One or more battery, forecast or grid inputs are outside their "
+                "safe range or stale."
+            ),
         }
 
     pv_low = _forecast_band(
@@ -162,7 +167,10 @@ def recommend_global_dispatch(
         return {
             "status": "ev_priority",
             "action": "native_ev_priority",
-            "reason": "An urgent manual departure takes precedence; the global optimizer will not force battery dispatch.",
+            "reason": (
+                "An urgent manual departure takes precedence; the global optimizer "
+                "will not force battery dispatch."
+            ),
             "battery_soc_pct": round(soc, 1),
             "safe_grid_import_kw": round(safe_grid_kw, 3),
         }
@@ -192,7 +200,8 @@ def recommend_global_dispatch(
             "safe_grid_import_kw": round(safe_grid_kw, 3),
             "reason": (
                 "The projected 15-minute grid import exceeds the safety target. "
-                "The Reserva may discharge only the additional power required and only above the target SoC."
+                "The Reserva may discharge only the additional power required "
+                "and only above the target SoC."
             ),
         }
 
@@ -227,7 +236,8 @@ def recommend_global_dispatch(
                 "target_soc_pct": round(target, 1),
                 "reason": (
                     "The vehicle is connected but has no planned energy shortfall. "
-                    "The Reserva receives forecast PV surplus first; grid charging must remain disabled."
+                    "The Reserva receives forecast PV surplus first; grid charging "
+                    "must remain disabled."
                 ),
             }
         return {
@@ -239,7 +249,8 @@ def recommend_global_dispatch(
             "target_soc_pct": round(target, 1),
             "reason": (
                 "The Reserva is below its target while the vehicle is connected. "
-                "Battery discharge is blocked so short cloud gaps cannot be covered by the nearly empty battery."
+                "Battery discharge is blocked so short cloud gaps cannot be covered "
+                "by the nearly empty battery."
             ),
         }
 
@@ -261,7 +272,10 @@ def recommend_global_dispatch(
         return {
             "status": "forecast_unavailable",
             "action": "none",
-            "reason": "The conservative PV P10 and household-load P90 forecasts must both cover the next two hours.",
+            "reason": (
+                "The conservative PV P10 and household-load P90 forecasts must both "
+                "cover the next two hours."
+            ),
         }
 
     return {
@@ -270,5 +284,8 @@ def recommend_global_dispatch(
         "battery_soc_pct": round(soc, 1),
         "target_soc_pct": round(target, 1),
         "safe_grid_import_kw": round(safe_grid_kw, 3),
-        "reason": "No forced action is justified; Fronius native self-consumption remains in control.",
+        "reason": (
+            "No forced action is justified; Fronius native self-consumption "
+            "remains in control."
+        ),
     }
