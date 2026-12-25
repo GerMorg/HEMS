@@ -2202,7 +2202,7 @@ def _global_dispatch_adapter(now: datetime):
         history=SimpleNamespace(control_baselines={}),
         options={
             "global_optimizer_enabled": True,
-            "global_optimizer_target_soc_pct": 55.0,
+            "battery_protect_soc_pct": 55.0,
             "battery_capacity_kwh": 10.0,
             "battery_max_charge_kw": 4.0,
             "battery_max_discharge_kw": 4.0,
