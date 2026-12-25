@@ -46,8 +46,11 @@ from .const import (
     CONF_EXPORT_COMPENSATION,
     CONF_FORECAST_SENSOR_MAX_AGE_SECONDS,
     CONF_FORECAST_SOURCE,
+    CONF_FRONIUS_CHARGE_LIMIT_ENTITY,
+    CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY,
     CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY,
     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
+    CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY,
     CONF_GEOSPHERE_MODEL,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_CURRENT_LIMIT_ENTITY,
@@ -60,6 +63,8 @@ from .const import (
     CONF_GRID_IMPORT_POWER_SIGN,
     CONF_GRID_LIMIT_KW,
     CONF_GRID_POWER_SIGN,
+    CONF_GLOBAL_OPTIMIZER_ENABLED,
+    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
     CONF_HOUSE_LOAD_INCLUDES_EV,
     CONF_IMPORT_ENERGY_PRICE,
     CONF_LATITUDE,
@@ -159,6 +164,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_BATTERY_RESERVE_SOC: (0, 80, False),
         CONF_BATTERY_ROUND_TRIP_EFFICIENCY: (60, 100, False),
         CONF_BATTERY_WEAR_COST: (0.001, 1, False),
+        CONF_GLOBAL_OPTIMIZER_TARGET_SOC: (20, 95, False),
         CONF_EV_BATTERY_CAPACITY_KWH: (0, 120, False),
         CONF_EV_CONSUMPTION_KWH_PER_100KM: (10, 40, False),
         CONF_EV_TARGET_SOC_BUFFER_PCT: (0, 20, False),
@@ -219,6 +225,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_AUTO_DISCOVERY,
         CONF_HOUSE_LOAD_INCLUDES_EV,
         CONF_SHADOW_ECONOMICS_ENABLED,
+        CONF_GLOBAL_OPTIMIZER_ENABLED,
     ):
         value = cleaned.get(key, DEFAULTS[key])
         if isinstance(value, str):
@@ -864,6 +871,22 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                         ),
                     ): selector.BooleanSelector(),
                     probatio.Required(
+                        CONF_GLOBAL_OPTIMIZER_ENABLED,
+                        default=self._options.get(
+                            CONF_GLOBAL_OPTIMIZER_ENABLED,
+                            DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],
+                        ),
+                    ): selector.BooleanSelector(),
+                    probatio.Required(
+                        CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
+                        default=self._options.get(
+                            CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
+                            DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
+                        ),
+                    ): selector.NumberSelector(
+                        selector.NumberSelectorConfig(min=20, max=95, step=1, mode="slider")
+                    ),
+                    probatio.Required(
                         CONF_IMPORT_ENERGY_PRICE,
                         default=self._options.get(
                             CONF_IMPORT_ENERGY_PRICE,
@@ -1012,6 +1035,15 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                 probatio.Optional(
                     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY
                 ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="switch")
+                ),
+                probatio.Optional(CONF_FRONIUS_CHARGE_LIMIT_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="number")
+                ),
+                probatio.Optional(CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="switch")
+                ),
+                probatio.Optional(CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="switch")
                 ),
                 probatio.Required(
