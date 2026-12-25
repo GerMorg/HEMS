@@ -1016,14 +1016,50 @@ class HEMSControlAdapter:
             return None
 
         optimizer_plan = data.get("shadow_energy_plan")
-        if not isinstance(optimizer_plan, dict) or optimizer_plan.get("status") != "ready":
-            return None
-
         ages = data.get("sensor_age_seconds", {})
         connected, _connection_age = _boolean_state(
             self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
         )
-        decision = recommend_global_dispatch(
+        battery_soc = data.get("battery_soc_pct")
+        battery_soc_age = ages.get("battery_soc")
+        target_soc = float(
+            self._option(
+                CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
+                DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
+            )
+        )
+        ev_priority = bool(
+            ev_control
+            and ev_control.get("source") == "manual_trip"
+            and ev_control.get("priority_override")
+            and ev_control.get("grid_limit_overridden")
+        )
+        if (
+            (not isinstance(optimizer_plan, dict) or optimizer_plan.get("status") != "ready")
+            and connected is True
+            and battery_soc is not None
+            and battery_soc_age is not None
+            and battery_soc_age <= 900
+            and float(battery_soc) < target_soc - 1.0
+            and not ev_priority
+        ):
+            # Cloud-gap protection is a safety gate, not an economic forecast.
+            # It remains available when tariff or forecast data are incomplete.
+            decision = {
+                "status": "ready",
+                "action": "protect_battery",
+                "limit_pct": 0,
+                "battery_soc_pct": round(float(battery_soc), 1),
+                "target_soc_pct": round(target_soc, 1),
+                "reason": (
+                    "The EV is connected and the Reserva is below its target. "
+                    "Battery discharge is blocked even though the full economic forecast is unavailable."
+                ),
+            }
+        elif not isinstance(optimizer_plan, dict) or optimizer_plan.get("status") != "ready":
+            return None
+        else:
+            decision = recommend_global_dispatch(
             battery_soc_pct=data.get("battery_soc_pct"),
             battery_soc_age_seconds=ages.get("battery_soc"),
             battery_power_w=data.get("battery_power_w"),
@@ -1070,13 +1106,8 @@ class HEMSControlAdapter:
                 if isinstance(ev_control, dict)
                 else None
             ),
-            ev_priority=bool(
-                ev_control
-                and ev_control.get("source") == "manual_trip"
-                and ev_control.get("priority_override")
-                and ev_control.get("grid_limit_overridden")
-            ),
-        )
+            ev_priority=ev_priority,
+            )
 
         action = decision.get("action")
         managed_actions = {"protect_battery", "force_pv_charge", "force_discharge"}
