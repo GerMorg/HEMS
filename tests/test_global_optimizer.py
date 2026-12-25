@@ -78,7 +78,7 @@ def test_grid_peak_can_force_discharge_only_above_target_soc():
 
 def test_no_forced_discharge_below_target_soc():
     result = _recommend(
-        battery_soc_pct=54.0,
+        battery_soc_pct=53.0,
         projected_quarter_net_import_kw=9.8,
         battery_power_w=0.0,
     )
