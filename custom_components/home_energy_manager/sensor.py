@@ -637,7 +637,8 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
         if self.entity_description.key == "ev_trip_plan_status":
             return _ev_trip_plan_status(self.coordinator)
         if self.entity_description.key == "model_runtime_status":
-            return self.coordinator.data.get("mode", "monitor")
+            runtime = _model_runtime_status(self.coordinator)
+            return f"{runtime['models_ready']}/{runtime['models_total']}"
         return self.coordinator.data.get(self.entity_description.key)
 
     @property
