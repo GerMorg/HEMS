@@ -90,6 +90,8 @@ def test_legacy_mobility_samples_migrate_to_dedicated_persistent_store(monkeypat
         history = EnergyHistory(object(), "mobility-migration")
         await history.async_load()
         assert history.mobility_samples == [legacy]
+        assert history._mobility_dirty is True
+        await history.async_save_mobility()
         assert persisted["home_energy_manager_mobility-migration_mobility"] == {
             "samples": [legacy]
         }
