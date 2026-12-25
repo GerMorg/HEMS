@@ -2273,6 +2273,50 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
     asyncio.run(exercise())
 
 
+def test_live_house_base_load_subtracts_fresh_goe_power_when_ev_connected() -> None:
+    now = datetime.now(UTC)
+    coordinator = SimpleNamespace(history=SimpleNamespace(), options={})
+    adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+    adapter._pv_telemetry_issue = lambda _data: None
+    data = {
+        "grid_power_source": "separate_import_export_sensors",
+        "house_load_power_w": 2200.0,
+        "ev_charging_power_w": 1700.0,
+        "sensor_age_seconds": {
+            "grid_import_power": 5,
+            "grid_export_power": 5,
+            "ev_charging_power": 10,
+        },
+    }
+
+    assert adapter._fresh_house_base_load_power_w(
+        data, ev_connected=True
+    ) == 500.0
+    assert adapter._fresh_house_base_load_power_w(
+        data, ev_connected=False
+    ) == 2200.0
+
+
+def test_live_house_base_load_fails_closed_when_goe_power_is_stale() -> None:
+    coordinator = SimpleNamespace(history=SimpleNamespace(), options={})
+    adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+    adapter._pv_telemetry_issue = lambda _data: None
+    data = {
+        "grid_power_source": "separate_import_export_sensors",
+        "house_load_power_w": 2200.0,
+        "ev_charging_power_w": 1700.0,
+        "sensor_age_seconds": {
+            "grid_import_power": 5,
+            "grid_export_power": 5,
+            "ev_charging_power": 61,
+        },
+    }
+
+    assert adapter._fresh_house_base_load_power_w(
+        data, ev_connected=True
+    ) is None
+
+
 def test_global_pv_charge_writes_valid_fronius_pair_before_enabling_limits() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
