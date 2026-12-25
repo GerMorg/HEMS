@@ -1,0 +1,163 @@
+"""Tests for coordinated battery/EV dispatch decisions."""
+
+from custom_components.home_energy_manager.hem_core.global_optimizer import (
+    fronius_limit_percentage,
+    recommend_global_dispatch,
+)
+
+
+def _profiles(*, surplus: bool = False):
+    pv = []
+    load = []
+    for index in range(96):
+        pv_w = 2600.0 if surplus else 500.0
+        load_w = 1200.0
+        timestamp = (
+            f"2026-12-25T{index // 4:02d}:"
+            f"{(index % 4) * 15:02d}:00+01:00"
+        )
+        pv.append({"datetime": timestamp, "watts": pv_w, "p10": pv_w * 0.85})
+        load.append({
+            "datetime": timestamp,
+            "watts": load_w,
+            "p90_w": load_w * 1.1,
+            "confidence_pct": 90.0,
+        })
+    return pv, load
+
+
+def _recommend(**overrides):
+    pv, load = _profiles(surplus=overrides.pop("surplus", False))
+    args = {
+        "battery_soc_pct": 35.0,
+        "battery_soc_age_seconds": 30,
+        "battery_power_w": 0.0,
+        "battery_power_age_seconds": 10,
+        "load_data_age_seconds": 120,
+        "pv_forecast_age_seconds": 300,
+        "pv_profile": pv,
+        "load_profile": load,
+        "projected_quarter_import_kw": 2.0,
+        "quarter_import_status": "ready",
+        "grid_limit_kw": 10.0,
+        "safety_margin_pct": 10.0,
+        "battery_capacity_kwh": 10.0,
+        "max_charge_kw": 5.0,
+        "max_discharge_kw": 5.0,
+        "reserve_soc_pct": 20.0,
+        "target_soc_pct": 55.0,
+        "ev_connected": True,
+        "ev_charge_shortfall_wh": 0.0,
+        "ev_priority": False,
+    }
+    args.update(overrides)
+    return recommend_global_dispatch(**args)
+
+
+def test_fronius_pv_charge_setpoint_uses_wchamax_and_rounds_down():
+    assert fronius_limit_percentage(
+        requested_power_kw=1.19,
+        reference_power_w=10_000,
+        maximum_power_kw=4.0,
+    ) == (11, 40)
+
+
+def test_fronius_peak_discharge_rounds_up_but_respects_configured_cap():
+    assert fronius_limit_percentage(
+        requested_power_kw=2.01,
+        reference_power_w=10_000,
+        maximum_power_kw=4.0,
+        round_up=True,
+    ) == (21, 40)
+
+
+def test_fronius_setpoint_below_one_percent_is_not_forced():
+    assert fronius_limit_percentage(
+        requested_power_kw=0.05,
+        reference_power_w=10_000,
+        maximum_power_kw=4.0,
+    ) is None
+
+
+def test_connected_ev_cannot_drain_low_reserva_during_cloud_gaps():
+    result = _recommend()
+    assert result["action"] == "protect_battery"
+    assert result["limit_pct"] == 0
+
+
+def test_pv_surplus_is_reserved_for_battery_before_unneeded_ev_charge():
+    result = _recommend(surplus=True)
+    assert result["action"] == "force_pv_charge"
+    assert 1 <= abs(result["limit_pct"]) <= 40
+    assert "grid charging must remain disabled" in result["reason"]
+
+
+def test_low_battery_protection_is_held_until_soc_clears_hysteresis():
+    result = _recommend(
+        battery_soc_pct=55.5,
+        previous_action="protect_battery",
+        projected_quarter_import_kw=2.0,
+    )
+    assert result["action"] == "protect_battery"
+
+
+def test_battery_protection_releases_above_hysteresis_band():
+    result = _recommend(
+        battery_soc_pct=56.1,
+        previous_action="protect_battery",
+        projected_quarter_import_kw=2.0,
+    )
+    assert result["action"] == "native_self_consumption"
+
+
+def test_manual_ev_priority_wins_over_global_dispatch():
+    result = _recommend(ev_priority=True, projected_quarter_import_kw=12.0)
+    assert result["action"] == "native_ev_priority"
+
+
+def test_grid_peak_can_force_discharge_only_above_target_soc():
+    result = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_import_kw=9.8,
+        battery_power_w=0.0,
+    )
+    assert result["action"] == "force_discharge"
+    assert result["limit_pct"] < 0
+
+
+def test_no_forced_discharge_below_target_soc():
+    result = _recommend(
+        battery_soc_pct=53.0,
+        projected_quarter_import_kw=9.8,
+        battery_power_w=0.0,
+    )
+    assert result["action"] == "protect_battery"
+
+
+def test_stale_battery_power_blocks_forced_peak_discharge():
+    result = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_import_kw=9.8,
+        battery_power_age_seconds=61,
+    )
+    assert result["action"] == "native_self_consumption"
+
+
+def test_missing_cost_schedule_does_not_block_pv_priority():
+    result = _recommend(surplus=True, dispatch_plan={"status": "import_price_not_configured"})
+    assert result["action"] == "force_pv_charge"
+
+
+def test_low_household_load_confidence_blocks_forced_pv_charge():
+    pv, load = _profiles(surplus=True)
+    for point in load[:8]:
+        point["confidence_pct"] = 20.0
+    result = _recommend(pv_profile=pv, load_profile=load)
+    assert result["action"] == "protect_battery"
+
+
+def test_missing_forecast_still_protects_connected_ev_battery():
+    pv, load = _profiles(surplus=True)
+    result = _recommend(pv_profile=pv[:4], load_profile=load)
+    assert result["action"] == "protect_battery"
+    assert result["limit_pct"] == 0

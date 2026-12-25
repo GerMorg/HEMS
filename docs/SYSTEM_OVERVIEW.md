@@ -312,3 +312,53 @@ Vor produktiver Active-Nutzung muss die konkrete Anlage praktisch geprüft werde
 ## 13. Relevante Quellmodule
 
 `coordinator.py` · `history.py` · `actuator.py` · `sensor.py` · `hem_core/mobility.py` · `hem_core/learning.py` · `hem_core/control.py` · `hem_core/dispatch.py` · `hem_core/solar.py` · `hem_core/forecast_metrics.py` · `hem_core/calendar_features.py`
+
+## v0.7.0 – coordinated Reserva / EV dispatch
+
+The Global optimizer is opt-in and requires **Active** mode. It is not the
+same control as the read-only 24-hour Shadow schedule.
+
+```mermaid
+flowchart TD
+    A[Fresh PV P10 forecast] --> H[Global dispatch decision]
+    B[Learned load P90 with confidence >=40%] --> H
+    C[Quarter-hour grid projection] --> H
+    D[Reserva SoC and battery power] --> H
+    E[HEMS-owned EV trip shortfall] --> H
+    F[24-hour DP schedule if tariff configured] --> H
+    H --> I{Urgent manual trip?}
+    I -->|Yes| J[Keep native EV priority]
+    I -->|No| K{Grid peak and SoC above target +2%?}
+    K -->|Yes| L[Force bounded battery discharge]
+    K -->|No| M{EV connected and low-SoC hysteresis active?}
+    M -->|Yes, conservative PV surplus| N[PV-first Reserva charge]
+    M -->|Yes, no safe PV surplus| O[Block battery discharge]
+    M -->|No| P[Native Fronius self-consumption]
+    N --> Q[GO-E ECO sees only remaining surplus]
+```
+
+Priority details:
+- EV trip energy comes from the persisted HEMS plan. The ID.4 cloud SoC is not
+  sampled as live charging feedback.
+- Below the configured soft target (default 55%), HEMS blocks battery discharge
+  while the EV is connected. Protection enters below target −1 percentage point
+  and remains until target +1 percentage point to avoid oscillation. If the car
+  has no stored energy shortfall and a conservative two-hour PV surplus is
+  forecast, HEMS requests PV-only Reserva charging before GO-E ECO can use the
+  remaining surplus.
+- Forced PV charging requires the Fronius grid-charging status entity to report
+  OFF and be no older than five minutes. HEMS never changes the grid-charging
+  switch. The native Fronius Battery power limit reference (WChaMax) sensor is
+  automatically discovered on the same inverter and used to scale percentage
+  commands; it must be enabled and fresh within 15 minutes.
+- A projected 15-minute import above the safety threshold can force discharge,
+  but only with fresh battery power telemetry and SoC above target +2%. The
+  configured charge/discharge kW limits are converted to WChaMax percentages
+  and remain hard upper bounds.
+- The 24-hour DP economic schedule is optional. When tariff prices are not
+  configured, the optimizer can still make forecast-based safety and PV-first
+  decisions from fresh PV, learned household load, battery and grid data.
+- The Fronius native minimum and backup reserves are not changed. Every HEMS
+  setpoint is captured and restored; Fronius automatic power-limit fallback
+  remains mandatory.
+

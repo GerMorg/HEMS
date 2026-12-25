@@ -1,0 +1,355 @@
+"""Coordinated Reserva/EV dispatch decisions for the global HEMS optimizer.
+
+The planner is deliberately pure. It proposes bounded actions; the actuator
+layer validates Fronius entity ownership, native ranges, baselines and mode
+before any write is made.
+"""
+
+from __future__ import annotations
+
+from math import ceil, floor, isfinite
+from typing import Any
+
+MAX_SOC_AGE_SECONDS = 15 * 60
+MAX_BATTERY_POWER_AGE_SECONDS = 60
+MAX_LOAD_AGE_SECONDS = 60 * 60
+MAX_PV_AGE_SECONDS = 6 * 60 * 60
+FORECAST_LOOKAHEAD_SLOTS = 8  # two hours at 15-minute resolution
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if isfinite(result) else None
+
+
+def fronius_limit_percentage(
+    requested_power_kw: float,
+    reference_power_w: float,
+    maximum_power_kw: float,
+    *,
+    round_up: bool = False,
+) -> tuple[int, int] | None:
+    """Scale a requested battery power to Fronius' native WChaMax percentage.
+
+    The first item is the signed setpoint magnitude; the second is the positive
+    counterpart limit. PV-only charging rounds down to avoid demanding more
+    than the conservative solar surplus. Grid-peak discharge rounds up so the
+    requested support is not rounded away. Both directions remain bounded by
+    the configured AC power cap and the inverter's 100% reference.
+    """
+    requested = _finite(requested_power_kw)
+    reference = _finite(reference_power_w)
+    maximum = _finite(maximum_power_kw)
+    if (
+        requested is None
+        or reference is None
+        or maximum is None
+        or requested <= 0
+        or reference < 100
+        or maximum <= 0
+        or round_up not in {True, False}
+    ):
+        return None
+    maximum_pct = min(
+        100,
+        floor(maximum * 1000.0 / reference * 100.0 + 1e-9),
+    )
+    requested_raw = requested * 1000.0 / reference * 100.0
+    requested_pct = (
+        ceil(requested_raw - 1e-9)
+        if round_up
+        else floor(requested_raw + 1e-9)
+    )
+    requested_pct = min(maximum_pct, requested_pct)
+    if maximum_pct < 1 or requested_pct < 1:
+        return None
+    return requested_pct, maximum_pct
+
+
+def _forecast_band(
+    profile: list[dict[str, Any]],
+    *,
+    lower_key: str,
+    fallback_key: str,
+    fallback_factor: float,
+    min_confidence_pct: float | None = None,
+) -> list[float] | None:
+    """Read a conservative forecast band without inventing missing intervals."""
+    if not isinstance(profile, list) or len(profile) < FORECAST_LOOKAHEAD_SLOTS:
+        return None
+    values: list[float] = []
+    for item in profile[:FORECAST_LOOKAHEAD_SLOTS]:
+        if not isinstance(item, dict):
+            return None
+        if min_confidence_pct is not None:
+            confidence = _finite(item.get("confidence_pct"))
+            if (
+                confidence is None
+                or confidence < min_confidence_pct
+                or confidence > 100
+            ):
+                return None
+        raw = item.get(lower_key)
+        value = _finite(raw)
+        if value is None:
+            base = _finite(item.get(fallback_key))
+            value = base * fallback_factor if base is not None else None
+        if value is None or value < 0 or value > 100_000:
+            return None
+        values.append(value)
+    return values
+
+
+def recommend_global_dispatch(
+    *,
+    battery_soc_pct: float | None,
+    battery_soc_age_seconds: float | None,
+    battery_power_w: float | None,
+    battery_power_age_seconds: float | None,
+    load_data_age_seconds: float | None,
+    pv_forecast_age_seconds: float | None,
+    pv_profile: list[dict[str, Any]],
+    load_profile: list[dict[str, Any]],
+    dispatch_plan: dict[str, Any] | None = None,
+    projected_quarter_import_kw: float | None,
+    quarter_import_status: str | None,
+    grid_limit_kw: float,
+    safety_margin_pct: float,
+    battery_capacity_kwh: float,
+    max_charge_kw: float,
+    max_discharge_kw: float,
+    reserve_soc_pct: float,
+    target_soc_pct: float,
+    ev_connected: bool | None,
+    ev_charge_shortfall_wh: float | None,
+    ev_priority: bool = False,
+    previous_action: str | None = None,
+) -> dict[str, Any]:
+    """Choose one conservative, explainable battery/EV dispatch action.
+
+    Policy order:
+    1. A manual/urgent EV departure is not overridden by battery optimization.
+    2. A genuine quarter-hour grid peak may use stored energy above the target.
+    3. Below the target SoC, prevent the EVSE from silently using the Reserva
+       as a cloud buffer. When conservative PV surplus is forecast, force a
+       minimum PV-only battery charge so the battery gets first access to it.
+    4. Otherwise return control to the inverter's native self-consumption logic.
+
+    Forced charging uses a negative Fronius discharge limit. It is only safe
+    when grid charging is confirmed OFF; the actuator enforces that gate.
+    """
+    soc = _finite(battery_soc_pct)
+    soc_age = _finite(battery_soc_age_seconds)
+    battery_w = _finite(battery_power_w)
+    battery_age = _finite(battery_power_age_seconds)
+    load_age = _finite(load_data_age_seconds)
+    pv_age = _finite(pv_forecast_age_seconds)
+    grid_limit = _finite(grid_limit_kw)
+    margin = _finite(safety_margin_pct)
+    capacity = _finite(battery_capacity_kwh)
+    charge_limit = _finite(max_charge_kw)
+    discharge_limit = _finite(max_discharge_kw)
+    reserve = _finite(reserve_soc_pct)
+    target = _finite(target_soc_pct)
+    projected = _finite(projected_quarter_import_kw)
+
+    required = (
+        soc, soc_age, load_age, pv_age, grid_limit, margin, capacity,
+        charge_limit, discharge_limit, reserve, target,
+    )
+    if any(value is None for value in required):
+        return {
+            "status": "insufficient_data",
+            "action": "none",
+            "reason": (
+                "Fresh battery telemetry and a complete optimizer configuration are required."
+            ),
+        }
+    if (
+        soc < 0 or soc > 100 or soc_age > MAX_SOC_AGE_SECONDS
+        or load_age > MAX_LOAD_AGE_SECONDS or pv_age > MAX_PV_AGE_SECONDS
+        or not 1 <= grid_limit <= 100 or not 0 <= margin <= 50
+        or not 0.1 <= capacity <= 100
+        or not 0.1 <= charge_limit <= 50
+        or not 0.1 <= discharge_limit <= 50
+        or not 0 <= reserve <= 80 or not reserve <= target <= 95
+        or (projected is not None and (projected < -100 or projected > 100))
+    ):
+        return {
+            "status": "invalid_or_stale_data",
+            "action": "none",
+            "reason": (
+                "One or more battery, forecast or grid inputs are outside their "
+                "safe range or stale."
+            ),
+        }
+
+    pv_low = _forecast_band(
+        pv_profile, lower_key="p10", fallback_key="watts", fallback_factor=0.85
+    )
+    load_high = _forecast_band(
+        load_profile,
+        lower_key="p90_w",
+        fallback_key="watts",
+        fallback_factor=1.10,
+        min_confidence_pct=40.0,
+    )
+    # Positive battery_power_w means charging, negative means discharging.
+    battery_power_fresh = (
+        battery_w is not None
+        and battery_age is not None
+        and 0 <= battery_age <= MAX_BATTERY_POWER_AGE_SECONDS
+    )
+    battery_power_kw = battery_w / 1000.0 if battery_power_fresh else 0.0
+    safe_grid_kw = grid_limit * (1.0 - margin / 100.0)
+    base_grid_without_battery_kw = (
+        projected - battery_power_kw if projected is not None else None
+    )
+    ev_shortfall = _finite(ev_charge_shortfall_wh)
+    ev_has_known_shortfall = ev_shortfall is not None
+    ev_needs_energy = ev_has_known_shortfall and ev_shortfall > 100.0
+    optimizer_charge_kw = 0.0
+    if isinstance(dispatch_plan, dict) and dispatch_plan.get("status") == "ready":
+        hourly = dispatch_plan.get("hourly_schedule")
+        if isinstance(hourly, list) and hourly and isinstance(hourly[0], dict):
+            scheduled_charge_w = _finite(hourly[0].get("battery_charge_power_w"))
+            if scheduled_charge_w is not None and 0 <= scheduled_charge_w <= 50_000:
+                optimizer_charge_kw = scheduled_charge_w / 1000.0
+
+    if ev_priority:
+        return {
+            "status": "ev_priority",
+            "action": "native_ev_priority",
+            "reason": (
+                "An urgent manual departure takes precedence; the global optimizer "
+                "will not force battery dispatch."
+            ),
+            "battery_soc_pct": round(soc, 1),
+            "safe_grid_import_kw": round(safe_grid_kw, 3),
+        }
+
+    # A peak override is permitted only above the HEMS target, never below the
+    # configured HEMS reserve. This is separate from the inverter's native reserve.
+    required_discharge_kw = (
+        base_grid_without_battery_kw - safe_grid_kw
+        if base_grid_without_battery_kw is not None
+        else 0.0
+    )
+    if (
+        quarter_import_status == "ready"
+        and battery_power_fresh
+        and projected is not None
+        and required_discharge_kw > 0.25
+        and soc > max(reserve, target + 2.0)
+    ):
+        desired_kw = min(discharge_limit, required_discharge_kw)
+        percent = min(100, max(1, ceil(desired_kw / discharge_limit * 100.0)))
+        return {
+            "status": "ready",
+            "action": "force_discharge",
+            "limit_pct": -percent,
+            "requested_power_kw": round(desired_kw, 3),
+            "required_discharge_kw": round(required_discharge_kw, 3),
+            "power_limited": desired_kw + 1e-6 < required_discharge_kw,
+            "battery_soc_pct": round(soc, 1),
+            "safe_grid_import_kw": round(safe_grid_kw, 3),
+            "reason": (
+                "The projected 15-minute grid import exceeds the safety target. "
+                "The Reserva may discharge only the additional power required "
+                "and only above the target SoC."
+            ),
+        }
+
+    battery_protection_active = soc < target - 1.0 or (
+        previous_action in {"protect_battery", "force_pv_charge"}
+        and soc <= target + 1.0
+    )
+    if battery_protection_active and ev_connected is True:
+        # Battery protection does not depend on a working forecast. This is
+        # the cloud-gap safety gate for a connected EV and a low Reserva.
+        solar_surplus_kwh = (
+            sum(
+                max(0.0, pv - load) * 0.25 / 1000.0
+                for pv, load in zip(pv_low, load_high, strict=True)
+            )
+            if pv_low is not None and load_high is not None
+            else 0.0
+        )
+        if solar_surplus_kwh >= 0.20 and not ev_needs_energy:
+            average_surplus_kw = solar_surplus_kwh / 2.0
+            # The DP schedule is the economic planning layer; the PV P10 /
+            # load P90 surplus is the real-time safety bound on PV-only charging.
+            desired_kw = min(
+                charge_limit,
+                min(average_surplus_kw, optimizer_charge_kw or average_surplus_kw),
+            )
+            percent = min(40, max(1, ceil(desired_kw / charge_limit * 100.0)))
+            return {
+                "status": "ready",
+                "action": "force_pv_charge",
+                "limit_pct": -percent,
+                "requested_power_kw": round(desired_kw, 3),
+                "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
+                "optimizer_scheduled_charge_kw": round(optimizer_charge_kw, 3),
+                "battery_soc_pct": round(soc, 1),
+                "target_soc_pct": round(target, 1),
+                "reason": (
+                    "The vehicle is connected but has no planned energy shortfall. "
+                    "The Reserva receives forecast PV surplus first; grid charging "
+                    "must remain disabled."
+                ),
+            }
+        return {
+            "status": "ready",
+            "action": "protect_battery",
+            "limit_pct": 0,
+            "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
+            "battery_soc_pct": round(soc, 1),
+            "target_soc_pct": round(target, 1),
+            "reason": (
+                "The Reserva is below its target while the vehicle is connected. "
+                "Battery discharge is blocked so short cloud gaps cannot be covered "
+                "by the nearly empty battery."
+            ),
+        }
+
+    if soc < target - 1.0 and ev_needs_energy:
+        return {
+            "status": "ready",
+            "action": "protect_battery",
+            "limit_pct": 0,
+            "battery_soc_pct": round(soc, 1),
+            "target_soc_pct": round(target, 1),
+            "ev_charge_shortfall_wh": round(ev_shortfall, 0),
+            "reason": (
+                "The vehicle has a planned energy shortfall, but the Reserva is below its target. "
+                "Use PV first and prevent cloud dips from draining the household battery."
+            ),
+        }
+
+    if pv_low is None or load_high is None:
+        return {
+            "status": "forecast_unavailable",
+            "action": "none",
+            "reason": (
+                "The conservative PV P10 and household-load P90 forecasts must both "
+                "cover the next two hours."
+            ),
+        }
+
+    return {
+        "status": "ready",
+        "action": "native_self_consumption",
+        "battery_soc_pct": round(soc, 1),
+        "target_soc_pct": round(target, 1),
+        "safe_grid_import_kw": round(safe_grid_kw, 3),
+        "reason": (
+            "No forced action is justified; Fronius native self-consumption "
+            "remains in control."
+        ),
+    }

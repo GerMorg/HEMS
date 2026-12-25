@@ -141,10 +141,10 @@
         }
       },
       "economics": {
-        "title": "Wirtschaftlichkeit und Speichermodell im Shadow-Modus",
-        "description": "Optionale 24-Stunden-Kosten- und Speicherplanung im Nur-Lese-Modus. Trage tatsächliche Tarifwerte aus deinem Stromvertrag ein. Der variable Energiepreis des Lieferanten soll im Bezugspreis enthalten sein; zusätzliche variable Netzentgelte werden separat erfasst. Die Speicherwerte müssen zur installierten Anlage und ihren zulässigen Leistungsgrenzen passen. Der Fahrplan ist ausschließlich informativ.",
+        "title": "Wirtschaftlichkeit und Gesamtoptimierung",
+        "description": "Konfiguriere das 24-Stunden-Speichermodell und aktiviere bei Bedarf den Gesamtoptimierer. In Shadow bleibt alles schreibgeschützt. In Active koordiniert HEMS Reserva und go-e: Die Batterie erhält bei niedrigem SoC Vorrang vor unnötigem Auto-Laden; bei drohender Netzspitze darf sie oberhalb des Ziel-SoC gezielt entladen. Erzwungenes Laden nutzt ausschließlich PV-Überschuss; Netzladen wird nicht aktiviert. Tarife und Batteriegrenzen müssen zur Anlage passen.",
         "data": {
-          "shadow_economics_enabled": "24-Stunden-Wirtschaftlichkeitsplanung im Shadow-Modus aktivieren",
+          "shadow_economics_enabled": "24-Stunden-Wirtschaftlichkeitsfahrplan im Shadow-Modus berechnen",
           "import_energy_price_eur_kwh": "Variabler Energiepreis Bezug (€/kWh)",
           "export_compensation_eur_kwh": "Netto-Einspeisevergütung (€/kWh)",
           "variable_grid_fee_eur_kwh": "Zusätzliche variable Netzentgelte (€/kWh)",
@@ -153,10 +153,12 @@
           "battery_max_discharge_kw": "Maximal zulässige Batterieentladeleistung (kW)",
           "battery_reserve_soc_pct": "HEMS-Planungsreserve (Ladezustand %)",
           "battery_round_trip_efficiency_pct": "Batterie-Gesamtwirkungsgrad (Laden und Entladen) (%)",
-          "battery_wear_cost_eur_kwh": "Batterieverschleiß je Durchsatz (€/kWh)"
+          "battery_wear_cost_eur_kwh": "Batterieverschleiß je Durchsatz (€/kWh)",
+          "global_optimizer_enabled": "Gesamtoptimierer in Active aktivieren",
+          "global_optimizer_target_soc_pct": "Ziel-Ladezustand der Reserva (%)"
         },
         "data_description": {
-          "shadow_economics_enabled": "Aktiviert einen prognosebasierten 24-Stunden-Speicherfahrplan ausschließlich im Shadow-Modus. HEMS sendet keinerlei Steuerbefehle. Erforderlich sind gültiger Batterie-Ladezustand sowie PV- und Verbrauchsprognose.",
+          "shadow_economics_enabled": "Berechnet den 24-Stunden-Fahrplan auch im Shadow-Modus ohne Gerätesteuerung. Für die Berechnung werden gültiger Batterie-Ladezustand sowie PV- und Verbrauchsprognose benötigt.",
           "import_energy_price_eur_kwh": "Variablen Energiepreis des Lieferanten in €/kWh eintragen. Variable Lieferantenbestandteile einrechnen, fixe monatliche Gebühren nicht. In dieser Version bleibt der Preis während der gesamten 24 Stunden konstant.",
           "export_compensation_eur_kwh": "Nettovergütung pro eingespeister kWh. In dieser Version bleibt die Vergütung während der gesamten 24 Stunden konstant.",
           "variable_grid_fee_eur_kwh": "Optionale variable Netzentgelte und Abgaben pro bezogener kWh, sofern sie nicht bereits im Bezugspreis enthalten sind. 0 belassen, wenn der Bezugspreis bereits alle variablen Bestandteile enthält.",
@@ -165,12 +167,14 @@
           "battery_max_discharge_kw": "Maximale zulässige AC-seitige Entladeleistung. Wird als konservative Obergrenze für die Speicher-zu-Auto-Verschiebung verwendet. Nur den tatsächlich zulässigen Wert der Fronius-/Reserva-Kombination eintragen. Keine direkte Fronius-Steuergrenze.",
           "battery_reserve_soc_pct": "HEMS-Planungsreserve. Für die Speicher-zu-Auto-Verschiebung wird der höhere Wert aus dieser Reserve und dem Batterie-Schutz-Ziel verwendet. Die native Fronius-Mindest- und Backupreserve werden nicht verändert.",
           "battery_round_trip_efficiency_pct": "Gesamtwirkungsgrad für Laden und Entladen. HEMS teilt diesen Wert für das Modell gleichmäßig auf beide Richtungen auf. Falls möglich anhand der technischen Anlagendaten prüfen.",
-          "battery_wear_cost_eur_kwh": "Geschätzte Alterungskosten pro kWh Batteriedurchsatz. Der Standardwert 0,05 €/kWh ist nur ein Platzhalter und sollte anhand von Anschaffungs-/Ersatzkosten und garantierter Energiedurchsatzmenge angepasst werden."
+          "battery_wear_cost_eur_kwh": "Geschätzte Alterungskosten pro kWh Batteriedurchsatz. Der Standardwert 0,05 €/kWh ist nur ein Platzhalter und sollte anhand von Anschaffungs-/Ersatzkosten und garantierter Energiedurchsatzmenge angepasst werden.",
+          "global_optimizer_enabled": "Aktiviert die koordinierte Batterie-/EV-Regelung. Wirksam nur in Active. Voraussetzung sind eine konfigurierte nutzbare Batteriekapazität sowie Lade-/Entladeleistungsgrenzen größer 0 und die zugeordneten Fronius-Steuerentitäten. Die Fronius-Prozentwerte werden anhand des automatisch erkannten Sensors „Battery power limit reference“ (WChaMax) skaliert. Unterhalb des Reserva-Ziel-SoC schützt HEMS den Speicher vor kurzen Wolkenlücken beim EV-Laden; bei konservativ prognostiziertem PV-Überschuss kann die Reserva zuerst laden. Netzspitzenunterstützung durch Entladen ist nur oberhalb Ziel-SoC +2 Prozentpunkte und mit frischer Batterieleistung erlaubt. Der 24-h-Kostenfahrplan verbessert die Entscheidung, aber auch ohne Tarifeinstellungen bleiben prognosebasierte Schutz- und PV-Prioritätsentscheidungen aktiv. PV-Priorität benötigt mindestens 40% Lernkonfidenz beim Haushaltsverbrauch. Netzladen wird niemals automatisch aktiviert.",
+          "global_optimizer_target_soc_pct": "SoC-Ziel für die Reserva. Bei angeschlossenem EV wird Entladen unter Ziel−1 Prozentpunkt verhindert und erst nach Ziel+1 Prozentpunkt wieder freigegeben (Hysterese). Das Ziel ist ein HEMS-Softziel; die native Fronius-Mindest- und Backupreserve werden nicht verändert."
         }
       },
       "control": {
         "title": "Gerätesteuerung konfigurieren – ID.4, go-e und Fronius",
-        "description": "Diese Seite ordnet GO-E-, Fronius- und Planungsentitäten zu. Der ID.4-SoC wird ausschließlich beim Erstellen eines neuen Fahrt-Energieplans als Snapshot (maximal 24 Stunden alt) gelesen. HEMS berechnet daraus einmalig den tatsächlichen Wallbox-Energiebedarf in Wh und speichert ihn pro Fahrt. Während einer laufenden Ladesitzung werden spätere ID.4-Cloud-Updates ignoriert. Die Live-Regelung verwendet ausschließlich GO-E-Sitzungsenergie, Verbindungs-/Stromdaten und eigene HEMS-Netz-, PV- und Batteriemesswerte. Monitor und Shadow bleiben schreibgeschützt; nur Active schreibt Gerätesollwerte.",
+        "description": "Diese Seite ordnet GO-E-, Fronius- und Planungsentitäten zu. Für den Gesamtoptimierer müssen zusätzlich Batterie-Ladeleistungsgrenze und deren Freigabe sowie der Status Netzladen zugeordnet werden. HEMS findet den Fronius-Sensor „Battery power limit reference“ (WChaMax) automatisch am selben Wechselrichter; aktiviere diese Diagnose-Entität in der Fronius-Integration. Sie ist die Prozentbasis der Lade-/Entladeleistungsgrenzen. Der ID.4-SoC wird ausschließlich beim Erstellen eines neuen Fahrt-Energieplans als Snapshot (maximal 24 Stunden alt) gelesen. Während einer laufenden Ladesitzung werden spätere ID.4-Cloud-Updates ignoriert. Monitor und Shadow bleiben schreibgeschützt; nur Active schreibt Gerätesollwerte.",
         "data": {
           "ev_connected_entity": "go-e: Fahrzeug angeschlossen",
           "goe_pv_surplus_switch_entity": "go-e: PV-Überschussladen (fup)",
@@ -191,7 +195,10 @@
           "battery_saver_discharge_pct": "Normale Entladeleistungsgrenze bei Energiemangel (%)",
           "goe_phase_mode_entity": "go-e: Phasenwahl (psm)",
           "ev_planning_soc_entity": "ID.4: SoC für Fahrtplanung (kein Live-Regler)",
-          "ev_battery_capacity_kwh": "ID.4: Nutzbare Batteriekapazität (kWh)"
+          "ev_battery_capacity_kwh": "ID.4: Nutzbare Batteriekapazität (kWh)",
+          "fronius_charge_limit_entity": "Fronius: Batterie-Ladeleistungsgrenze (%)",
+          "fronius_charge_limit_switch_entity": "Fronius: Batterie-Ladeleistungsbegrenzung aktivieren",
+          "fronius_grid_charging_switch_entity": "Fronius: Netzladen-Status (muss für PV-Priorisierung AUS sein)"
         },
         "data_description": {
           "ev_connected_entity": "GO-E-APIv2-Binary-Sensor desselben Ladegeräts, EIN wenn das Fahrzeug physisch angeschlossen ist. Die Zustandsübergänge werden für das Mobilitätslernen verwendet; die Live-Regelung verlangt aktuelle GO-E-Telemetrie.",
@@ -201,7 +208,7 @@
           "goe_energy_target_entity": "Ordnet den GO-E-Energieparameter zu. HEMS schreibt den beim Planen einmalig aus Fahrtbedarf und ID.4-SoC-Snapshot berechneten Wh-Kurzbedarf; dieser bleibt für die Fahrt unverändert.",
           "goe_stop_time_entity": "Ordnet den Parameter att zu. Die HA-Entität stellt API-Sekunden als Minuten seit lokaler Mitternacht dar. Ein Ziel für den Folgetag innerhalb von 24 Stunden ist firmwareabhängig und muss praktisch geprüft werden.",
           "goe_current_limit_entity": "Ordnet den go-e-Ladestrom amp zu. HEMS liest Mindestwert, Höchstwert und Schrittweite direkt aus den aktuellen Number-Attributen. Die APIv2-Integration passt die Grenzen anhand mca (Minimum) und ama (Maximum) an. Zusätzlich verlangt HEMS den adi-Sensor desselben go-e-Geräts und begrenzt bei aktivem 16-A-Adapter auf 16 A – unabhängig von der optionalen 11-kW-Begrenzung der Integration. Die HEMS-Obergrenze gilt zusätzlich; der Strom wird auf eine unterstützte Stufe abgerundet und überschreitet nie den verifizierten Netzspielraum. Fehlt der adi-Sensor oder ist sein Status nicht verfügbar, wird die geplante Netzladung gesperrt.",
-          "fronius_discharge_limit_entity": "Ordnet ausschließlich „Battery discharge power limit“ zu. HEMS reduziert normale Entladung, wenn die PV-Prognose schwach und der Speicher unter dem Schutz-Ziel ist. Bei einer drohenden Netzspitze wird die Entladung freigegeben. Speicher-zu-Auto-Verschiebung bleibt bis zum validierten EV-Energieledger deaktiviert. Die AC-Leistungsbegrenzung ist ausdrücklich ungeeignet.",
+          "fronius_discharge_limit_entity": "Ordnet „Battery discharge power limit“ zu. HEMS reduziert die Entladung bei niedrigem Reserva-SoC und angeschlossenem EV. Für PV-priorisiertes Laden verwendet es einen negativen Wert; hierfür muss Netzladen frisch AUS sein. Die Prozentwerte werden gegen WChaMax skaliert. Die AC-Leistungsbegrenzung ist ausdrücklich ungeeignet.",
           "fronius_discharge_limit_switch_entity": "Ordnet „Battery discharge power limiting“ zu. HEMS speichert ursprünglichen Wert und Zustand und stellt beides beim Deaktivieren oder Entladen der Integration wieder her. Die offizielle Fronius-Integration muss ihren 15-Minuten-Heartbeat mit automatischem Rückfall aktiviert haben.",
           "ev_consumption_kwh_per_100km": "Startwert für die Umrechnung gelernter oder manuell geplanter Strecken in erforderliche AC-Energie. Die Mobilitätsstrecke selbst wird aus Kilometerstandsänderungen gelernt.",
           "ev_target_soc_buffer_pct": "Zusätzlicher Energiepuffer über den aus Strecke und Verbrauch berechneten AC-Energiebedarf.",
@@ -213,7 +220,10 @@
           "battery_saver_discharge_pct": "Maximal erlaubte normale Entladeleistung bei prognostizierter Energieknappheit. Bei drohender Netzspitze wird die Begrenzung aufgehoben, sofern die Messwerte gültig sind.",
           "goe_phase_mode_entity": "Ordne die select-Entität der go-e APIv2 für psm zu (Optionen 0=Automatik, 1=einphasig, 2=dreiphasig). Im PV-ECO-Modus setzt HEMS Automatik. Eine spätere Netzladung wählt nach Freigabe durch den HEMS-Energieledger die niedrigste passende Phasenzahl. In v0.6.15 bleibt diese Netzladung gesperrt.",
           "ev_planning_soc_entity": "ID.4-SoC-Entität für den einmaligen Snapshot beim Erstellen eines neuen Fahrtplans. Spätere SoC-Updates werden während derselben Fahrt vollständig ignoriert. Maximal zulässiges Alter: 24 Stunden.",
-          "ev_battery_capacity_kwh": "Nutzbare Kapazität der genauen ID.4-Batterievariante, nicht die Bruttokapazität. Bei 0 oder nicht bestätigter Kapazität bleibt automatisches Netz-Nachladen gesperrt."
+          "ev_battery_capacity_kwh": "Nutzbare Kapazität der genauen ID.4-Batterievariante, nicht die Bruttokapazität. Bei 0 oder nicht bestätigter Kapazität bleibt automatisches Netz-Nachladen gesperrt.",
+          "fronius_charge_limit_entity": "Ordnet „Battery charge power limit“ zu. Für erzwungenes Entladen verwendet HEMS einen negativen Wert; Fronius setzt damit eine Mindestentladung. Die Prozentwerte werden gegen WChaMax (Battery power limit reference) skaliert und auf die konfigurierte Batterieleistung begrenzt.",
+          "fronius_charge_limit_switch_entity": "Ordnet „Battery charge power limiting“ zu. HEMS benötigt diese Freigabe für erzwungenes Entladen und stellt den ursprünglichen Zustand anschließend wieder her.",
+          "fronius_grid_charging_switch_entity": "Ordnet „Battery grid charging“ zu. HEMS liest diesen Schalter als Sicherheitsprüfung und erzwingt PV-Laden nur, wenn Netzladen frisch (maximal fünf Minuten alt) als AUS gemeldet wird. HEMS verändert diesen Schalter nicht, da Fronius diesen Zustand bei einem HA-Ausfall nicht automatisch zurücksetzt."
         }
       }
     }
