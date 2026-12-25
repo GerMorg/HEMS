@@ -9,12 +9,11 @@ lets the battery continue supplying ordinary household consumption while
 preventing extra EV charging from being silently buffered by the Reserva during
 short cloud gaps.
 
-The base-load value must exclude GO-E charging power. Set
-**Subtract wallbox power from household base load** when the mapped household
-load balance already includes the wallbox. HEMS uses the existing fresh GO-E
-charging-power measurement to remove that contribution. If the required
-measurement is missing, stale or invalid, the permitted battery discharge
-falls back to 0 kW.
+The live controller subtracts fresh GO-E charging power directly from the
+current total-house-load balance whenever the EV is connected. The
+**Subtract wallbox power from household base load** option controls the
+long-term learning profile only. If the live GO-E power sensor is missing,
+stale or invalid, the permitted battery discharge falls back to 0 kW.
 
 The existing hysteresis remains: protection enters below target −1 percentage
 point and returns to native operation only above target +1 percentage point.
