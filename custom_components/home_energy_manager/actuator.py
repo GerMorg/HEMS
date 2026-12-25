@@ -47,7 +47,6 @@ from .const import (
     CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
     CONF_GOE_STOP_TIME_ENTITY,
     CONF_GRID_LIMIT_KW,
-    CONF_HOUSE_LOAD_INCLUDES_EV,
     CONF_MODE,
     CONF_SAFETY_MARGIN_PCT,
     DEFAULTS,
@@ -1056,9 +1055,19 @@ class HEMSControlAdapter:
             ), None
         return True, None, reference_w
 
-    def _fresh_house_base_load_power_w(self, data: dict) -> float | None:
-        """Return a household-only load value only when all balance inputs are fresh."""
-        if self._pv_telemetry_issue(data):
+    def _fresh_house_base_load_power_w(
+        self,
+        data: dict,
+        *,
+        ev_connected: bool | None,
+    ) -> float | None:
+        """Return live household base load, subtracting connected GO-E power.
+
+        Unlike the long-term learning option, the global live controller always
+        removes the connected EVSE's fresh power from the derived total house
+        load. If EV connection or GO-E power is unknown/stale, it fails closed.
+        """
+        if self._pv_telemetry_issue(data) or ev_connected is None:
             return None
         ages = data.get("sensor_age_seconds", {})
         source = data.get("grid_power_source")
@@ -1068,14 +1077,19 @@ class HEMSControlAdapter:
             else ("grid_power",)
         )
         if any(
-            ages.get(role) is None or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS
+            ages.get(role) is None
+            or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS
             for role in grid_roles
         ):
             return None
-        if self._option(
-            CONF_HOUSE_LOAD_INCLUDES_EV,
-            DEFAULTS[CONF_HOUSE_LOAD_INCLUDES_EV],
-        ):
+        try:
+            total_load = float(data.get("house_load_power_w"))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not isfinite(total_load) or not 0 <= total_load <= 100_000:
+            return None
+
+        if ev_connected:
             ev_age = ages.get("ev_charging_power")
             if (
                 data.get("ev_charging_power_w") is None
@@ -1083,11 +1097,14 @@ class HEMSControlAdapter:
                 or ev_age > EV_CHARGING_POWER_MAX_AGE_SECONDS
             ):
                 return None
-        try:
-            value = float(data.get("house_base_load_power_w"))
-        except (TypeError, ValueError, OverflowError):
-            return None
-        return value if isfinite(value) and 0 <= value <= 100_000 else None
+            try:
+                ev_power = float(data["ev_charging_power_w"])
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not isfinite(ev_power) or not 0 <= ev_power <= 100_000:
+                return None
+            total_load = max(0.0, total_load - ev_power)
+        return total_load
 
     async def _apply_global_battery_dispatch(
         self,
@@ -1145,7 +1162,9 @@ class HEMSControlAdapter:
             battery_soc_age_seconds=ages.get("battery_soc"),
             battery_power_w=data.get("battery_power_w"),
             battery_power_age_seconds=ages.get("battery_power"),
-            house_base_load_power_w=self._fresh_house_base_load_power_w(data),
+            house_base_load_power_w=self._fresh_house_base_load_power_w(
+                data, ev_connected=connected
+            ),
             load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
             pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
             pv_profile=data.get("pv_forecast_profile_24h", []),
@@ -1211,7 +1230,9 @@ class HEMSControlAdapter:
                 "status": "ready",
                 "action": "protect_battery",
                 "protected_house_load_kw": house_load_discharge_cap_kw(
-                    self._fresh_house_base_load_power_w(data),
+                    self._fresh_house_base_load_power_w(
+                        data, ev_connected=connected
+                    ),
                     float(
                         self._option(
                             CONF_BATTERY_MAX_DISCHARGE,
@@ -1280,7 +1301,9 @@ class HEMSControlAdapter:
                     "status": "grid_charging_interlock",
                     "action": "protect_battery",
                     "protected_house_load_kw": house_load_discharge_cap_kw(
-                        self._fresh_house_base_load_power_w(data),
+                        self._fresh_house_base_load_power_w(
+                            data, ev_connected=connected
+                        ),
                         float(
                             self._option(
                                 CONF_BATTERY_MAX_DISCHARGE,
