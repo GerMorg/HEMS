@@ -2240,6 +2240,8 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
                 "reason": "Manual trip energy takes priority.",
             }
 
+        base_load_profile = [{"datetime": "base", "watts": 900.0}]
+        total_load_profile = [{"datetime": "total", "watts": 4500.0}]
         data = {
             "sensor_age_seconds": {
                 "battery_soc": 30,
@@ -2252,7 +2254,8 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
             "projected_quarter_import_kw": 9.8,
             "quarter_import_status": "ready",
             "pv_forecast_profile_24h": [],
-            "learning_total_load_profile_24h": [],
+            "learning_load_profile_24h": base_load_profile,
+            "learning_total_load_profile_24h": total_load_profile,
         }
         with patch.object(actuator_module, "recommend_global_dispatch", side_effect=decide):
             result = await adapter._apply_global_battery_dispatch(
@@ -2268,6 +2271,7 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
 
         assert result is None
         assert captured["ev_priority"] is True
+        assert captured["load_profile"] is base_load_profile
         adapter._write_entity.assert_not_awaited()
 
     asyncio.run(exercise())
