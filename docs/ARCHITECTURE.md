@@ -17,6 +17,86 @@
 - go-e APIv2 PV telemetry is sent with the resolved config-entry ID, requires explicit acknowledgement, and is reported as acknowledged, rejected, unconfirmed, waiting or error in HEMS diagnostics.
 
 
+## v0.7.0 coordinated Global optimizer
+
+The battery planner is still a read-only 24-hour dynamic-programming solver.
+When **Global optimizer in Active** is enabled, the Fronius actuator consumes
+its ready schedule together with the live grid projection, battery SoC,
+fresh battery power, conservative PV P10 and household-load P90 forecasts,
+and the existing HEMS-owned EV trip shortfall. No ID.4 live SoC enters this
+decision.
+
+The optimizer is deliberately split into planning and actuation:
+
+- `hem_core.dispatch` calculates the cost/wear-aware 96-slot battery schedule.
+- `hem_core.global_optimizer` selects a small set of bounded actions:
+  `protect_battery`, `force_pv_charge`, `force_discharge`, or native
+  self-consumption. A manual urgent trip bypasses forced battery dispatch.
+- `HEMSControlAdapter` verifies that the mapped Fronius entities belong to
+  one inverter and that automatic power-limit fallback is enabled. It captures
+  native baselines before writing and restores them on mode change, transition,
+  write failure, or unload.
+- The native GO-E controller remains responsible for ECO surplus thresholds,
+  pause behavior and phase selection. HEMS sends the already-established
+  PV/grid/battery telemetry keepalive.
+
+### Global dispatch decision flow
+
+```mermaid
+flowchart TD
+    A[Active + Global optimizer enabled] --> B{24 h battery plan ready?}
+    B -- no --> C{EV connected and Reserva below target?}
+    C -- yes --> D[Limit battery discharge to 0%]
+    C -- no --> E[Legacy guarded battery policy]
+    B -- yes --> F{Urgent manual trip priority?}
+    F -- yes --> G[Keep native EV priority]
+    F -- no --> H{15 min grid import above safety target?}
+    H -- yes --> I{Fresh battery power and SoC above target + 2%?}
+    I -- yes --> J[Force only required battery discharge]
+    I -- no --> K{Reserva below target?}
+    H -- no --> K
+    K -- yes --> L{EV connected?}
+    L -- yes --> M{PV P10 - load P90 surplus and no EV shortfall?}
+    M -- yes --> N[Force PV-only battery charge]
+    M -- no --> D
+    L -- no --> O[Native self-consumption]
+    K -- no --> O
+    J --> P[Restore captured baselines on next transition]
+    N --> P
+    D --> P
+    G --> P
+    O --> P
+```
+
+### Signed Fronius setpoints and safeguards
+
+- Forced PV charging writes a negative **Battery discharge power limit** and
+  enables that limit. The counterpart **Battery charge power limit** is set
+  to +100% and enabled. The separate **Battery grid charging** switch must
+  already report OFF. HEMS never turns it on or off.
+- Forced grid-peak discharge writes a negative **Battery charge power limit**
+  and enables it. The counterpart **Battery discharge power limit** is set
+  to +100% and enabled. The forced rate is derived from the projected
+  quarter-hour import gap and is capped by the configured battery capability.
+- Battery discharge is blocked while the vehicle is connected and the Reserva
+  is below its soft target. This prevents a transient PV spike followed by a
+  cloud from being silently supplied by an almost-empty Reserva.
+- The target SoC does not change the Fronius native minimum or backup reserve.
+  No AC output limit is written. In case of missing/stale data, incomplete
+  mapping, unsupported native entity, failed readback or unavailable baseline,
+  HEMS does not issue the corresponding forced action.
+- A negative signed setpoint and a switch state are only valid while all
+  counterpart limits remain within the inverter's combined limit rule. HEMS
+  writes +100% to the opposing limit before applying the negative setpoint,
+  then restores original values and states when leaving that dispatch action.
+
+The cost optimizer still uses constant import/export prices across its
+24-hour horizon. It does not yet include a time-varying tariff, explicit
+capacity-fee function, or a full joint EV/battery mixed-integer schedule.
+The global layer coordinates the high-priority control rules around the
+existing battery schedule; it is not a substitute for hardware-in-the-loop
+validation.
+
 ## v0.6.5 battery telemetry resolution
 
 - Prefer the native signed Fronius SolarNet Power Flow `Power battery` sensor over derived charge/discharge `net_power` template helpers. Auto-discovery ranks the native signed channel ahead of calculated helpers. Its raw sign is positive discharge/negative charge; HEMS normalizes it to positive charge/negative discharge when the configured sign is `negative_charging`.
