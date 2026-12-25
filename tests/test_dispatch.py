@@ -65,6 +65,8 @@ def test_shadow_dispatch_shifts_pv_surplus_to_evening_load() -> None:
     assert result["status"] == "ready"
     assert result["horizon_hours"] == 24
     assert len(result["hourly_schedule"]) == 24
+    assert len(result["quarter_hour_schedule"]) == 96
+    assert result["quarter_hour_schedule"][0]["datetime"] == loads[0]["datetime"]
     assert result["battery_charge_energy_kwh"] > 0
     assert result["battery_discharge_energy_kwh"] > 0
     assert result["battery_soc_end_pct"] >= result["battery_soc_start_pct"] - 0.1

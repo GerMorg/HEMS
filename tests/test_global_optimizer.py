@@ -253,7 +253,7 @@ def test_explicit_zero_dispatch_charge_is_respected_over_pv_surplus() -> None:
     pv, load = _profiles(surplus=True)
     dispatch_plan = {
         "status": "ready",
-        "hourly_schedule": [
+        "quarter_hour_schedule": [
             {"datetime": pv[0]["datetime"], "battery_charge_power_w": 0.0}
         ],
     }
@@ -270,7 +270,7 @@ def test_positive_dispatch_charge_caps_pv_priority_power() -> None:
     pv, load = _profiles(surplus=True)
     dispatch_plan = {
         "status": "ready",
-        "hourly_schedule": [
+        "quarter_hour_schedule": [
             {"datetime": pv[0]["datetime"], "battery_charge_power_w": 400.0}
         ],
     }
@@ -287,7 +287,7 @@ def test_dispatch_schedule_from_another_quarter_hour_is_not_applied() -> None:
     pv, load = _profiles(surplus=True)
     dispatch_plan = {
         "status": "ready",
-        "hourly_schedule": [
+        "quarter_hour_schedule": [
             {
                 "datetime": (
                     datetime.fromisoformat(pv[0]["datetime"])
@@ -310,7 +310,7 @@ def test_dispatch_schedule_with_invalid_charge_power_is_not_applied() -> None:
     pv, load = _profiles(surplus=True)
     dispatch_plan = {
         "status": "ready",
-        "hourly_schedule": [
+        "quarter_hour_schedule": [
             {"datetime": pv[0]["datetime"], "battery_charge_power_w": -100.0}
         ],
     }

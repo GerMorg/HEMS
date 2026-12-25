@@ -1,6 +1,6 @@
 # Home Energy Manager
 
-**Version 0.8.4 — total-load-aware PV dispatch correction alpha**
+**Version 0.8.5 — quarter-hour economic dispatch precision alpha**
 
 HEMS is a local-first Home Assistant energy-management integration for coordinated PV, household demand, Fronius/Reserva battery and go-e EV charging. It includes calendar-aware demand learning, PV forecast generation and verification, quarter-hour grid-peak estimation, mobility evidence and a guarded, opt-in Active control adapter.
 
