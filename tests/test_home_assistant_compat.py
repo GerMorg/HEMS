@@ -2951,15 +2951,15 @@ def test_system_overview_version_matches_integration_release() -> None:
     """Keep the operator-facing architecture document aligned with the package."""
     overview = (Path(__file__).parents[1] / "docs" / "SYSTEM_OVERVIEW.md").read_text()
     assert f"**Version:** {VERSION}" in overview
-    for model in (
-        "pv_forecast",
-        "pv_forecast_verification",
-        "household_load_learning",
-        "calendar_features",
-        "mobility_learning",
-        "grid_peak_estimator",
-        "economic_dispatch",
-        "global_optimizer",
-        "ev_charge_planner",
+    for model_label in (
+        "PV-Prognose",
+        "PV-Verifikation",
+        "Haushaltslastlernen",
+        "Kalenderfeatures",
+        "Mobilitätslernen",
+        "Netzspitzenabschätzung",
+        "Economic Dispatch",
+        "Global Optimizer",
+        "EV-Fahrtplanung",
     ):
-        assert model in overview or model.replace("_", " ") in overview.lower()
+        assert model_label in overview
