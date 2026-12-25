@@ -103,6 +103,8 @@ def test_model_runtime_status_exposes_activation_and_dependency_gates() -> None:
                     "action": "protect_battery",
                     "reason": "Low Reserva SoC.",
                     "forecast_alignment_status": "unavailable_or_misaligned",
+                    "optimizer_schedule_status": "used",
+                    "optimizer_scheduled_charge_kw": 0.0,
                 },
             },
         },
@@ -126,6 +128,8 @@ def test_model_runtime_status_exposes_activation_and_dependency_gates() -> None:
         models["global_optimizer"]["forecast_alignment_status"]
         == "unavailable_or_misaligned"
     )
+    assert models["global_optimizer"]["optimizer_schedule_status"] == "used"
+    assert models["global_optimizer"]["optimizer_scheduled_charge_kw"] == 0.0
     assert models["ev_charge_planner"]["uses_vehicle_soc_for_live_control"] is False
 
 

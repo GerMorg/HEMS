@@ -1,6 +1,6 @@
 # HEMS development roadmap
 
-**Current baseline: v0.8.2 alpha.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.8.3 alpha.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 ## Model lifecycle and activation
 
@@ -16,6 +16,14 @@
 | EV trip planner | Always calculates planning information when a plan or mobility evidence exists | Vehicle planning SoC is a snapshot only; it is never live charging feedback |
 
 The `HEMS model runtime` diagnostic sensor is the single overview of enabled state, runtime status, current action, source, confidence and blocking reason. A model marked enabled is not necessarily ready: `warming_up`, `stale`, `unavailable`, `waiting_*` and `baseline_recovery_blocked` remain meaningful states and must not be presented as successful operation.
+
+## Delivered in v0.8.3
+
+- Treat a ready and time-matched 24-hour DP schedule as authoritative for the next-hour battery charging cap, including explicit 0 W targets.
+- Validate the first hourly schedule timestamp against the PV/load horizon before using it.
+- Distinguish absent, non-ready, malformed, invalid-power and timestamp-mismatched schedules.
+- Use the existing conservative PV P10 / load P90 surplus rule only when no valid matching economic schedule is available.
+- Expose schedule status and accepted target through the existing model-runtime diagnostics; do not add redundant entities or options.
 
 ## Delivered in v0.8.2
 
