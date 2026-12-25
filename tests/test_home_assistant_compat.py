@@ -2352,7 +2352,7 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
 
         assert result is None
         assert captured["ev_priority"] is True
-        assert captured["load_profile"] is base_load_profile
+        assert captured["load_profile"] is total_load_profile
         adapter._write_entity.assert_not_awaited()
 
     asyncio.run(exercise())

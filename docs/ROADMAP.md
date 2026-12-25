@@ -1,6 +1,6 @@
 # HEMS development roadmap
 
-**Current baseline: v0.8.3 alpha.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.8.4 alpha.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 ## Model lifecycle and activation
 
@@ -16,6 +16,14 @@
 | EV trip planner | Always calculates planning information when a plan or mobility evidence exists | Vehicle planning SoC is a snapshot only; it is never live charging feedback |
 
 The `HEMS model runtime` diagnostic sensor is the single overview of enabled state, runtime status, current action, source, confidence and blocking reason. A model marked enabled is not necessarily ready: `warming_up`, `stale`, `unavailable`, `waiting_*` and `baseline_recovery_blocked` remain meaningful states and must not be presented as successful operation.
+
+## Delivered in v0.8.4
+
+- Feed the Global Optimizer the learned **total household load** forecast, including EV demand, when calculating conservative PV surplus.
+- Keep the separately measured/derived household base-load value exclusively for the Reserva discharge-protection cap.
+- This prevents an active GO-E charging session from being mistaken for unused PV surplus and triggering an overestimated forced Reserva charge.
+- No entity mapping, option, or new sensor is required; the coordinator already publishes both forecast profiles.
+- Add a regression assertion that the Global Optimizer receives the total-load profile while manual-trip priority remains unchanged.
 
 ## Delivered in v0.8.3
 
