@@ -116,7 +116,7 @@ def recommend_global_dispatch(
     pv_profile: list[dict[str, Any]],
     load_profile: list[dict[str, Any]],
     dispatch_plan: dict[str, Any] | None = None,
-    projected_quarter_net_import_kw: float | None,
+    projected_quarter_import_kw: float | None,
     quarter_import_status: str | None,
     grid_limit_kw: float,
     safety_margin_pct: float,
@@ -156,7 +156,7 @@ def recommend_global_dispatch(
     discharge_limit = _finite(max_discharge_kw)
     reserve = _finite(reserve_soc_pct)
     target = _finite(target_soc_pct)
-    projected = _finite(projected_quarter_net_import_kw)
+    projected = _finite(projected_quarter_import_kw)
 
     required = (
         soc, soc_age, load_age, pv_age, grid_limit, margin, capacity,
@@ -254,6 +254,8 @@ def recommend_global_dispatch(
             "action": "force_discharge",
             "limit_pct": -percent,
             "requested_power_kw": round(desired_kw, 3),
+            "required_discharge_kw": round(required_discharge_kw, 3),
+            "power_limited": desired_kw + 1e-6 < required_discharge_kw,
             "battery_soc_pct": round(soc, 1),
             "safe_grid_import_kw": round(safe_grid_kw, 3),
             "reason": (
@@ -284,7 +286,7 @@ def recommend_global_dispatch(
             # load P90 surplus is the real-time safety bound on PV-only charging.
             desired_kw = min(
                 charge_limit,
-                max(0.2, min(average_surplus_kw, optimizer_charge_kw or average_surplus_kw)),
+                min(average_surplus_kw, optimizer_charge_kw or average_surplus_kw),
             )
             percent = min(40, max(1, ceil(desired_kw / charge_limit * 100.0)))
             return {
