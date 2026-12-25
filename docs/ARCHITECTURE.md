@@ -87,10 +87,11 @@ flowchart TD
 - While the vehicle is connected and the Reserva is below its soft target,
   battery discharge is capped to the measured household base load plus a 25%
   margin. This lets the battery supply the house without becoming a buffer for
-  extra EV charging. The existing `house_load_includes_ev_charger` option must
-  be correct so GO-E power is removed from the base-load measurement when the
-  mapped house-load balance includes EV charging. If base-load data are missing
-  or invalid, the cap fails closed to 0 kW.
+  extra EV charging. The live controller subtracts fresh GO-E charging power
+  directly from the current total-house-load balance whenever the EV is
+  connected; `house_load_includes_ev_charger` remains for long-term learning
+  only. If GO-E power is missing, stale or invalid, the cap fails closed to
+  0 kW.
 - The target SoC does not change the Fronius native minimum or backup reserve.
   No AC output limit is written. In case of missing/stale data, incomplete
   mapping, unsupported native entity, failed readback or unavailable baseline,
