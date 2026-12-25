@@ -38,7 +38,6 @@ from .const import (
     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
     CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY,
     CONF_GLOBAL_OPTIMIZER_ENABLED,
-    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
@@ -60,6 +59,7 @@ from .hem_core.control import (
 )
 from .hem_core.global_optimizer import (
     fronius_limit_percentage,
+    house_load_discharge_cap_kw,
     recommend_global_dispatch,
 )
 from .hem_core.mobility import (
@@ -77,6 +77,7 @@ EV_CONNECTION_MAX_AGE_SECONDS = 120
 GOE_GRID_SAMPLE_MAX_AGE_SECONDS = 30
 GOE_WRITE_VERIFY_TIMEOUT_SECONDS = 3.0
 GOE_SESSION_ENERGY_MAX_AGE_SECONDS = 120
+EV_CHARGING_POWER_MAX_AGE_SECONDS = 60
 GOE_CHARGE_ENERGY_LIMIT_ROLE = "goe_charge_energy_limit"
 GOE_LMO_DEFAULT = "3"
 GOE_LMO_ECO = "4"
@@ -1053,6 +1054,57 @@ class HEMSControlAdapter:
             ), None
         return True, None, reference_w
 
+    def _fresh_house_base_load_power_w(
+        self,
+        data: dict,
+        *,
+        ev_connected: bool | None,
+    ) -> float | None:
+        """Return live household base load, subtracting connected GO-E power.
+
+        Unlike the long-term learning option, the global live controller always
+        removes the connected EVSE's fresh power from the derived total house
+        load. If EV connection or GO-E power is unknown/stale, it fails closed.
+        """
+        if self._pv_telemetry_issue(data) or ev_connected is None:
+            return None
+        ages = data.get("sensor_age_seconds", {})
+        source = data.get("grid_power_source")
+        grid_roles = (
+            ("grid_import_power", "grid_export_power")
+            if source == "separate_import_export_sensors"
+            else ("grid_power",)
+        )
+        if any(
+            ages.get(role) is None
+            or ages[role] > GOE_GRID_SAMPLE_MAX_AGE_SECONDS
+            for role in grid_roles
+        ):
+            return None
+        try:
+            total_load = float(data.get("house_load_power_w"))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if not isfinite(total_load) or not 0 <= total_load <= 100_000:
+            return None
+
+        if ev_connected:
+            ev_age = ages.get("ev_charging_power")
+            if (
+                data.get("ev_charging_power_w") is None
+                or ev_age is None
+                or ev_age > EV_CHARGING_POWER_MAX_AGE_SECONDS
+            ):
+                return None
+            try:
+                ev_power = float(data["ev_charging_power_w"])
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not isfinite(ev_power) or not 0 <= ev_power <= 100_000:
+                return None
+            total_load = max(0.0, total_load - ev_power)
+        return total_load
+
     async def _apply_global_battery_dispatch(
         self,
         data: dict,
@@ -1078,8 +1130,8 @@ class HEMSControlAdapter:
         battery_soc_age = ages.get("battery_soc")
         target_soc = float(
             self._option(
-                CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
-                DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
+                CONF_BATTERY_PROTECT_SOC_PCT,
+                DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
             )
         )
         manual_trip_shortfall = None
@@ -1109,6 +1161,9 @@ class HEMSControlAdapter:
             battery_soc_age_seconds=ages.get("battery_soc"),
             battery_power_w=data.get("battery_power_w"),
             battery_power_age_seconds=ages.get("battery_power"),
+            house_base_load_power_w=self._fresh_house_base_load_power_w(
+                data, ev_connected=connected
+            ),
             load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
             pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
             pv_profile=data.get("pv_forecast_profile_24h", []),
@@ -1173,7 +1228,17 @@ class HEMSControlAdapter:
                 **decision,
                 "status": "ready",
                 "action": "protect_battery",
-                "limit_pct": 0,
+                "protected_house_load_kw": house_load_discharge_cap_kw(
+                    self._fresh_house_base_load_power_w(
+                        data, ev_connected=connected
+                    ),
+                    float(
+                        self._option(
+                            CONF_BATTERY_MAX_DISCHARGE,
+                            DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+                        )
+                    ),
+                ),
                 "battery_soc_pct": round(float(battery_soc), 1),
                 "target_soc_pct": round(target_soc, 1),
                 "reason": (
@@ -1234,7 +1299,17 @@ class HEMSControlAdapter:
                     **decision,
                     "status": "grid_charging_interlock",
                     "action": "protect_battery",
-                    "limit_pct": 0,
+                    "protected_house_load_kw": house_load_discharge_cap_kw(
+                        self._fresh_house_base_load_power_w(
+                            data, ev_connected=connected
+                        ),
+                        float(
+                            self._option(
+                                CONF_BATTERY_MAX_DISCHARGE,
+                                DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+                            )
+                        ),
+                    ),
                     "reason": (
                         "PV-only forced charging is blocked because Fronius grid charging "
                         "is not freshly confirmed OFF. Battery discharge is blocked instead."
@@ -1278,13 +1353,19 @@ class HEMSControlAdapter:
         charge_switch = self._option(CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY)
 
         reference_w = float(reference_power_w)
-        if action in {"protect_battery", "force_pv_charge"}:
-            maximum_charge_kw = float(
-                self._option(
-                    CONF_BATTERY_MAX_CHARGE,
-                    DEFAULTS[CONF_BATTERY_MAX_CHARGE],
-                )
+        maximum_charge_kw = float(
+            self._option(
+                CONF_BATTERY_MAX_CHARGE,
+                DEFAULTS[CONF_BATTERY_MAX_CHARGE],
             )
+        )
+        maximum_discharge_kw = float(
+            self._option(
+                CONF_BATTERY_MAX_DISCHARGE,
+                DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+            )
+        )
+        if action in {"protect_battery", "force_pv_charge"}:
             requested_kw = (
                 maximum_charge_kw
                 if action == "protect_battery"
@@ -1296,12 +1377,6 @@ class HEMSControlAdapter:
                 maximum_charge_kw,
             )
         else:
-            maximum_discharge_kw = float(
-                self._option(
-                    CONF_BATTERY_MAX_DISCHARGE,
-                    DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
-                )
-            )
             scaled_limit = fronius_limit_percentage(
                 float(decision["requested_power_kw"]),
                 reference_w,
@@ -1337,6 +1412,27 @@ class HEMSControlAdapter:
             }
 
         requested_pct, max_allowed_pct = scaled_limit
+        protected_discharge_pct = 0
+        if action == "protect_battery":
+            protected_kw = float(decision.get("protected_house_load_kw") or 0.0)
+            protected_limit = (
+                fronius_limit_percentage(
+                    protected_kw,
+                    reference_w,
+                    maximum_discharge_kw,
+                )
+                if protected_kw > 0
+                else None
+            )
+            if protected_limit is not None:
+                protected_discharge_pct = protected_limit[0]
+            decision = {
+                **decision,
+                "fronius_reference_power_w": round(reference_w, 1),
+                "fronius_maximum_charge_pct": max_allowed_pct,
+                "fronius_household_discharge_cap_pct": protected_discharge_pct,
+                "protected_house_load_kw": round(protected_kw, 3),
+            }
         if action in {"force_pv_charge", "force_discharge"}:
             decision = {
                 **decision,
@@ -1397,22 +1493,24 @@ class HEMSControlAdapter:
             (discharge_switch, False),
         )
         if action == "protect_battery":
+            # Keep discharge headroom for the non-EV house load only.
             setpoints = (
-                (charge_number, 100),
-                (discharge_number, 0),
                 (charge_number, max_allowed_pct),
+                (discharge_number, protected_discharge_pct),
             )
         elif action == "force_pv_charge":
+            # Charge limit is the positive ceiling; the negative discharge
+            # limit forces the conservative PV-only minimum charge.
             setpoints = (
-                (charge_number, 100),
-                (discharge_number, -requested_pct),
                 (charge_number, max_allowed_pct),
+                (discharge_number, -requested_pct),
             )
         else:
+            # Discharge limit is the positive ceiling; the negative charge
+            # limit forces only the required minimum discharge.
             setpoints = (
-                (discharge_number, 100),
-                (charge_number, -requested_pct),
                 (discharge_number, max_allowed_pct),
+                (charge_number, -requested_pct),
             )
         switch_on = (
             (charge_switch, True),
@@ -1440,8 +1538,8 @@ class HEMSControlAdapter:
             "managed": True,
             "fronius_action": action,
             "target_soc_pct": self._option(
-                CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
-                DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
+                CONF_BATTERY_PROTECT_SOC_PCT,
+                DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
             ),
         }
 

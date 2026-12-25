@@ -10,7 +10,7 @@ EV_SOC_PLANNING_MAX_AGE_SECONDS = 24 * 60 * 60
 # ID.4 cloud telemetry is event-driven and may be delayed for hours. Keep the
 # last valid snapshot for planning, while bounding how long it may be reused.
 NAME = "Home Energy Manager"
-VERSION = "0.7.0"
+VERSION = "0.7.1"
 PLATFORMS = (
     Platform.SENSOR,
     Platform.SELECT,
@@ -66,7 +66,6 @@ CONF_BATTERY_RESERVE_SOC = "battery_reserve_soc_pct"
 CONF_BATTERY_ROUND_TRIP_EFFICIENCY = "battery_round_trip_efficiency_pct"
 CONF_BATTERY_WEAR_COST = "battery_wear_cost_eur_kwh"
 CONF_GLOBAL_OPTIMIZER_ENABLED = "global_optimizer_enabled"
-CONF_GLOBAL_OPTIMIZER_TARGET_SOC = "global_optimizer_target_soc_pct"
 
 # Optional, explicitly enabled actuator mappings. These map existing native
 # Fronius/go-e entities; HEMS does not implement a second device protocol.
@@ -223,7 +222,6 @@ DEFAULTS = {
     # for the actual tariff and installed battery before the schedule is useful.
     CONF_SHADOW_ECONOMICS_ENABLED: False,
     CONF_GLOBAL_OPTIMIZER_ENABLED: False,
-    CONF_GLOBAL_OPTIMIZER_TARGET_SOC: 55.0,
     CONF_IMPORT_ENERGY_PRICE: 0.0,
     CONF_EXPORT_COMPENSATION: 0.0,
     CONF_VARIABLE_GRID_FEE: 0.0,

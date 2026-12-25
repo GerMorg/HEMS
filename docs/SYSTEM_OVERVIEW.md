@@ -340,12 +340,17 @@ flowchart TD
 Priority details:
 - EV trip energy comes from the persisted HEMS plan. The ID.4 cloud SoC is not
   sampled as live charging feedback.
-- Below the configured soft target (default 55%), HEMS blocks battery discharge
-  while the EV is connected. Protection enters below target −1 percentage point
-  and remains until target +1 percentage point to avoid oscillation. If the car
-  has no stored energy shortfall and a conservative two-hour PV surplus is
-  forecast, HEMS requests PV-only Reserva charging before GO-E ECO can use the
-  remaining surplus.
+- Below the existing shared `battery_protect_soc_pct` soft target (default 55%), HEMS caps battery discharge
+  to the measured household base load plus a 25% margin while the EV is
+  connected. This lets the Reserva supply the house but prevents extra EV
+  charging from being buffered by the battery. The live controller subtracts
+  fresh GO-E charging power directly from total house load, independently of
+  the long-term learning option; missing/stale GO-E power or house-load data
+  fail closed to 0 kW.
+  Protection enters below target −1 percentage point and remains until target
+  +1 percentage point to avoid oscillation. If the car has no stored energy
+  shortfall and a conservative two-hour PV surplus is forecast, HEMS requests
+  PV-only Reserva charging before GO-E ECO can use the remaining surplus.
 - Forced PV charging requires the Fronius grid-charging status entity to report
   OFF and be no older than five minutes. HEMS never changes the grid-charging
   switch. The native Fronius Battery power limit reference (WChaMax) sensor is

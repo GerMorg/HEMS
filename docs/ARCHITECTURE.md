@@ -84,10 +84,18 @@ flowchart TD
   automatically on the same Fronius inverter. It must be enabled and fresh
   within 15 minutes. A missing/stale reference blocks forced charge/discharge;
   battery protection (0% discharge) remains available.
-- Battery discharge is blocked while the vehicle is connected and the Reserva
-  is below its soft target. This prevents a transient PV spike followed by a
-  cloud from being silently supplied by an almost-empty Reserva.
-- The target SoC does not change the Fronius native minimum or backup reserve.
+- While the vehicle is connected and the Reserva is below its soft target,
+  battery discharge is capped to the measured household base load plus a 25%
+  margin. This lets the battery supply the house without becoming a buffer for
+  extra EV charging. The live controller subtracts fresh GO-E charging power
+  directly from the current total-house-load balance whenever the EV is
+  connected; `house_load_includes_ev_charger` remains for long-term learning
+  only. If GO-E power is missing, stale or invalid, the cap fails closed to
+  0 kW.
+- The global optimizer reuses the existing `battery_protect_soc_pct` option as
+its one shared target with the legacy battery-protection rule; it introduces
+no duplicate target setting. This soft target does not change the Fronius
+native minimum or backup reserve.
   No AC output limit is written. In case of missing/stale data, incomplete
   mapping, unsupported native entity, failed readback or unavailable baseline,
   HEMS does not issue the corresponding forced action.

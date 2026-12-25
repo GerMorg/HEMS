@@ -75,7 +75,7 @@
           "grid_power_sign": "Vorzeichen des alten bidirektionalen Netzsensors (Fallback)",
           "battery_power_sign": "Vorzeichen des Batteriesensors (positiv = Laden)",
           "ev_charging_power_sign": "Vorzeichen des Wallbox-Leistungssensors",
-          "house_load_includes_ev_charger": "EV-Ladeleistung beim Lernen des Basisverbrauchs abziehen (go-e-Sensor erforderlich)",
+          "house_load_includes_ev_charger": "Wallbox-Leistung im Haus-Grundverbrauch abziehen (Messung enthält Wallbox)",
           "power_sensor_max_age_seconds": "Maximales Alter für Leistungssensoren (Sekunden)",
           "soc_sensor_max_age_seconds": "Maximales Alter des Batteriespeicher-Ladezustands (Sekunden)",
           "forecast_sensor_max_age_seconds": "Maximales Alter für Prognosesensoren (Sekunden)",
@@ -89,7 +89,7 @@
           "grid_power_sign": "Vorzeichenrichtung des alten bidirektionalen Netzsensors. Die Auswahl muss bewirken, dass Netzbezug nach der Normalisierung positiv ist.",
           "battery_power_sign": "Positiv wählen, wenn Laden als positiver Wert angezeigt wird; negativ, wenn Laden als negativer Wert angezeigt wird.",
           "ev_charging_power_sign": "Positiv wählen, wenn die Ladeleistung als positiver Wert angezeigt wird; negativ bei negativem Messwert.",
-          "house_load_includes_ev_charger": "Zieht die Wallbox-Leistung nur vom gelernten Grundverbrauch ohne E-Auto ab. Der angezeigte gesamte Hausverbrauch bleibt unverändert. Benötigt einen gültigen Wallbox-Leistungssensor.",
+          "house_load_includes_ev_charger": "Diese Option steuert das langfristige Lernprofil: Aktivieren, wenn die gelernte Hauslast die Wallbox-Leistung enthält. HEMS zieht dann die frische GO-E-Leistung für die Lernhistorie ab. Die Live-Regelung des Gesamtoptimierers zieht die GO-E-Leistung bei angeschlossenem Fahrzeug unabhängig von dieser Option direkt vom aktuellen Gesamt-Hausverbrauch ab; fehlt ein frischer GO-E-Leistungswert, wird die Batterieentladung aus Sicherheitsgründen nicht freigegeben.",
           "power_sensor_max_age_seconds": "Maximales Alter eines Leistungsmesswerts, bevor HEMS ihn als veraltet einstuft. Kürzere Werte erkennen Ausfälle schneller; wähle einen Wert etwas oberhalb des normalen Aktualisierungsintervalls des Sensors.",
           "soc_sensor_max_age_seconds": "Maximales Alter des Fronius-Batterie-Ladezustands, bevor HEMS ihn als veraltet einstuft. Dieser Sensor aktualisiert sich oft seltener als Leistungssensoren.",
           "forecast_sensor_max_age_seconds": "Maximales Alter eines externen Prognosewerts, bevor HEMS ihn als veraltet einstuft. Prognosen werden normalerweise seltener aktualisiert als Live-Leistungsdaten.",
@@ -154,8 +154,7 @@
           "battery_reserve_soc_pct": "HEMS-Planungsreserve (Ladezustand %)",
           "battery_round_trip_efficiency_pct": "Batterie-Gesamtwirkungsgrad (Laden und Entladen) (%)",
           "battery_wear_cost_eur_kwh": "Batterieverschleiß je Durchsatz (€/kWh)",
-          "global_optimizer_enabled": "Gesamtoptimierer in Active aktivieren",
-          "global_optimizer_target_soc_pct": "Ziel-Ladezustand der Reserva (%)"
+          "global_optimizer_enabled": "Gesamtoptimierer in Active aktivieren"
         },
         "data_description": {
           "shadow_economics_enabled": "Berechnet den 24-Stunden-Fahrplan auch im Shadow-Modus ohne Gerätesteuerung. Für die Berechnung werden gültiger Batterie-Ladezustand sowie PV- und Verbrauchsprognose benötigt.",
@@ -168,8 +167,7 @@
           "battery_reserve_soc_pct": "HEMS-Planungsreserve. Für die Speicher-zu-Auto-Verschiebung wird der höhere Wert aus dieser Reserve und dem Batterie-Schutz-Ziel verwendet. Die native Fronius-Mindest- und Backupreserve werden nicht verändert.",
           "battery_round_trip_efficiency_pct": "Gesamtwirkungsgrad für Laden und Entladen. HEMS teilt diesen Wert für das Modell gleichmäßig auf beide Richtungen auf. Falls möglich anhand der technischen Anlagendaten prüfen.",
           "battery_wear_cost_eur_kwh": "Geschätzte Alterungskosten pro kWh Batteriedurchsatz. Der Standardwert 0,05 €/kWh ist nur ein Platzhalter und sollte anhand von Anschaffungs-/Ersatzkosten und garantierter Energiedurchsatzmenge angepasst werden.",
-          "global_optimizer_enabled": "Aktiviert die koordinierte Batterie-/EV-Regelung. Wirksam nur in Active. Voraussetzung sind eine konfigurierte nutzbare Batteriekapazität sowie Lade-/Entladeleistungsgrenzen größer 0 und die zugeordneten Fronius-Steuerentitäten. Die Fronius-Prozentwerte werden anhand des automatisch erkannten Sensors „Battery power limit reference“ (WChaMax) skaliert. Unterhalb des Reserva-Ziel-SoC schützt HEMS den Speicher vor kurzen Wolkenlücken beim EV-Laden; bei konservativ prognostiziertem PV-Überschuss kann die Reserva zuerst laden. Netzspitzenunterstützung durch Entladen ist nur oberhalb Ziel-SoC +2 Prozentpunkte und mit frischer Batterieleistung erlaubt. Der 24-h-Kostenfahrplan verbessert die Entscheidung, aber auch ohne Tarifeinstellungen bleiben prognosebasierte Schutz- und PV-Prioritätsentscheidungen aktiv. PV-Priorität benötigt mindestens 40% Lernkonfidenz beim Haushaltsverbrauch. Netzladen wird niemals automatisch aktiviert.",
-          "global_optimizer_target_soc_pct": "SoC-Ziel für die Reserva. Bei angeschlossenem EV wird Entladen unter Ziel−1 Prozentpunkt verhindert und erst nach Ziel+1 Prozentpunkt wieder freigegeben (Hysterese). Das Ziel ist ein HEMS-Softziel; die native Fronius-Mindest- und Backupreserve werden nicht verändert."
+          "global_optimizer_enabled": "Aktiviert die koordinierte Batterie-/EV-Regelung. Wirksam nur in Active. Voraussetzung sind eine konfigurierte nutzbare Batteriekapazität sowie Lade-/Entladeleistungsgrenzen größer 0 und die zugeordneten Fronius-Steuerentitäten. Die Fronius-Prozentwerte werden anhand des automatisch erkannten Sensors „Battery power limit reference“ (WChaMax) skaliert. Unterhalb des in „Batterie-Steuerung“ konfigurierten gemeinsamen Reserva-Ziel-SoC darf die Batterie den aktuellen Haus-Grundverbrauch plus 25% Puffer versorgen; die Live-Regelung zieht dazu die frische GO-E-Ladeleistung vom Gesamt-Hausverbrauch ab. Ist der GO-E-Leistungswert nicht frisch, wird die Entladung auf 0 kW begrenzt. Bei konservativ prognostiziertem PV-Überschuss kann die Reserva zuerst laden. Netzspitzenunterstützung durch Entladen ist nur oberhalb Ziel-SoC +2 Prozentpunkte und mit frischer Batterieleistung erlaubt. Der 24-h-Kostenfahrplan verbessert die Entscheidung, aber auch ohne Tarifeinstellungen bleiben prognosebasierte Schutz- und PV-Prioritätsentscheidungen aktiv. PV-Priorität benötigt mindestens 40% Lernkonfidenz beim Haushaltsverbrauch. Netzladen wird niemals automatisch aktiviert."
         }
       },
       "control": {
@@ -191,7 +189,7 @@
           "ev_charging_phases": "Phasen für die sichere Leistungsberechnung",
           "ev_schedule_lead_hours": "Spätester Planungsvorlauf für Abfahrtsladung (Stunden)",
           "ev_charging_efficiency_pct": "Ladewirkungsgrad Wallbox → Fahrzeug (%)",
-          "battery_protect_soc_pct": "Batterie-Schutz-Ziel bei geringer PV-Prognose (SoC %)",
+          "battery_protect_soc_pct": "Gemeinsames Reserva-Schutz- und Gesamtoptimierer-Ziel (SoC %)",
           "battery_saver_discharge_pct": "Normale Entladeleistungsgrenze bei Energiemangel (%)",
           "goe_phase_mode_entity": "go-e: Phasenwahl (psm)",
           "ev_planning_soc_entity": "ID.4: SoC für Fahrtplanung (kein Live-Regler)",
@@ -216,7 +214,7 @@
           "ev_charging_phases": "Nur Rückfallannahme für die Leistungsberechnung, wenn keine go-e-Phasenwahl (psm) zugeordnet ist. Mit psm steuert HEMS die Phasenwahl beim Netzladen und verwendet im PV-ECO-Modus die automatische Wallbox-Regelung. Ohne psm wird weiterhin diese feste Phasenzahl verwendet.",
           "ev_schedule_lead_hours": "Grundsätzlicher Planungsvorlauf. HEMS beginnt früher, wenn die aus benötigter AC-Energie und aktuell sicher möglichem Ladestrom berechnete Ladedauer dies erfordert. Die Berechnung wird bei geänderter Netzreserve wiederholt.",
           "ev_charging_efficiency_pct": "Wandelt benötigte Batterieenergie in die AC-Energiemenge um, die der go-e-Zähler für Automatic Stop benötigt. 90 % ist ein Startwert, kein Messwert.",
-          "battery_protect_soc_pct": "Wenn die konservative PV-Prognose den erwarteten Haushaltsbedarf nicht deckt, reduziert HEMS unterhalb dieses SoC-Ziels die normale Batterieentladung. Die native Mindestreserve und Backupreserve bleiben unangetastet.",
+          "battery_protect_soc_pct": "Ein gemeinsamer Ziel-SoC für den bestehenden Fronius-Batterieschutz und den Gesamtoptimierer. Im Gesamtoptimierer wird unter Ziel−1 Prozentpunkt bei angeschlossenem EV die Entladeleistung auf den aktuellen Haus-Grundverbrauch plus 25% begrenzt; erst über Ziel+1 Prozentpunkt wird die normale Entladung wieder freigegeben. Bei prognostizierter Energieknappheit begrenzt der bestehende Batterieschutz ebenfalls die Entladung. Die native Fronius-Mindest- und Backupreserve bleiben unangetastet.",
           "battery_saver_discharge_pct": "Maximal erlaubte normale Entladeleistung bei prognostizierter Energieknappheit. Bei drohender Netzspitze wird die Begrenzung aufgehoben, sofern die Messwerte gültig sind.",
           "goe_phase_mode_entity": "Ordne die select-Entität der go-e APIv2 für psm zu (Optionen 0=Automatik, 1=einphasig, 2=dreiphasig). Im PV-ECO-Modus setzt HEMS Automatik. Eine spätere Netzladung wählt nach Freigabe durch den HEMS-Energieledger die niedrigste passende Phasenzahl. In v0.6.15 bleibt diese Netzladung gesperrt.",
           "ev_planning_soc_entity": "ID.4-SoC-Entität für den einmaligen Snapshot beim Erstellen eines neuen Fahrtplans. Spätere SoC-Updates werden während derselben Fahrt vollständig ignoriert. Maximal zulässiges Alter: 24 Stunden.",

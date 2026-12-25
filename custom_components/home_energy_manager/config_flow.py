@@ -53,7 +53,6 @@ from .const import (
     CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY,
     CONF_GEOSPHERE_MODEL,
     CONF_GLOBAL_OPTIMIZER_ENABLED,
-    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
@@ -164,7 +163,6 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_BATTERY_RESERVE_SOC: (0, 80, False),
         CONF_BATTERY_ROUND_TRIP_EFFICIENCY: (60, 100, False),
         CONF_BATTERY_WEAR_COST: (0.001, 1, False),
-        CONF_GLOBAL_OPTIMIZER_TARGET_SOC: (20, 95, False),
         CONF_EV_BATTERY_CAPACITY_KWH: (0, 120, False),
         CONF_EV_CONSUMPTION_KWH_PER_100KM: (10, 40, False),
         CONF_EV_TARGET_SOC_BUFFER_PCT: (0, 20, False),
@@ -877,15 +875,6 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                             DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],
                         ),
                     ): selector.BooleanSelector(),
-                    probatio.Required(
-                        CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
-                        default=self._options.get(
-                            CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
-                            DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
-                        ),
-                    ): selector.NumberSelector(
-                        selector.NumberSelectorConfig(min=20, max=95, step=1, mode="slider")
-                    ),
                     probatio.Required(
                         CONF_IMPORT_ENERGY_PRICE,
                         default=self._options.get(

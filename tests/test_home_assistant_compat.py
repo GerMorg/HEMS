@@ -2202,7 +2202,7 @@ def _global_dispatch_adapter(now: datetime):
         history=SimpleNamespace(control_baselines={}),
         options={
             "global_optimizer_enabled": True,
-            "global_optimizer_target_soc_pct": 55.0,
+            "battery_protect_soc_pct": 55.0,
             "battery_capacity_kwh": 10.0,
             "battery_max_charge_kw": 4.0,
             "battery_max_discharge_kw": 4.0,
@@ -2273,6 +2273,49 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
     asyncio.run(exercise())
 
 
+def test_live_house_base_load_subtracts_fresh_goe_power_when_ev_connected() -> None:
+    coordinator = SimpleNamespace(history=SimpleNamespace(), options={})
+    adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+    adapter._pv_telemetry_issue = lambda _data: None
+    data = {
+        "grid_power_source": "separate_import_export_sensors",
+        "house_load_power_w": 2200.0,
+        "ev_charging_power_w": 1700.0,
+        "sensor_age_seconds": {
+            "grid_import_power": 5,
+            "grid_export_power": 5,
+            "ev_charging_power": 10,
+        },
+    }
+
+    assert adapter._fresh_house_base_load_power_w(
+        data, ev_connected=True
+    ) == 500.0
+    assert adapter._fresh_house_base_load_power_w(
+        data, ev_connected=False
+    ) == 2200.0
+
+
+def test_live_house_base_load_fails_closed_when_goe_power_is_stale() -> None:
+    coordinator = SimpleNamespace(history=SimpleNamespace(), options={})
+    adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
+    adapter._pv_telemetry_issue = lambda _data: None
+    data = {
+        "grid_power_source": "separate_import_export_sensors",
+        "house_load_power_w": 2200.0,
+        "ev_charging_power_w": 1700.0,
+        "sensor_age_seconds": {
+            "grid_import_power": 5,
+            "grid_export_power": 5,
+            "ev_charging_power": 61,
+        },
+    }
+
+    assert adapter._fresh_house_base_load_power_w(
+        data, ev_connected=True
+    ) is None
+
+
 def test_global_pv_charge_writes_valid_fronius_pair_before_enabling_limits() -> None:
     async def exercise() -> None:
         now = datetime.now(UTC)
@@ -2312,9 +2355,57 @@ def test_global_pv_charge_writes_valid_fronius_pair_before_enabling_limits() -> 
         assert writes == [
             ("switch.fronius_charge_limit", False),
             ("switch.fronius_discharge_limit", False),
-            ("number.fronius_charge_limit", 100),
-            ("number.fronius_discharge_limit", -20),
             ("number.fronius_charge_limit", 40),
+            ("number.fronius_discharge_limit", -20),
+            ("switch.fronius_charge_limit", True),
+            ("switch.fronius_discharge_limit", True),
+        ]
+
+    asyncio.run(exercise())
+
+
+def test_global_battery_protection_caps_discharge_to_household_base_load() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        adapter = _global_dispatch_adapter(now)
+        writes = []
+
+        async def write(entity_id, value):
+            writes.append((entity_id, value))
+            return True
+
+        adapter._write_entity = write
+        decision = {
+            "status": "ready",
+            "action": "protect_battery",
+            "protected_house_load_kw": 1.0,
+        }
+        data = {
+            "sensor_age_seconds": {
+                "battery_soc": 30,
+                "battery_power": 10,
+            },
+            "battery_soc_pct": 40.0,
+            "battery_power_w": 0.0,
+            "house_base_load_power_w": 800.0,
+            "load_forecast_sample_age_seconds": 60,
+            "pv_forecast_age_seconds": 60,
+            "projected_quarter_import_kw": 0.0,
+            "quarter_import_status": "ready",
+            "pv_forecast_profile_24h": [],
+            "learning_total_load_profile_24h": [],
+        }
+        with patch.object(actuator_module, "recommend_global_dispatch", return_value=decision):
+            result = await adapter._apply_global_battery_dispatch(data, now, ev_control=None)
+
+        assert result["status"] == "active"
+        assert result["fronius_action"] == "protect_battery"
+        assert result["protected_house_load_kw"] == 1.0
+        assert writes == [
+            ("switch.fronius_charge_limit", False),
+            ("switch.fronius_discharge_limit", False),
+            ("number.fronius_charge_limit", 40),
+            ("number.fronius_discharge_limit", 10),
             ("switch.fronius_charge_limit", True),
             ("switch.fronius_discharge_limit", True),
         ]
@@ -2361,9 +2452,8 @@ def test_global_peak_discharge_uses_positive_discharge_cap_and_negative_charge_f
         assert writes == [
             ("switch.fronius_charge_limit", False),
             ("switch.fronius_discharge_limit", False),
-            ("number.fronius_discharge_limit", 100),
-            ("number.fronius_charge_limit", -21),
             ("number.fronius_discharge_limit", 40),
+            ("number.fronius_charge_limit", -21),
             ("switch.fronius_charge_limit", True),
             ("switch.fronius_discharge_limit", True),
         ]

@@ -105,12 +105,43 @@ def _forecast_band(
     return values
 
 
+def house_load_discharge_cap_kw(
+    house_base_load_power_w: float | None,
+    max_discharge_kw: float,
+    *,
+    headroom_factor: float = 1.25,
+) -> float:
+    """Allow the Reserva to serve household base load, but not EV charging.
+
+    The live house-base-load measurement excludes the EVSE when its mapping
+    option is configured correctly. A modest margin covers short household
+    load changes; the result remains hard-capped by the configured battery
+    discharge power. Missing or invalid load data fail closed to 0 kW.
+    """
+    load_w = _finite(house_base_load_power_w)
+    maximum_kw = _finite(max_discharge_kw)
+    margin = _finite(headroom_factor)
+    if (
+        load_w is None
+        or maximum_kw is None
+        or margin is None
+        or load_w < 0
+        or load_w > 100_000
+        or maximum_kw < 0
+        or maximum_kw > 50
+        or not 1.0 <= margin <= 2.0
+    ):
+        return 0.0
+    return round(min(maximum_kw, load_w / 1000.0 * margin), 3)
+
+
 def recommend_global_dispatch(
     *,
     battery_soc_pct: float | None,
     battery_soc_age_seconds: float | None,
     battery_power_w: float | None,
     battery_power_age_seconds: float | None,
+    house_base_load_power_w: float | None = None,
     load_data_age_seconds: float | None,
     pv_forecast_age_seconds: float | None,
     pv_profile: list[dict[str, Any]],
@@ -304,31 +335,41 @@ def recommend_global_dispatch(
                     "must remain disabled."
                 ),
             }
+        protected_house_load_kw = house_load_discharge_cap_kw(
+            house_base_load_power_w,
+            discharge_limit,
+        )
         return {
             "status": "ready",
             "action": "protect_battery",
-            "limit_pct": 0,
+            "protected_house_load_kw": protected_house_load_kw,
             "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
             "battery_soc_pct": round(soc, 1),
             "target_soc_pct": round(target, 1),
             "reason": (
                 "The Reserva is below its target while the vehicle is connected. "
-                "Battery discharge is blocked so short cloud gaps cannot be covered "
-                "by the nearly empty battery."
+                "Battery discharge is capped to household base load plus a small "
+                "margin, so the house can still use the battery without letting "
+                "the EV treat it as a charging buffer."
             ),
         }
 
     if soc < target - 1.0 and ev_needs_energy:
+        protected_house_load_kw = house_load_discharge_cap_kw(
+            house_base_load_power_w,
+            discharge_limit,
+        )
         return {
             "status": "ready",
             "action": "protect_battery",
-            "limit_pct": 0,
+            "protected_house_load_kw": protected_house_load_kw,
             "battery_soc_pct": round(soc, 1),
             "target_soc_pct": round(target, 1),
             "ev_charge_shortfall_wh": round(ev_shortfall, 0),
             "reason": (
                 "The vehicle has a planned energy shortfall, but the Reserva is below its target. "
-                "Use PV first and prevent cloud dips from draining the household battery."
+                "The Reserva may serve household base load while the EV remains a higher-priority "
+                "load only when the trip plan requires energy."
             ),
         }
 
