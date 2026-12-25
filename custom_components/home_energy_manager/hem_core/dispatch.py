@@ -281,7 +281,9 @@ def optimize_battery_dispatch(
     if isinstance(grid_import_target_kw, bool):
         return {
             "status": "invalid_grid_import_target",
-            "reason": "The conservative 15-minute grid import target must be between 0.1 and 100 kW.",
+            "reason": (
+                "The conservative 15-minute grid import target must be between 0.1 and 100 kW."
+            ),
         }
     grid_target = (
         _finite_nonnegative(grid_import_target_kw)
@@ -293,7 +295,9 @@ def optimize_battery_dispatch(
     ):
         return {
             "status": "invalid_grid_import_target",
-            "reason": "The conservative 15-minute grid import target must be between 0.1 and 100 kW.",
+            "reason": (
+                "The conservative 15-minute grid import target must be between 0.1 and 100 kW."
+            ),
         }
     load_valid = _validate_profile(load_profile, name="load")
     if isinstance(load_valid, dict):
@@ -873,6 +877,10 @@ def optimize_battery_dispatch(
             ),
             "Stress forecasts are scenarios, not guaranteed worst-case bounds.",
             "Forecast and battery constraints are planning inputs, not verified actuator limits.",
-            "The grid-import target blocks additional battery charging above the target; it does not force forecast discharge. Live peak support remains measurement-driven.",
+            (
+                "The grid-import target blocks additional battery charging above the target; "
+                "it does not force forecast discharge. Live peak support remains "
+                "measurement-driven."
+            ),
         ],
     }
