@@ -939,10 +939,295 @@ class HEMSControlAdapter:
         return round(sum(values) * 0.25 / 1000, 3)
 
     async def _release_fronius_control(self) -> None:
-        """Return Fronius setpoints to their captured native baseline."""
+        """Return every HEMS-owned Fronius battery setpoint to its native baseline."""
         await self.async_restore_originals(
-            roles={"fronius_discharge_limit", "fronius_discharge_limit_switch"}
+            roles={
+                "fronius_charge_limit",
+                "fronius_charge_limit_switch",
+                "fronius_discharge_limit",
+                "fronius_discharge_limit_switch",
+            }
         )
+        self._global_dispatch_action = None
+
+    def _fronius_global_entities_ready(self) -> tuple[bool, str | None]:
+        """Validate all Fronius controls required for bidirectional dispatch."""
+        entity_ids = (
+            self._option(CONF_FRONIUS_CHARGE_LIMIT_ENTITY),
+            self._option(CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY),
+            self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY),
+            self._option(CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY),
+            self._option(CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY),
+        )
+        if not all(entity_ids):
+            return False, (
+                "Map Fronius battery charge limit, charge-limit switch, discharge limit, "
+                "discharge-limit switch and grid-charging status before enabling global dispatch."
+            )
+        registry = er.async_get(self.hass)
+        entries = [registry.async_get(entity_id) for entity_id in entity_ids]
+        if any(
+            entry is None
+            or entry.platform != "fronius"
+            or not entry.device_id
+            or not entry.config_entry_id
+            for entry in entries
+        ):
+            return False, (
+                "All mapped battery controls must be native Fronius entities with a device "
+                "and config entry; template helpers are not accepted as actuators."
+            )
+        reference = entries[0]
+        if any(
+            entry.device_id != reference.device_id
+            or entry.config_entry_id != reference.config_entry_id
+            for entry in entries[1:]
+        ):
+            return False, (
+                "Mapped Fronius battery controls do not all belong to the same inverter."
+            )
+        config_entry = self.hass.config_entries.async_get_entry(
+            reference.config_entry_id
+        )
+        if not (
+            config_entry
+            and config_entry.domain == "fronius"
+            and config_entry.data.get("auto_revert_power_limit") is True
+        ):
+            return False, (
+                "Fronius automatic power-limit fallback must be enabled before global dispatch."
+            )
+        return True, None
+
+    async def _apply_global_battery_dispatch(
+        self,
+        data: dict,
+        now: datetime,
+        *,
+        ev_control: dict | None,
+    ) -> dict | None:
+        """Apply the optimizer's guarded Reserva decision; None delegates to legacy policy."""
+        if not self._option(
+            CONF_GLOBAL_OPTIMIZER_ENABLED,
+            DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],
+        ):
+            if self._global_dispatch_action is not None:
+                await self._release_fronius_control()
+            return None
+
+        optimizer_plan = data.get("shadow_energy_plan")
+        if not isinstance(optimizer_plan, dict) or optimizer_plan.get("status") != "ready":
+            return None
+
+        ages = data.get("sensor_age_seconds", {})
+        connected, _connection_age = _boolean_state(
+            self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
+        )
+        decision = recommend_global_dispatch(
+            battery_soc_pct=data.get("battery_soc_pct"),
+            battery_soc_age_seconds=ages.get("battery_soc"),
+            battery_power_w=data.get("battery_power_w"),
+            battery_power_age_seconds=ages.get("battery_power"),
+            load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
+            pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
+            pv_profile=data.get("pv_forecast_profile_24h", []),
+            load_profile=data.get("learning_total_load_profile_24h", []),
+            projected_quarter_net_import_kw=data.get("projected_quarter_net_import_kw"),
+            quarter_import_status=data.get("quarter_import_status"),
+            grid_limit_kw=float(
+                self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
+            ),
+            safety_margin_pct=float(
+                self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
+            ),
+            battery_capacity_kwh=float(
+                self._option(CONF_BATTERY_CAPACITY, DEFAULTS[CONF_BATTERY_CAPACITY])
+            ),
+            max_charge_kw=float(
+                self._option(CONF_BATTERY_MAX_CHARGE, DEFAULTS[CONF_BATTERY_MAX_CHARGE])
+            ),
+            max_discharge_kw=float(
+                self._option(
+                    CONF_BATTERY_MAX_DISCHARGE,
+                    DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+                )
+            ),
+            reserve_soc_pct=float(
+                self._option(
+                    CONF_BATTERY_RESERVE_SOC,
+                    DEFAULTS[CONF_BATTERY_RESERVE_SOC],
+                )
+            ),
+            target_soc_pct=float(
+                self._option(
+                    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
+                    DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
+                )
+            ),
+            ev_connected=connected,
+            ev_charge_shortfall_wh=(
+                ev_control.get("charge_energy_shortfall_wh")
+                if isinstance(ev_control, dict)
+                else None
+            ),
+            ev_priority=bool(
+                ev_control
+                and ev_control.get("source") == "manual_trip"
+                and ev_control.get("priority_override")
+                and ev_control.get("grid_limit_overridden")
+            ),
+        )
+
+        action = decision.get("action")
+        managed_actions = {"protect_battery", "force_pv_charge", "force_discharge"}
+        if action not in managed_actions:
+            if self._global_dispatch_action is not None:
+                restore = await self.async_restore_originals(
+                    roles={
+                        "fronius_charge_limit",
+                        "fronius_charge_limit_switch",
+                        "fronius_discharge_limit",
+                        "fronius_discharge_limit_switch",
+                    }
+                )
+                self._global_dispatch_action = None
+                if restore.get("failures"):
+                    return {
+                        **decision,
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "The optimizer returned to native self-consumption, but one or "
+                            "more previous Fronius setpoints could not be restored."
+                        ),
+                        "restore": restore,
+                    }
+            return None
+
+        # A forced charge must never become an unnoticed grid charge. The
+        # inverter's separate grid-charging switch is read as a hard interlock;
+        # HEMS deliberately never changes it because Fronius does not auto-revert it.
+        if action == "force_pv_charge":
+            grid_charging_id = self._option(CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY)
+            grid_state = self.hass.states.get(grid_charging_id) if grid_charging_id else None
+            if grid_state is None or grid_state.state != "off":
+                decision = {
+                    **decision,
+                    "status": "grid_charging_interlock",
+                    "action": "protect_battery",
+                    "limit_pct": 0,
+                    "reason": (
+                        "PV-only forced charging is blocked because Fronius grid charging "
+                        "is not positively confirmed OFF. Battery discharge is blocked instead."
+                    ),
+                }
+                action = "protect_battery"
+
+        global_entities_ready, readiness_reason = self._fronius_global_entities_ready()
+        if action in {"force_pv_charge", "force_discharge"} and not global_entities_ready:
+            return {
+                **decision,
+                "status": "not_ready",
+                "reason": readiness_reason,
+            }
+
+        roles = {
+            "fronius_charge_limit",
+            "fronius_charge_limit_switch",
+            "fronius_discharge_limit",
+            "fronius_discharge_limit_switch",
+        }
+        if self._global_dispatch_action != action:
+            restore = await self.async_restore_originals(roles=roles)
+            self._global_dispatch_action = None
+            if restore.get("failures"):
+                self._baseline_recovery_blocked = True
+                return {
+                    **decision,
+                    "status": "baseline_restore_failed",
+                    "reason": "A previous Fronius battery dispatch could not be restored safely.",
+                    "restore": restore,
+                }
+
+        discharge_number = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
+        discharge_switch = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY)
+        charge_number = self._option(CONF_FRONIUS_CHARGE_LIMIT_ENTITY)
+        charge_switch = self._option(CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY)
+
+        if action == "protect_battery":
+            capture = (
+                await self._capture_baseline("fronius_discharge_limit", discharge_number)
+                and await self._capture_baseline(
+                    "fronius_discharge_limit_switch", discharge_switch
+                )
+            )
+            if not capture:
+                return {
+                    **decision,
+                    "status": "baseline_unavailable",
+                    "reason": "Could not capture the native Fronius discharge-limit baseline.",
+                }
+            writes = (
+                (discharge_number, 0),
+                (discharge_switch, True),
+            )
+        else:
+            capture = (
+                await self._capture_baseline("fronius_charge_limit", charge_number)
+                and await self._capture_baseline(
+                    "fronius_charge_limit_switch", charge_switch
+                )
+                and await self._capture_baseline(
+                    "fronius_discharge_limit", discharge_number
+                )
+                and await self._capture_baseline(
+                    "fronius_discharge_limit_switch", discharge_switch
+                )
+            )
+            if not capture:
+                return {
+                    **decision,
+                    "status": "baseline_unavailable",
+                    "reason": "Could not capture every native Fronius charge/discharge baseline.",
+                }
+            if action == "force_pv_charge":
+                # Fronius accepts the opposite-direction minimum only when the
+                # counterpart limit is at least the absolute forced value.
+                writes = (
+                    (charge_number, 100),
+                    (charge_switch, True),
+                    (discharge_number, decision["limit_pct"]),
+                    (discharge_switch, True),
+                )
+            else:
+                writes = (
+                    (discharge_number, 100),
+                    (discharge_switch, True),
+                    (charge_number, decision["limit_pct"]),
+                    (charge_switch, True),
+                )
+
+        for entity_id, value in writes:
+            if not await self._write_entity(entity_id, value):
+                restore = await self.async_restore_originals(roles=roles)
+                self._global_dispatch_action = None
+                return {
+                    **decision,
+                    "status": "write_failed",
+                    "reason": "Fronius rejected or did not confirm a global battery-dispatch setpoint.",
+                    "restore": restore,
+                }
+
+        self._global_dispatch_action = action
+        return {
+            **decision,
+            "status": "active",
+            "managed": True,
+            "fronius_action": action,
+            "target_soc_pct": self._option(
+                CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
+                DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
+            ),
+        }
 
     async def _apply_fronius(
         self,
