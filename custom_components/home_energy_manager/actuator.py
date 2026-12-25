@@ -1060,53 +1060,53 @@ class HEMSControlAdapter:
             return None
         else:
             decision = recommend_global_dispatch(
-            battery_soc_pct=data.get("battery_soc_pct"),
-            battery_soc_age_seconds=ages.get("battery_soc"),
-            battery_power_w=data.get("battery_power_w"),
-            battery_power_age_seconds=ages.get("battery_power"),
-            load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
-            pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
-            pv_profile=data.get("pv_forecast_profile_24h", []),
-            load_profile=data.get("learning_total_load_profile_24h", []),
-            projected_quarter_net_import_kw=data.get("projected_quarter_net_import_kw"),
-            quarter_import_status=data.get("quarter_import_status"),
-            grid_limit_kw=float(
-                self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
-            ),
-            safety_margin_pct=float(
-                self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
-            ),
-            battery_capacity_kwh=float(
-                self._option(CONF_BATTERY_CAPACITY, DEFAULTS[CONF_BATTERY_CAPACITY])
-            ),
-            max_charge_kw=float(
-                self._option(CONF_BATTERY_MAX_CHARGE, DEFAULTS[CONF_BATTERY_MAX_CHARGE])
-            ),
-            max_discharge_kw=float(
-                self._option(
-                    CONF_BATTERY_MAX_DISCHARGE,
-                    DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
-                )
-            ),
-            reserve_soc_pct=float(
-                self._option(
-                    CONF_BATTERY_RESERVE_SOC,
-                    DEFAULTS[CONF_BATTERY_RESERVE_SOC],
-                )
-            ),
-            target_soc_pct=float(
-                self._option(
-                    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
-                    DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
-                )
-            ),
-            ev_connected=connected,
-            ev_charge_shortfall_wh=(
-                ev_control.get("charge_energy_shortfall_wh")
-                if isinstance(ev_control, dict)
-                else None
-            ),
-            ev_priority=ev_priority,
+                battery_soc_pct=data.get("battery_soc_pct"),
+                battery_soc_age_seconds=ages.get("battery_soc"),
+                battery_power_w=data.get("battery_power_w"),
+                battery_power_age_seconds=ages.get("battery_power"),
+                load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
+                pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
+                pv_profile=data.get("pv_forecast_profile_24h", []),
+                load_profile=data.get("learning_total_load_profile_24h", []),
+                projected_quarter_net_import_kw=data.get("projected_quarter_net_import_kw"),
+                quarter_import_status=data.get("quarter_import_status"),
+                grid_limit_kw=float(
+                    self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
+                ),
+                safety_margin_pct=float(
+                    self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
+                ),
+                battery_capacity_kwh=float(
+                    self._option(CONF_BATTERY_CAPACITY, DEFAULTS[CONF_BATTERY_CAPACITY])
+                ),
+                max_charge_kw=float(
+                    self._option(CONF_BATTERY_MAX_CHARGE, DEFAULTS[CONF_BATTERY_MAX_CHARGE])
+                ),
+                max_discharge_kw=float(
+                    self._option(
+                        CONF_BATTERY_MAX_DISCHARGE,
+                        DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+                    )
+                ),
+                reserve_soc_pct=float(
+                    self._option(
+                        CONF_BATTERY_RESERVE_SOC,
+                        DEFAULTS[CONF_BATTERY_RESERVE_SOC],
+                    )
+                ),
+                target_soc_pct=float(
+                    self._option(
+                        CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
+                        DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
+                    )
+                ),
+                ev_connected=connected,
+                ev_charge_shortfall_wh=(
+                    ev_control.get("charge_energy_shortfall_wh")
+                    if isinstance(ev_control, dict)
+                    else None
+                ),
+                ev_priority=ev_priority,
             )
 
         action = decision.get("action")
