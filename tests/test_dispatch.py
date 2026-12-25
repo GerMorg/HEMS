@@ -413,3 +413,38 @@ def test_dispatch_rejects_invalid_grid_import_target() -> None:
         grid_import_target_kw=0.0,
     )
     assert result["status"] == "invalid_grid_import_target"
+
+
+
+def test_grid_target_blocks_profitable_grid_charging_during_high_import_slot() -> None:
+    loads, pv = _profiles()
+    for point in loads[:4]:
+        point["watts"] = 8500.0
+
+    shared = {
+        "battery_soc_pct": 50,
+        "battery_soc_age_seconds": 60,
+        "load_data_age_seconds": 300,
+        "pv_forecast_age_seconds": 300,
+        "battery_capacity_kwh": 4,
+        "max_charge_kw": 4,
+        "max_discharge_kw": 4,
+        "reserve_soc_pct": 20,
+        "round_trip_efficiency_pct": 90,
+        "import_price_eur_kwh": 0.10,
+        "export_price_eur_kwh": 0.80,
+        "variable_grid_fee_eur_kwh": 0.0,
+        "battery_wear_cost_eur_kwh": 0.0,
+    }
+    unconstrained = optimize_battery_dispatch(loads, pv, **shared)
+    constrained = optimize_battery_dispatch(
+        loads, pv, **shared, grid_import_target_kw=9.0
+    )
+
+    assert unconstrained["status"] == "ready"
+    assert constrained["status"] == "ready"
+    assert (
+        constrained["quarter_hour_schedule"][0]["battery_charge_power_w"]
+        <= unconstrained["quarter_hour_schedule"][0]["battery_charge_power_w"]
+    )
+    assert constrained["quarter_hour_schedule"][0]["battery_charge_power_w"] == 0.0
