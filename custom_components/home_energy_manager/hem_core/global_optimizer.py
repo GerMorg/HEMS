@@ -121,7 +121,7 @@ def recommend_global_dispatch(
         or not 0.1 <= charge_limit <= 50
         or not 0.1 <= discharge_limit <= 50
         or not 0 <= reserve <= 80 or not reserve <= target <= 95
-        or projected is None or projected < -100 or projected > 100
+        or (projected is not None and (projected < -100 or projected > 100))
     ):
         return {
             "status": "invalid_or_stale_data",
@@ -143,7 +143,9 @@ def recommend_global_dispatch(
     )
     battery_power_kw = battery_w / 1000.0 if battery_power_fresh else 0.0
     safe_grid_kw = grid_limit * (1.0 - margin / 100.0)
-    base_grid_without_battery_kw = projected - battery_power_kw
+    base_grid_without_battery_kw = (
+        projected - battery_power_kw if projected is not None else None
+    )
     ev_shortfall = _finite(ev_charge_shortfall_wh)
     ev_has_known_shortfall = ev_shortfall is not None
     ev_needs_energy = ev_has_known_shortfall and ev_shortfall > 100.0
@@ -159,10 +161,15 @@ def recommend_global_dispatch(
 
     # A peak override is permitted only above the HEMS target, never below the
     # configured HEMS reserve. This is separate from the inverter's native reserve.
-    required_discharge_kw = base_grid_without_battery_kw - safe_grid_kw
+    required_discharge_kw = (
+        base_grid_without_battery_kw - safe_grid_kw
+        if base_grid_without_battery_kw is not None
+        else 0.0
+    )
     if (
         quarter_import_status == "ready"
         and battery_power_fresh
+        and projected is not None
         and required_discharge_kw > 0.25
         and soc > max(reserve, target + 2.0)
     ):
