@@ -11,8 +11,12 @@ def _profiles(*, surplus: bool = False):
     for index in range(96):
         pv_w = 2600.0 if surplus else 500.0
         load_w = 1200.0
-        pv.append({"datetime": f"2026-12-25T{index // 4:02d}:{(index % 4) * 15:02d}:00+01:00", "watts": pv_w, "p10": pv_w * 0.85})
-        load.append({"datetime": f"2026-12-25T{index // 4:02d}:{(index % 4) * 15:02d}:00+01:00", "watts": load_w, "p90_w": load_w * 1.1})
+        timestamp = (
+            f"2026-12-25T{index // 4:02d}:"
+            f"{(index % 4) * 15:02d}:00+01:00"
+        )
+        pv.append({"datetime": timestamp, "watts": pv_w, "p10": pv_w * 0.85})
+        load.append({"datetime": timestamp, "watts": load_w, "p90_w": load_w * 1.1})
     return pv, load
 
 
