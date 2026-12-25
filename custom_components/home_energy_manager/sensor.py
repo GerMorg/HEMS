@@ -398,82 +398,83 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
     verification_count = int(data.get("pv_forecast_verified_count") or 0)
 
     models = {
-            "pv_forecast": {
-                "enabled": True,
-                "status": "running" if forecast_ok else forecast_status,
-                "forecast_points": forecast_points,
-                "source": data.get("pv_forecast_source"),
-                "reason": data.get("pv_forecast_error"),
-            },
-            "pv_forecast_verification": {
-                "enabled": True,
-                "status": "calibrating" if verification_count < 4 else "scoring",
-                "verified_intervals": verification_count,
-                "metrics": data.get("pv_forecast_verification_metrics", []),
-            },
-            "household_load_learning": {
-                "enabled": True,
-                "status": "ready" if learning_ready else learning_status,
-                "confidence_pct": data.get("learning_confidence_pct"),
-                "support_days": data.get("learning_support_days"),
-                "history_intervals": data.get("learning_history_intervals"),
-            },
-            "calendar_features": {
-                "enabled": True,
-                "status": data.get("learning_calendar_status", "warming_up"),
-                "austrian_state": data.get("learning_calendar_state"),
-                "reason": data.get("learning_calendar_error"),
-            },
-            "mobility_learning": {
-                "enabled": mobility_configured,
-                "status": (
-                    mobility.get("status", "warming_up")
-                    if mobility_configured
-                    else "not_configured"
-                ),
-                "completed_trip_support": mobility.get("completed_trip_support", 0),
-                "minimum_support": mobility.get("minimum_support", 3),
-                "reason": mobility.get("reason"),
-            },
-            "grid_peak_estimator": {
-                "enabled": True,
-                "status": data.get("quarter_import_status", "waiting_for_grid_samples"),
-                "projected_import_kw": data.get("projected_quarter_import_kw"),
-                "headroom_kw": data.get("quarter_import_headroom_kw"),
-            },
-            "economic_dispatch": {
-                "enabled": dispatch_enabled,
-                "status": (
-                    data.get("shadow_energy_plan_status", "waiting")
-                    if dispatch_enabled
-                    else "disabled"
-                ),
-                "reason": data.get("shadow_energy_plan_reason"),
-                "activation": (
-                    "Economics option or Active + Global optimizer"
-                    if not economics_enabled
-                    else "Economics option enabled"
-                ),
-            },
-            "global_optimizer": {
-                "enabled": global_enabled,
-                "status": (
-                    fronius_control.get("status", "waiting_for_control_cycle")
-                    if global_enabled and mode == "active"
-                    else "standby_requires_active"
-                    if global_enabled
-                    else "disabled"
-                ),
-                "action": fronius_control.get("action"),
-                "reason": fronius_control.get("reason"),
-            },
-            "ev_charge_planner": {
-                "enabled": True,
-                "status": ev_control.get("planning_status", ev_control.get("status", "waiting")),
-                "reason": ev_control.get("reason"),
-                "source": ev_control.get("source"),
-                "uses_vehicle_soc_for_live_control": False,
-            },
+        "pv_forecast": {
+            "enabled": True,
+            "status": "running" if forecast_ok else forecast_status,
+            "forecast_points": forecast_points,
+            "source": data.get("pv_forecast_source"),
+            "reason": data.get("pv_forecast_error"),
+        },
+        "pv_forecast_verification": {
+            "enabled": True,
+            "status": "calibrating" if verification_count < 4 else "scoring",
+            "verified_intervals": verification_count,
+            "metrics": data.get("pv_forecast_verification_metrics", []),
+        },
+        "household_load_learning": {
+            "enabled": True,
+            "status": "ready" if learning_ready else learning_status,
+            "confidence_pct": data.get("learning_confidence_pct"),
+            "support_days": data.get("learning_support_days"),
+            "history_intervals": data.get("learning_history_intervals"),
+        },
+        "calendar_features": {
+            "enabled": True,
+            "status": data.get("learning_calendar_status", "warming_up"),
+            "austrian_state": data.get("learning_calendar_state"),
+            "reason": data.get("learning_calendar_error"),
+        },
+        "mobility_learning": {
+            "enabled": mobility_configured,
+            "status": (
+                mobility.get("status", "warming_up")
+                if mobility_configured
+                else "not_configured"
+            ),
+            "completed_trip_support": mobility.get("completed_trip_support", 0),
+            "minimum_support": mobility.get("minimum_support", 3),
+            "reason": mobility.get("reason"),
+        },
+        "grid_peak_estimator": {
+            "enabled": True,
+            "status": data.get("quarter_import_status", "waiting_for_grid_samples"),
+            "projected_import_kw": data.get("projected_quarter_import_kw"),
+            "headroom_kw": data.get("quarter_import_headroom_kw"),
+        },
+        "economic_dispatch": {
+            "enabled": dispatch_enabled,
+            "status": (
+                data.get("shadow_energy_plan_status", "waiting")
+                if dispatch_enabled
+                else "disabled"
+            ),
+            "reason": data.get("shadow_energy_plan_reason"),
+            "activation": (
+                "Economics option or Active + Global optimizer"
+                if not economics_enabled
+                else "Economics option enabled"
+            ),
+        },
+        "global_optimizer": {
+            "enabled": global_enabled,
+            "status": (
+                fronius_control.get("status", "waiting_for_control_cycle")
+                if global_enabled and mode == "active"
+                else "standby_requires_active"
+                if global_enabled
+                else "disabled"
+            ),
+            "action": fronius_control.get("action"),
+            "reason": fronius_control.get("reason"),
+        },
+        "ev_charge_planner": {
+            "enabled": True,
+            "status": ev_control.get(
+                "planning_status", ev_control.get("status", "waiting")
+            ),
+            "reason": ev_control.get("reason"),
+            "source": ev_control.get("source"),
+            "uses_vehicle_soc_for_live_control": False,
         },
     }
     models_ready = sum(
