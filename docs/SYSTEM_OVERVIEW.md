@@ -340,7 +340,7 @@ flowchart TD
 Priority details:
 - EV trip energy comes from the persisted HEMS plan. The ID.4 cloud SoC is not
   sampled as live charging feedback.
-- Below the configured soft target (default 55%), HEMS caps battery discharge
+- Below the existing shared `battery_protect_soc_pct` soft target (default 55%), HEMS caps battery discharge
   to the measured household base load plus a 25% margin while the EV is
   connected. This lets the Reserva supply the house but prevents extra EV
   charging from being buffered by the battery. The live controller subtracts
