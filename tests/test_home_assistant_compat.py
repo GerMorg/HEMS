@@ -103,6 +103,7 @@ def test_all_home_assistant_modules_import() -> None:
         "dispatch",
         "energy",
         "forecast_metrics",
+        "global_optimizer",
         "learning",
         "mobility",
         "solar",
