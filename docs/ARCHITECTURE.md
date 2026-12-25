@@ -2,6 +2,12 @@
 
 ## Runtime boundaries
 
+### Unified model runtime (v0.8.0)
+
+The integration distinguishes **model enabled**, **model running** and **model ready**. Foundational PV, verification, household-load, calendar and mobility models run automatically when their data sources are available. The optional economic DP schedule is read-only and runs when Shadow economics is enabled or when the Active Global Optimizer requires it. The Global Optimizer remains opt-in and can write only in Active mode after its native Fronius interlocks pass.
+
+The `HEMS model runtime` diagnostic sensor reports each model's effective state and the reason for any wait/block. It is an observability surface, not a second control path: it cannot grant device permissions, weaken freshness limits or override baseline recovery. Vehicle SoC remains planning-only; GO-E and HEMS-owned telemetry remain the live EV control evidence.
+
 - **Home Assistant integrations remain the device-protocol adapters.** HEMS consumes their states and, only when explicitly enabled, writes a small set of existing go-e and official Fronius entities through Home Assistant services. It does not implement its own Fronius Modbus or go-e API client.
 - **HEMS coordinator** resolves mappings, reads the latest state snapshot, feeds local history and updates the forecast provider.
 - **Pure core (`custom_components/home_energy_manager/hem_core/`)** contains unit normalization, calendar classification, demand forecasting, solar geometry, PV conversion, forecast verification and the 24-hour battery dispatch solver. It remains importable independently of Home Assistant.
