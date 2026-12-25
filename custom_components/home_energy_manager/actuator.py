@@ -3105,6 +3105,45 @@ class HEMSControlAdapter:
                     }
                 )
                 restore_roles.discard(GOE_CHARGE_ENERGY_LIMIT_ROLE)
+        fronius_global_roles = {
+            "fronius_charge_limit",
+            "fronius_charge_limit_switch",
+            "fronius_discharge_limit",
+            "fronius_discharge_limit_switch",
+        }
+        if (
+            fronius_global_roles.issubset(restore_roles)
+            and fronius_global_roles.issubset(self.history.control_baselines)
+        ):
+            # A forced charge/discharge pair can contain a negative setpoint.
+            # Disable BOTH limits before restoring either saved number so that
+            # the Fronius combined-limit validator never sees an invalid
+            # intermediate pair. async_restore_originals then writes both
+            # numbers first and restores the original switch states last.
+            disable_failures = []
+            for role in (
+                "fronius_charge_limit_switch",
+                "fronius_discharge_limit_switch",
+            ):
+                baseline = self.history.control_baselines[role]
+                entity_id = (
+                    baseline.get("entity_id") if isinstance(baseline, dict) else None
+                )
+                if not entity_id or not await self._write_entity(entity_id, False):
+                    disable_failures.append(
+                        {
+                            "role": role,
+                            "entity_id": entity_id,
+                            "error": (
+                                "Could not disable the Fronius limit before restoring "
+                                "the paired battery setpoints."
+                            ),
+                        }
+                    )
+            if disable_failures:
+                failures.extend(disable_failures)
+                restore_roles.difference_update(fronius_global_roles)
+
         baselines = sorted(
             self.history.control_baselines.items(),
             key=lambda item: BASELINE_RESTORE_PRIORITY.get(item[0], 100),
