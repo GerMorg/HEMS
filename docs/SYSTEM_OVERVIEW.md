@@ -343,9 +343,10 @@ Priority details:
 - Below the configured soft target (default 55%), HEMS caps battery discharge
   to the measured household base load plus a 25% margin while the EV is
   connected. This lets the Reserva supply the house but prevents extra EV
-  charging from being buffered by the battery. The wallbox must be excluded
-  from the base-load value using the existing house-load-includes-EV option
-  where required; missing/invalid base-load data fail closed to 0 kW.
+  charging from being buffered by the battery. The live controller subtracts
+  fresh GO-E charging power directly from total house load, independently of
+  the long-term learning option; missing/stale GO-E power or house-load data
+  fail closed to 0 kW.
   Protection enters below target −1 percentage point and remains until target
   +1 percentage point to avoid oscillation. If the car has no stored energy
   shortfall and a conservative two-hour PV surplus is forecast, HEMS requests
