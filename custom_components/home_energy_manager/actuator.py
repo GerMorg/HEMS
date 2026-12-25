@@ -37,6 +37,8 @@ from .const import (
     CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY,
     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
     CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY,
+    CONF_GLOBAL_OPTIMIZER_ENABLED,
+    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
@@ -44,8 +46,6 @@ from .const import (
     CONF_GOE_PHASE_MODE_ENTITY,
     CONF_GOE_PV_SURPLUS_SWITCH_ENTITY,
     CONF_GOE_STOP_TIME_ENTITY,
-    CONF_GLOBAL_OPTIMIZER_ENABLED,
-    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
     CONF_GRID_LIMIT_KW,
     CONF_MODE,
     CONF_SAFETY_MARGIN_PCT,
@@ -1053,7 +1053,8 @@ class HEMSControlAdapter:
                 "target_soc_pct": round(target_soc, 1),
                 "reason": (
                     "The EV is connected and the Reserva is below its target. "
-                    "Battery discharge is blocked even though the full economic forecast is unavailable."
+                    "Battery discharge is blocked even though the full economic forecast "
+                    "is unavailable."
                 ),
             }
         elif not isinstance(optimizer_plan, dict) or optimizer_plan.get("status") != "ready":
@@ -1245,7 +1246,10 @@ class HEMSControlAdapter:
                 return {
                     **decision,
                     "status": "write_failed",
-                    "reason": "Fronius rejected or did not confirm a global battery-dispatch setpoint.",
+                    "reason": (
+                        "Fronius rejected or did not confirm a global battery-dispatch "
+                        "setpoint."
+                    ),
                     "restore": restore,
                 }
 
