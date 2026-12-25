@@ -105,6 +105,10 @@ def test_model_runtime_status_exposes_activation_and_dependency_gates() -> None:
                     "forecast_alignment_status": "unavailable_or_misaligned",
                     "optimizer_schedule_status": "used",
                     "optimizer_scheduled_charge_kw": 0.0,
+                    "optimizer_scheduled_discharge_kw": 0.5,
+                    "optimizer_scheduled_grid_import_kw": 3.2,
+                    "optimizer_scheduled_stress_grid_import_kw": 4.1,
+                    "optimizer_schedule_validated_slots": 96,
                 },
             },
         },
@@ -130,6 +134,10 @@ def test_model_runtime_status_exposes_activation_and_dependency_gates() -> None:
     )
     assert models["global_optimizer"]["optimizer_schedule_status"] == "used"
     assert models["global_optimizer"]["optimizer_scheduled_charge_kw"] == 0.0
+    assert models["global_optimizer"]["optimizer_scheduled_discharge_kw"] == 0.5
+    assert models["global_optimizer"]["optimizer_scheduled_grid_import_kw"] == 3.2
+    assert models["global_optimizer"]["optimizer_scheduled_stress_grid_import_kw"] == 4.1
+    assert models["global_optimizer"]["optimizer_schedule_validated_slots"] == 96
     assert models["ev_charge_planner"]["uses_vehicle_soc_for_live_control"] is False
 
 

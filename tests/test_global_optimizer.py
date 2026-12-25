@@ -252,7 +252,13 @@ def test_naive_forecast_timestamps_are_rejected() -> None:
 
 def _quarter_hour_schedule(pv: list[dict], charge_w: float) -> list[dict]:
     return [
-        {"datetime": point["datetime"], "battery_charge_power_w": charge_w}
+        {
+            "datetime": point["datetime"],
+            "battery_charge_power_w": charge_w,
+            "battery_discharge_power_w": 0.0,
+            "grid_import_power_w": 0.0,
+            "stress_grid_import_power_w": 0.0,
+        }
         for point in pv
     ]
 
@@ -293,13 +299,13 @@ def test_dispatch_schedule_from_another_quarter_hour_is_not_applied() -> None:
         "status": "ready",
         "quarter_hour_schedule": [
             {
-                **_quarter_hour_schedule(pv, 400.0)[0],
+                **item,
                 "datetime": (
-                    datetime.fromisoformat(pv[0]["datetime"])
+                    datetime.fromisoformat(item["datetime"])
                     + timedelta(minutes=15)
                 ).isoformat(),
-            },
-            *_quarter_hour_schedule(pv, 400.0)[1:],
+            }
+            for item in _quarter_hour_schedule(pv, 400.0)
         ],
     }
     result = _recommend(
@@ -321,7 +327,7 @@ def test_dispatch_schedule_with_invalid_charge_power_is_not_applied() -> None:
         pv_profile=pv, load_profile=load, dispatch_plan=dispatch_plan
     )
     assert result["action"] == "force_pv_charge"
-    assert result["optimizer_schedule_status"] == "invalid_charge_power"
+    assert result["optimizer_schedule_status"] == "invalid_schedule_power"
     assert result["optimizer_scheduled_charge_kw"] is None
 
 
@@ -341,3 +347,61 @@ def test_hourly_average_is_not_used_as_current_quarter_hour_target() -> None:
     assert result["optimizer_schedule_status"] == "schedule_unavailable"
     assert result["optimizer_scheduled_charge_kw"] is None
     assert result["requested_power_kw"] > 0.4
+
+
+def test_dispatch_schedule_validates_all_quarter_hour_timestamps_and_powers() -> None:
+    pv, load = _profiles(surplus=True)
+    schedule = _quarter_hour_schedule(pv, 400.0)
+    for item in schedule:
+        item["battery_discharge_power_w"] = 0.0
+        item["grid_import_power_w"] = 1000.0
+        item["stress_grid_import_power_w"] = 1200.0
+    schedule[24]["datetime"] = (
+        datetime.fromisoformat(schedule[24]["datetime"]) + timedelta(minutes=15)
+    ).isoformat()
+    result = _recommend(
+        pv_profile=pv,
+        load_profile=load,
+        dispatch_plan={"status": "ready", "quarter_hour_schedule": schedule},
+    )
+    assert result["optimizer_schedule_status"] == "invalid_schedule_timeline"
+    assert result["optimizer_scheduled_charge_kw"] is None
+    assert result["optimizer_schedule_validated_slots"] == 0
+
+
+def test_dispatch_schedule_rejects_simultaneous_battery_charge_and_discharge() -> None:
+    pv, load = _profiles(surplus=True)
+    schedule = _quarter_hour_schedule(pv, 400.0)
+    for item in schedule:
+        item["battery_discharge_power_w"] = 0.0
+        item["grid_import_power_w"] = 1000.0
+        item["stress_grid_import_power_w"] = 1200.0
+    schedule[7]["battery_discharge_power_w"] = 500.0
+    result = _recommend(
+        pv_profile=pv,
+        load_profile=load,
+        dispatch_plan={"status": "ready", "quarter_hour_schedule": schedule},
+    )
+    assert result["optimizer_schedule_status"] == "simultaneous_charge_discharge"
+    assert result["optimizer_scheduled_charge_kw"] is None
+
+
+def test_dispatch_schedule_exposes_current_discharge_and_grid_targets() -> None:
+    pv, load = _profiles(surplus=True)
+    schedule = _quarter_hour_schedule(pv, 0.0)
+    for item in schedule:
+        item["battery_discharge_power_w"] = 0.0
+        item["grid_import_power_w"] = 1800.0
+        item["stress_grid_import_power_w"] = 2400.0
+    schedule[0]["battery_discharge_power_w"] = 750.0
+    result = _recommend(
+        pv_profile=pv,
+        load_profile=load,
+        dispatch_plan={"status": "ready", "quarter_hour_schedule": schedule},
+    )
+    assert result["optimizer_schedule_status"] == "used"
+    assert result["optimizer_schedule_validated_slots"] == 96
+    assert result["optimizer_scheduled_charge_kw"] == 0.0
+    assert result["optimizer_scheduled_discharge_kw"] == 0.75
+    assert result["optimizer_scheduled_grid_import_kw"] == 1.8
+    assert result["optimizer_scheduled_stress_grid_import_kw"] == 2.4
