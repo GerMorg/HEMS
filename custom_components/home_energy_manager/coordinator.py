@@ -894,8 +894,13 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     ev_odometer_updated_at=ev_odometer_updated_at,
                 )
                 self._last_mobility_signature = mobility_signature
-                if mobility_sample_added:
-                    await self.history.async_save_mobility()
+        # A failed optional history write must never interrupt the energy
+        # coordinator or its safety/control cycle. Keep the dirty flag and retry
+        # on the next update.
+        try:
+            await self.history.async_save_mobility()
+        except Exception as err:  # noqa: BLE001 - persistence is not control authority
+            _LOGGER.warning("Unable to persist HEMS mobility evidence: %s", err)
         pv_power_w = normalized.get(ROLE_PV_POWER)
 
         # A Fronius hybrid-system PV channel is generator production, not
