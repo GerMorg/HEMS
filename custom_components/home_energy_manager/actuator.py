@@ -38,7 +38,6 @@ from .const import (
     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
     CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY,
     CONF_GLOBAL_OPTIMIZER_ENABLED,
-    CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
     CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY,
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_GOE_ENERGY_TARGET_ENTITY,
@@ -1131,7 +1130,7 @@ class HEMSControlAdapter:
         battery_soc_age = ages.get("battery_soc")
         target_soc = float(
             self._option(
-                CONF_GLOBAL_OPTIMIZER_TARGET_SOC,
+                CONF_BATTERY_PROTECT_SOC_PCT,
                 DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
             )
         )
