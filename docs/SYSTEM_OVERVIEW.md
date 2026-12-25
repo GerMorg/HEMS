@@ -1,9 +1,15 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.8.5  
+**Version:** 0.9.0  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.9.0 alpha – Prognosebasierte Netzgrenze für Batterieladung
+
+Der 24-Stunden-DP-Optimierer erhält die bereits konfigurierte Netzgrenze einschließlich HEMS-Sicherheitsmarge als Zielwert für die mittlere Viertelstunden-Netzaufnahme. Eine zusätzliche Batterieladung wird in einem Slot nur zugelassen, wenn sowohl die Punktprognose als auch das konservative Last-P90-/PV-P10-Szenario unter diesem Ziel bleiben. Der Plan weist aus, wenn die Prognose trotz Ladebegrenzung darüber liegt.
+
+Diese Prognosegrenze löst keine erzwungene Entladung aus. Die aktive Spitzenlastregelung bleibt messwertbasiert und schützt weiterhin die konfigurierte Reserva-Reserve. Damit werden Prognoseplanung und Live-Sicherheitssteuerung nicht vermischt.
 
 ## 0.8.5 – Viertelstunden-genauer Dispatch
 

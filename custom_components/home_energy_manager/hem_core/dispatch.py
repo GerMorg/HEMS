@@ -217,6 +217,23 @@ def _build_stress_forecast(
     }
 
 
+
+
+def _grid_charge_fits_target(
+    net_grid_kwh: float,
+    stress_net_grid_kwh: float,
+    grid_import_target_kw: float | None,
+) -> bool:
+    """Return whether charging stays below the conservative 15-minute grid target."""
+    if grid_import_target_kw is None:
+        return True
+    target_energy_kwh = grid_import_target_kw * SLOT_HOURS
+    return (
+        max(0.0, net_grid_kwh, stress_net_grid_kwh)
+        <= target_energy_kwh + 1e-9
+    )
+
+
 def optimize_battery_dispatch(
     load_profile: list[dict[str, Any]],
     pv_profile: list[dict[str, Any]],
@@ -236,6 +253,7 @@ def optimize_battery_dispatch(
     battery_wear_cost_eur_kwh: float = 0.0,
     min_learning_confidence_pct: float = 40.0,
     uncertainty_weight_pct: float = 25.0,
+    grid_import_target_kw: float | None = None,
 ) -> dict[str, Any]:
     """Estimate a minimum-cost 24-hour battery schedule with no device actuation.
 
@@ -260,6 +278,27 @@ def optimize_battery_dispatch(
             "reason": "Forecast uncertainty weight must be a finite value between 0 and 100%.",
         }
     risk_weight = uncertainty_weight / 100.0
+    if isinstance(grid_import_target_kw, bool):
+        return {
+            "status": "invalid_grid_import_target",
+            "reason": (
+                "The conservative 15-minute grid import target must be between 0.1 and 100 kW."
+            ),
+        }
+    grid_target = (
+        _finite_nonnegative(grid_import_target_kw)
+        if grid_import_target_kw is not None
+        else None
+    )
+    if grid_import_target_kw is not None and (
+        grid_target is None or not 0.1 <= grid_target <= 100
+    ):
+        return {
+            "status": "invalid_grid_import_target",
+            "reason": (
+                "The conservative 15-minute grid import target must be between 0.1 and 100 kW."
+            ),
+        }
     load_valid = _validate_profile(load_profile, name="load")
     if isinstance(load_valid, dict):
         return load_valid
@@ -550,6 +589,12 @@ def optimize_battery_dispatch(
                 )
                 stress_imported = max(0.0, stress_net_grid_kwh)
                 stress_exported = max(0.0, -stress_net_grid_kwh)
+                if battery_delta_kwh > 0 and not _grid_charge_fits_target(
+                    net_grid_kwh,
+                    stress_net_grid_kwh,
+                    grid_target,
+                ):
+                    continue
                 stress_energy_cost = (
                     stress_imported * all_in_import_price
                     - stress_exported * export_price
@@ -777,6 +822,36 @@ def optimize_battery_dispatch(
             baseline_risk_adjusted_cost - optimized_risk_adjusted_total_cost, 3
         ),
         "peak_grid_import_kw": round(peak_import_kw, 3),
+        "grid_import_target_kw": (
+            round(grid_target, 3) if grid_target is not None else None
+        ),
+        "grid_limit_exceedance_slots": (
+            sum(
+                1 for item in slot_results
+                if grid_target is not None
+                and item["grid_import_power_w"] / 1000.0 > grid_target + 1e-6
+            )
+            if grid_target is not None else None
+        ),
+        "stress_grid_limit_exceedance_slots": (
+            sum(
+                1 for item in slot_results
+                if grid_target is not None
+                and item["stress_grid_import_power_w"] / 1000.0 > grid_target + 1e-6
+            )
+            if grid_target is not None else None
+        ),
+        "grid_limit_status": (
+            "not_configured"
+            if grid_target is None
+            else "within_target"
+            if all(
+                item["grid_import_power_w"] / 1000.0 <= grid_target + 1e-6
+                and item["stress_grid_import_power_w"] / 1000.0 <= grid_target + 1e-6
+                for item in slot_results
+            )
+            else "forecast_above_target"
+        ),
         "hourly_schedule": hourly,
         "quarter_hour_schedule": slot_results,
         "price_assumptions": {
@@ -802,5 +877,10 @@ def optimize_battery_dispatch(
             ),
             "Stress forecasts are scenarios, not guaranteed worst-case bounds.",
             "Forecast and battery constraints are planning inputs, not verified actuator limits.",
+            (
+                "The grid-import target blocks additional battery charging above the target; "
+                "it does not force forecast discharge. Live peak support remains "
+                "measurement-driven."
+            ),
         ],
     }

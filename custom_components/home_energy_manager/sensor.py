@@ -892,6 +892,12 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "battery_charge_energy_kwh": plan.get("battery_charge_energy_kwh"),
                 "battery_discharge_energy_kwh": plan.get("battery_discharge_energy_kwh"),
                 "projected_peak_import_kw": plan.get("peak_grid_import_kw"),
+                "grid_import_target_kw": plan.get("grid_import_target_kw"),
+                "grid_limit_status": plan.get("grid_limit_status"),
+                "grid_limit_exceedance_slots": plan.get("grid_limit_exceedance_slots"),
+                "stress_grid_limit_exceedance_slots": plan.get(
+                    "stress_grid_limit_exceedance_slots"
+                ),
                 "terminal_soc_pct": plan.get("battery_soc_end_pct"),
                 "hourly_schedule": plan.get("hourly_schedule", []),
                 "model_limitations": plan.get("model_limitations", []),
