@@ -1,9 +1,13 @@
 # Home Energy Manager
 
-**Version 0.5.0 — read-only alpha**
+**Version 0.8.1 — uncertainty-aware planning alpha**
 
-HEMS brings Fronius, go-e, Volkswagen and PV forecast data into one local-first Home Assistant integration. It includes a household-load learner, time-weighted quarter-hour grid-import monitoring and projection, GeoSphere C-LAEF PV forecasting with configurable installation geometry, optional Helios Forecast input and local forecast-verification metrics. The entity model keeps the core measurements and exposes optional sources only when configured.
+HEMS is a local-first Home Assistant energy-management integration for coordinated PV, household demand, Fronius/Reserva battery and go-e EV charging. It includes calendar-aware demand learning, PV forecast generation and verification, quarter-hour grid-peak estimation, mobility evidence and a guarded, opt-in Active control adapter.
 
-HEMS currently has **Monitor** and **Shadow** modes only. It does not send control commands to the Fronius inverter, Reserva battery, go-e wallbox or Volkswagen vehicle.
+The 24-hour economic battery planner is read-only. It uses a 96-step dynamic-programming schedule, battery losses and wear cost, and a transparent blend of point-forecast costs with a conservative household-load P90 / PV P10 stress scenario. Empirical quantiles and heuristic fallbacks are reported separately; they are not probability guarantees.
 
-For installation instructions, sensor mapping, forecast configuration and current limitations, see the [README](https://github.com/GerMorg/HEMS#installation).
+Monitor and Shadow do not send device commands. Active is an explicit opt-in and does not bypass mapping validation, telemetry freshness, Fronius interlocks, GO-E acknowledgements, captured baselines or readback. Vehicle cloud SoC is used only as a planning snapshot and not for live EV charging regulation.
+
+For current installation instructions, entity mapping, configuration, dashboard guidance, safety boundaries and limitations, see the [README](https://github.com/GerMorg/HEMS#installation) and [system overview](https://github.com/GerMorg/HEMS/blob/main/docs/SYSTEM_OVERVIEW.md).
+
+Hardware-in-the-loop validation on the target Fronius GEN24/Reserva and go-e installation remains required before relying on automatic control.

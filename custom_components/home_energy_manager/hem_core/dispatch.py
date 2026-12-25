@@ -67,13 +67,16 @@ def reanchor_load_dispatch_profile(
         confidence = _finite_nonnegative(source.get("confidence_pct"))
         if watts is None or confidence is None or confidence > 100:
             break
-        aligned.append(
-            {
-                "datetime": datetime.fromtimestamp(epoch, now.tzinfo).isoformat(),
-                "watts": watts,
-                "confidence_pct": confidence,
-            }
-        )
+        aligned_point = {
+            "datetime": datetime.fromtimestamp(epoch, now.tzinfo).isoformat(),
+            "watts": watts,
+            "confidence_pct": confidence,
+        }
+        # Preserve empirical load quantiles; the optimizer validates them before use.
+        for band_key in ("p10_w", "p90_w"):
+            if source.get(band_key) is not None:
+                aligned_point[band_key] = source[band_key]
+        aligned.append(aligned_point)
     return aligned
 
 
@@ -148,6 +151,66 @@ def _validate_profile(
     return timestamps, values
 
 
+def _build_stress_forecast(
+    profile: list[dict[str, Any]],
+    *,
+    offset: int,
+    name: str,
+    band_key: str,
+    fallback_factor: float,
+    conservative_high: bool,
+) -> dict[str, Any]:
+    """Build a transparent conservative series from empirical forecast bands."""
+    values: list[float] = []
+    explicit_slots = 0
+    fallback_slots = 0
+    for index, item in enumerate(profile[offset : offset + HORIZON_SLOTS]):
+        base = _finite_nonnegative(item.get("watts"))
+        if base is None or base > 100_000:
+            return {
+                "status": f"invalid_{name}_forecast_band",
+                "reason": f"{name.capitalize()} stress input at slot {index + 1} has no valid point forecast.",
+            }
+        raw_band = item.get(band_key)
+        if raw_band is None:
+            value = base * fallback_factor
+            fallback_slots += 1
+        else:
+            value = None if isinstance(raw_band, bool) else _finite_nonnegative(raw_band)
+            if (
+                value is None
+                or value > 100_000
+                or (conservative_high and value + 1e-6 < base)
+                or (not conservative_high and value - 1e-6 > base)
+            ):
+                return {
+                    "status": f"invalid_{name}_forecast_band",
+                    "reason": (
+                        f"{name.capitalize()} {band_key} at slot {index + 1} "
+                        "must be finite, within 0..100 kW and on the conservative "
+                        "side of the point forecast."
+                    ),
+                }
+            explicit_slots += 1
+        if not isfinite(value) or value < 0 or value > 100_000:
+            return {
+                "status": f"invalid_{name}_forecast_band",
+                "reason": f"The {name} fallback at slot {index + 1} exceeds the 100 kW plausibility limit.",
+            }
+        values.append(value)
+    if len(values) != HORIZON_SLOTS:
+        return {
+            "status": f"insufficient_{name}_forecast",
+            "reason": f"{name.capitalize()} stress forecast does not cover 96 quarter-hour slots.",
+        }
+    return {
+        "status": "ready",
+        "values": values,
+        "explicit_slots": explicit_slots,
+        "fallback_slots": fallback_slots,
+    }
+
+
 def optimize_battery_dispatch(
     load_profile: list[dict[str, Any]],
     pv_profile: list[dict[str, Any]],
@@ -166,15 +229,31 @@ def optimize_battery_dispatch(
     variable_grid_fee_eur_kwh: float = 0.0,
     battery_wear_cost_eur_kwh: float = 0.0,
     min_learning_confidence_pct: float = 40.0,
+    uncertainty_weight_pct: float = 25.0,
 ) -> dict[str, Any]:
     """Estimate a minimum-cost 24-hour battery schedule with no device actuation.
 
     Prices are constant across the horizon in this first model. Import price
     must be the all-in supplier energy price; variable grid charges can be
     entered separately. Wear cost is charged per kWh of battery-side throughput.
+    The objective blends the point-forecast scenario and a conservative
+    P90-load/P10-PV stress scenario. Its weight is a risk preference, not a
+    calibrated probability. Missing quantiles use explicit, reported fallbacks.
     Terminal SoC cannot fall below the initial SoC, preventing the planner from
-    treating stored energy at the start of the horizon as free energy.
+    treating energy stored at the start of the horizon as free energy.
     """
+    if isinstance(uncertainty_weight_pct, bool):
+        return {
+            "status": "invalid_uncertainty_weight",
+            "reason": "Forecast uncertainty weight must be a finite value between 0 and 100%.",
+        }
+    uncertainty_weight = _finite_nonnegative(uncertainty_weight_pct)
+    if uncertainty_weight is None or uncertainty_weight > 100:
+        return {
+            "status": "invalid_uncertainty_weight",
+            "reason": "Forecast uncertainty weight must be a finite value between 0 and 100%.",
+        }
+    risk_weight = uncertainty_weight / 100.0
     load_valid = _validate_profile(load_profile, name="load")
     if isinstance(load_valid, dict):
         return load_valid
@@ -244,6 +323,29 @@ def optimize_battery_dispatch(
             ),
             "minimum_learning_confidence_pct": round(min_confidence, 1),
         }
+
+    load_stress = _build_stress_forecast(
+        load_profile,
+        offset=load_offset,
+        name="load",
+        band_key="p90_w",
+        fallback_factor=1.10,
+        conservative_high=True,
+    )
+    if load_stress.get("status") != "ready":
+        return load_stress
+    pv_stress = _build_stress_forecast(
+        pv_profile,
+        offset=pv_offset,
+        name="pv",
+        band_key="p10",
+        fallback_factor=0.85,
+        conservative_high=False,
+    )
+    if pv_stress.get("status") != "ready":
+        return pv_stress
+    load_stress_watts = load_stress["values"]
+    pv_stress_watts = pv_stress["values"]
 
     soc = _finite_nonnegative(battery_soc_pct)
     soc_age = _finite_nonnegative(battery_soc_age_seconds)
@@ -375,7 +477,12 @@ def optimize_battery_dispatch(
     baseline_cost = 0.0
     baseline_import_kwh = 0.0
     baseline_export_kwh = 0.0
-    for load_w, pv_w in zip(load_watts, pv_watts, strict=True):
+    baseline_stress_cost = 0.0
+    baseline_stress_import_kwh = 0.0
+    baseline_stress_export_kwh = 0.0
+    for load_w, pv_w, stress_load_w, stress_pv_w in zip(
+        load_watts, pv_watts, load_stress_watts, pv_stress_watts, strict=True
+    ):
         net_kwh = (load_w - pv_w) * SLOT_HOURS / 1000.0
         imported = max(0.0, net_kwh)
         exported = max(0.0, -net_kwh)
@@ -383,16 +490,30 @@ def optimize_battery_dispatch(
         baseline_export_kwh += exported
         baseline_cost += imported * all_in_import_price - exported * export_price
 
+        stress_net_kwh = (stress_load_w - stress_pv_w) * SLOT_HOURS / 1000.0
+        stress_imported = max(0.0, stress_net_kwh)
+        stress_exported = max(0.0, -stress_net_kwh)
+        baseline_stress_import_kwh += stress_imported
+        baseline_stress_export_kwh += stress_exported
+        baseline_stress_cost += (
+            stress_imported * all_in_import_price - stress_exported * export_price
+        )
+
     # Dynamic programming: every state is stored battery energy in a 15-minute step.
     infinity = float("inf")
     costs = [infinity] * (state_bins + 1)
     costs[initial_bin] = 0.0
     parents: list[list[int]] = []
 
-    for load_w, pv_w in zip(load_watts, pv_watts, strict=True):
+    for load_w, pv_w, stress_load_w, stress_pv_w in zip(
+        load_watts, pv_watts, load_stress_watts, pv_stress_watts, strict=True
+    ):
         next_costs = [infinity] * (state_bins + 1)
         parent_for_state = [-1] * (state_bins + 1)
         base_net_kwh = (load_w - pv_w) * SLOT_HOURS / 1000.0
+        stress_base_net_kwh = (
+            (stress_load_w - stress_pv_w) * SLOT_HOURS / 1000.0
+        )
         for current_bin, accumulated_cost in enumerate(costs):
             if not isfinite(accumulated_cost):
                 continue
@@ -415,9 +536,21 @@ def optimize_battery_dispatch(
                 )
                 imported = max(0.0, net_grid_kwh)
                 exported = max(0.0, -net_grid_kwh)
+                central_energy_cost = (
+                    imported * all_in_import_price - exported * export_price
+                )
+                stress_net_grid_kwh = (
+                    stress_base_net_kwh + charge_from_bus_kwh - discharge_to_bus_kwh
+                )
+                stress_imported = max(0.0, stress_net_grid_kwh)
+                stress_exported = max(0.0, -stress_net_grid_kwh)
+                stress_energy_cost = (
+                    stress_imported * all_in_import_price
+                    - stress_exported * export_price
+                )
                 slot_cost = (
-                    imported * all_in_import_price
-                    - exported * export_price
+                    central_energy_cost * (1.0 - risk_weight)
+                    + stress_energy_cost * risk_weight
                     + abs(battery_delta_kwh) * wear_cost
                 )
                 candidate = accumulated_cost + slot_cost
@@ -461,7 +594,12 @@ def optimize_battery_dispatch(
     battery_throughput = 0.0
     total_wear_cost = 0.0
     peak_import_kw = 0.0
-    for index, (load_w, pv_w) in enumerate(zip(load_watts, pv_watts, strict=True)):
+    stress_peak_import_kw = 0.0
+    optimized_stress_import_kwh = 0.0
+    optimized_stress_export_kwh = 0.0
+    for index, (load_w, pv_w, stress_load_w, stress_pv_w) in enumerate(
+        zip(load_watts, pv_watts, load_stress_watts, pv_stress_watts, strict=True)
+    ):
         delta = (chosen_bins[index + 1] - chosen_bins[index]) * state_step_kwh
         charge_bus = delta / charge_efficiency if delta > 0 else 0.0
         discharge_bus = -delta * discharge_efficiency if delta < 0 else 0.0
@@ -471,6 +609,21 @@ def optimize_battery_dispatch(
         exported = max(0.0, -net)
         optimized_import_kwh += imported
         optimized_export_kwh += exported
+
+        stress_base_net = (stress_load_w - stress_pv_w) * SLOT_HOURS / 1000.0
+        stress_net = stress_base_net + charge_bus - discharge_bus
+        stress_imported = max(0.0, stress_net)
+        stress_exported = max(0.0, -stress_net)
+        optimized_stress_import_kwh += stress_imported
+        optimized_stress_export_kwh += stress_exported
+        stress_peak_import_kw = max(stress_peak_import_kw, stress_imported / SLOT_HOURS)
+
+        central_slot_cost = imported * all_in_import_price - exported * export_price
+        stress_slot_cost = stress_imported * all_in_import_price - stress_exported * export_price
+        risk_adjusted_slot_cost = (
+            central_slot_cost * (1.0 - risk_weight)
+            + stress_slot_cost * risk_weight
+        )
         charge_bus_total += charge_bus
         discharge_bus_total += discharge_bus
         battery_throughput += abs(delta)
@@ -484,21 +637,33 @@ def optimize_battery_dispatch(
                 "battery_discharge_power_w": round(discharge_bus * 1000 / SLOT_HOURS, 1),
                 "grid_import_power_w": round(imported * 1000 / SLOT_HOURS, 1),
                 "grid_export_power_w": round(exported * 1000 / SLOT_HOURS, 1),
+                "stress_grid_import_power_w": round(stress_imported * 1000 / SLOT_HOURS, 1),
+                "stress_grid_export_power_w": round(stress_exported * 1000 / SLOT_HOURS, 1),
                 "soc_start_pct": round(chosen_bins[index] * state_step_kwh / capacity * 100, 1),
                 "soc_end_pct": round(chosen_bins[index + 1] * state_step_kwh / capacity * 100, 1),
-                "energy_cost_eur": round(
-                    imported * all_in_import_price - exported * export_price,
-                    5,
-                ),
+                "energy_cost_eur": round(central_slot_cost, 5),
+                "stress_energy_cost_eur": round(stress_slot_cost, 5),
+                "risk_adjusted_energy_cost_eur": round(risk_adjusted_slot_cost, 5),
                 "battery_wear_cost_eur": round(slot_wear_cost, 5),
             }
         )
 
     optimized_energy_cost = (
-        optimized_import_kwh * all_in_import_price
-        - optimized_export_kwh * export_price
+        optimized_import_kwh * all_in_import_price - optimized_export_kwh * export_price
+    )
+    optimized_stress_energy_cost = (
+        optimized_stress_import_kwh * all_in_import_price
+        - optimized_stress_export_kwh * export_price
     )
     optimized_total_cost = optimized_energy_cost + total_wear_cost
+    baseline_risk_adjusted_cost = (
+        baseline_cost * (1.0 - risk_weight) + baseline_stress_cost * risk_weight
+    )
+    optimized_risk_adjusted_total_cost = (
+        optimized_energy_cost * (1.0 - risk_weight)
+        + optimized_stress_energy_cost * risk_weight
+        + total_wear_cost
+    )
     hourly: list[dict[str, Any]] = []
     for hour in range(24):
         quarter_hours = slot_results[hour * 4 : hour * 4 + 4]
@@ -516,6 +681,20 @@ def optimize_battery_dispatch(
                     * SLOT_HOURS
                     / 1000.0,
                     3,
+                ),
+                "stress_grid_import_kwh": round(
+                    sum(item["stress_grid_import_power_w"] for item in quarter_hours)
+                    * SLOT_HOURS / 1000.0,
+                    3,
+                ),
+                "stress_grid_export_kwh": round(
+                    sum(item["stress_grid_export_power_w"] for item in quarter_hours)
+                    * SLOT_HOURS / 1000.0,
+                    3,
+                ),
+                "risk_adjusted_energy_cost_eur": round(
+                    sum(item["risk_adjusted_energy_cost_eur"] for item in quarter_hours),
+                    4,
                 ),
                 "battery_charge_power_w": round(
                     sum(item["battery_charge_power_w"] for item in quarter_hours) / 4,
@@ -549,6 +728,17 @@ def optimize_battery_dispatch(
             "pv_forecast": MAX_DISPATCH_PV_FORECAST_AGE_SECONDS,
         },
         "load_forecast_confidence_min_pct": round(min_confidence, 1),
+        "forecast_uncertainty_weight_pct": round(uncertainty_weight, 1),
+        "forecast_stress_model": "empirical_load_p90_and_pv_p10",
+        "forecast_stress_is_probability": False,
+        "load_p90_explicit_slots": load_stress["explicit_slots"],
+        "load_p90_fallback_slots": load_stress["fallback_slots"],
+        "pv_p10_explicit_slots": pv_stress["explicit_slots"],
+        "pv_p10_fallback_slots": pv_stress["fallback_slots"],
+        "stress_fallback_factors": {
+            "load_p90_from_point_forecast": 1.10,
+            "pv_p10_from_point_forecast": 0.85,
+        },
         "battery_soc_start_pct": round(soc, 1),
         "battery_soc_end_pct": round(
             chosen_bins[-1] * state_step_kwh / capacity * 100, 1
@@ -566,6 +756,20 @@ def optimize_battery_dispatch(
         "optimized_energy_cost_eur": round(optimized_energy_cost, 3),
         "optimized_total_cost_eur": round(optimized_total_cost, 3),
         "estimated_savings_eur": round(baseline_cost - optimized_total_cost, 3),
+        "baseline_stress_import_kwh": round(baseline_stress_import_kwh, 3),
+        "baseline_stress_export_kwh": round(baseline_stress_export_kwh, 3),
+        "optimized_stress_import_kwh": round(optimized_stress_import_kwh, 3),
+        "optimized_stress_export_kwh": round(optimized_stress_export_kwh, 3),
+        "baseline_stress_energy_cost_eur": round(baseline_stress_cost, 3),
+        "optimized_stress_energy_cost_eur": round(optimized_stress_energy_cost, 3),
+        "stress_peak_grid_import_kw": round(stress_peak_import_kw, 3),
+        "baseline_risk_adjusted_cost_eur": round(baseline_risk_adjusted_cost, 3),
+        "optimized_risk_adjusted_total_cost_eur": round(
+            optimized_risk_adjusted_total_cost, 3
+        ),
+        "estimated_risk_adjusted_savings_eur": round(
+            baseline_risk_adjusted_cost - optimized_risk_adjusted_total_cost, 3
+        ),
         "peak_grid_import_kw": round(peak_import_kw, 3),
         "hourly_schedule": hourly,
         "price_assumptions": {
@@ -581,7 +785,15 @@ def optimize_battery_dispatch(
                 "tariffs are not yet modelled."
             ),
             "No monthly capacity-charge or tax bracket optimization is included.",
-            "Load forecast P10/P90 are empirical historical ranges, not probability guarantees.",
+            (
+                "P10/P90 are empirical historical ranges, not calibrated probability guarantees; "
+                "the 25% stress weight is a planning preference."
+            ),
+            (
+                "Missing PV P10 and load P90 slots use explicit 85%/110% point-forecast "
+                "fallbacks; fallback counts are reported."
+            ),
+            "Stress forecasts are scenarios, not guaranteed worst-case bounds.",
             "Forecast and battery constraints are planning inputs, not verified actuator limits.",
         ],
     }

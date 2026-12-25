@@ -393,6 +393,7 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
     economics_enabled = bool(options.get("shadow_economics_enabled", False))
     global_enabled = bool(options.get("global_optimizer_enabled", False))
     dispatch_enabled = economics_enabled or (mode == "active" and global_enabled)
+    economic_plan = data.get("shadow_energy_plan") or {}
     forecast_ok = forecast_points > 0 and bool(data.get("pv_forecast_profile_24h"))
     learning_ready = learning_status == "established"
     verification_count = int(data.get("pv_forecast_verified_count") or 0)
@@ -454,6 +455,15 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
                 if not economics_enabled
                 else "Economics option enabled"
             ),
+            "forecast_uncertainty_weight_pct": economic_plan.get("forecast_uncertainty_weight_pct"),
+            "forecast_stress_model": economic_plan.get("forecast_stress_model"),
+            "forecast_stress_is_probability": economic_plan.get("forecast_stress_is_probability"),
+            "load_p90_explicit_slots": economic_plan.get("load_p90_explicit_slots"),
+            "load_p90_fallback_slots": economic_plan.get("load_p90_fallback_slots"),
+            "pv_p10_explicit_slots": economic_plan.get("pv_p10_explicit_slots"),
+            "pv_p10_fallback_slots": economic_plan.get("pv_p10_fallback_slots"),
+            "estimated_risk_adjusted_savings_eur": economic_plan.get("estimated_risk_adjusted_savings_eur"),
+            "stress_peak_grid_import_kw": economic_plan.get("stress_peak_grid_import_kw"),
         },
         "global_optimizer": {
             "enabled": global_enabled,

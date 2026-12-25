@@ -1307,6 +1307,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 {
                     "datetime": item.get("datetime"),
                     "watts": item.get("power_w"),
+                    "p10_w": item.get("p10_w"),
+                    "p90_w": item.get("p90_w"),
                     "confidence_pct": item.get("confidence_pct"),
                 }
                 for item in dispatch_load_forecasts

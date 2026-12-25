@@ -15,6 +15,29 @@ The `HEMS model runtime` diagnostic sensor reports each model's effective state 
 - **Platforms** publish the lean measurement/status sensors, one operating-mode selector and a safe rediscovery button. HEMSControlAdapter is a separate opt-in actuator layer; it creates no additional sensor entities.
 
 
+## v0.8.1 uncertainty-aware economic planning
+
+The 24-hour dispatch keeps the point forecast as the reference result and now
+also builds a conservative stress scenario from household-load P90 and PV P10.
+The DP objective is a weighted blend of the two energy-cost scenarios plus one
+battery-throughput wear term. The default 25% stress weight is an explicit
+risk preference; it must not be interpreted as a confidence probability.
+
+The coordinator re-anchors load quantiles by exact timestamp. It does not
+interpolate missing periods or shift values across gaps. When an empirical
+quantile is absent, the planner uses a visible fallback (110% of point load for
+P90, 85% of point PV for P10) and reports the number of explicit and fallback
+slots. A supplied but invalid/inverted quantile blocks the economic plan.
+
+Point-forecast costs and savings remain available under their existing fields.
+Stress-scenario and weighted risk-adjusted costs, energy and peak imports are
+reported separately. The Global Optimizer retains its independent hard safety
+gates; this change adds no device writer, permission, or automatic-control path.
+
+The stress band is not a guaranteed worst-case envelope. The full joint EV,
+battery, grid-capacity and time-varying Austrian tariff optimization is still
+roadmap work, as is chronological replay against real history.
+
 ## v0.6.4 PV and telemetry safeguards
 
 - The PV power role means PV-generator production only, never total hybrid-inverter AC output. For Fronius GEN24, map SolarNet Power photovoltaics. A recognizable SolarNet Power AC/inverter AC output mapping is rejected at runtime and reported as a measurement-semantics error.

@@ -68,8 +68,11 @@ def test_shadow_dispatch_shifts_pv_surplus_to_evening_load() -> None:
     assert result["battery_charge_energy_kwh"] > 0
     assert result["battery_discharge_energy_kwh"] > 0
     assert result["battery_soc_end_pct"] >= result["battery_soc_start_pct"] - 0.1
-    assert result["optimized_total_cost_eur"] <= result["baseline_energy_cost_eur"]
-    assert result["estimated_savings_eur"] > 0
+    assert (
+        result["optimized_risk_adjusted_total_cost_eur"]
+        <= result["baseline_risk_adjusted_cost_eur"]
+    )
+    assert result["estimated_risk_adjusted_savings_eur"] > 0
     assert "time-varying tariffs" in " ".join(result["model_limitations"])
 
 
@@ -236,3 +239,115 @@ def test_reanchor_does_not_invent_missing_load_slots() -> None:
     # truncate the profile rather than shift a later value into the gap.
     assert len(aligned) == 1
     assert aligned[0]["datetime"] == "2026-12-23T20:15:00+00:00"
+
+
+
+def test_reanchor_preserves_household_quantile_bands() -> None:
+    now = datetime(2026, 12, 23, 20, 14, tzinfo=UTC)
+    start = datetime(2026, 12, 23, 20, 0, tzinfo=UTC)
+    cached = [
+        {
+            "datetime": (start + timedelta(minutes=15 * index)).isoformat(),
+            "power_w": 800.0,
+            "p10_w": 650.0,
+            "p90_w": 1050.0,
+            "confidence_pct": 85.0,
+        }
+        for index in range(120)
+    ]
+    aligned = reanchor_load_dispatch_profile(cached, now=now, slots=96)
+    assert len(aligned) == 96
+    assert aligned[0]["p10_w"] == 650.0
+    assert aligned[0]["p90_w"] == 1050.0
+
+
+def test_dispatch_uses_explicit_pv_p10_and_load_p90_in_risk_scenario() -> None:
+    loads, pv = _profiles()
+    for item in loads:
+        item["p10_w"] = max(0.0, item["watts"] - 100.0)
+        item["p90_w"] = item["watts"] + 250.0
+    for item in pv:
+        item["p10"] = max(0.0, item["watts"] - 500.0)
+        item["p90"] = item["watts"] + 500.0
+    result = _optimize(loads, pv)
+    assert result["status"] == "ready"
+    assert result["forecast_uncertainty_weight_pct"] == 25.0
+    assert result["forecast_stress_is_probability"] is False
+    assert result["load_p90_explicit_slots"] == 96
+    assert result["load_p90_fallback_slots"] == 0
+    assert result["pv_p10_explicit_slots"] == 96
+    assert result["pv_p10_fallback_slots"] == 0
+    assert result["optimized_stress_import_kwh"] > result["optimized_import_kwh"]
+    assert result["optimized_stress_energy_cost_eur"] > result["optimized_energy_cost_eur"]
+    assert result["estimated_risk_adjusted_savings_eur"] is not None
+    assert len(result["hourly_schedule"]) == 24
+    assert "stress_grid_import_kwh" in result["hourly_schedule"][0]
+
+
+def test_dispatch_reports_explicit_fallbacks_when_quantiles_are_missing() -> None:
+    loads, pv = _profiles()
+    result = _optimize(loads, pv)
+    assert result["status"] == "ready"
+    assert result["load_p90_explicit_slots"] == 0
+    assert result["load_p90_fallback_slots"] == 96
+    assert result["pv_p10_explicit_slots"] == 0
+    assert result["pv_p10_fallback_slots"] == 96
+    assert result["stress_fallback_factors"] == {
+        "load_p90_from_point_forecast": 1.10,
+        "pv_p10_from_point_forecast": 0.85,
+    }
+
+
+def test_dispatch_rejects_inverted_or_non_numeric_forecast_quantiles() -> None:
+    loads, pv = _profiles()
+    loads[10]["p90_w"] = loads[10]["watts"] - 1
+    assert _optimize(loads, pv)["status"] == "invalid_load_forecast_band"
+
+
+def test_dispatch_rejects_invalid_forecast_uncertainty_weight() -> None:
+    loads, pv = _profiles()
+    base = {
+        "battery_soc_pct": 50,
+        "battery_soc_age_seconds": 60,
+        "load_data_age_seconds": 300,
+        "pv_forecast_age_seconds": 300,
+        "battery_capacity_kwh": 4,
+        "max_charge_kw": 4,
+        "max_discharge_kw": 4,
+        "reserve_soc_pct": 20,
+        "round_trip_efficiency_pct": 90,
+        "import_price_eur_kwh": 0.30,
+        "export_price_eur_kwh": 0.08,
+    }
+    for weight in (True, -1, 100.1, float("nan")):
+        result = optimize_battery_dispatch(
+            loads, pv, **base, uncertainty_weight_pct=weight
+        )
+        assert result["status"] == "invalid_uncertainty_weight"
+
+
+def test_dispatch_accepts_zero_and_full_uncertainty_weights() -> None:
+    loads, pv = _profiles()
+    base = {
+        "battery_soc_pct": 50,
+        "battery_soc_age_seconds": 60,
+        "load_data_age_seconds": 300,
+        "pv_forecast_age_seconds": 300,
+        "battery_capacity_kwh": 4,
+        "max_charge_kw": 4,
+        "max_discharge_kw": 4,
+        "reserve_soc_pct": 20,
+        "round_trip_efficiency_pct": 90,
+        "import_price_eur_kwh": 0.30,
+        "export_price_eur_kwh": 0.08,
+    }
+    central = optimize_battery_dispatch(
+        loads, pv, **base, uncertainty_weight_pct=0.0
+    )
+    stress = optimize_battery_dispatch(
+        loads, pv, **base, uncertainty_weight_pct=100.0
+    )
+    assert central["status"] == "ready"
+    assert stress["status"] == "ready"
+    assert central["forecast_uncertainty_weight_pct"] == 0.0
+    assert stress["forecast_uncertainty_weight_pct"] == 100.0
