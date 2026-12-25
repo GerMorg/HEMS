@@ -119,8 +119,10 @@ HEMS never changes that switch, because Fronius does not automatically revert
 it on a Home Assistant outage. HEMS does not write Battery minimum reserve,
 backup reserve, or inverter AC power limit.
 
-The Global optimizer's target is a **soft SoC target**, not a new native
-Fronius reserve. While an EV is connected, battery protection is entered below
+The Global optimizer uses the existing **Battery protection target**
+(`battery_protect_soc_pct`) as its single configurable soft SoC target; there
+is no second global-optimizer target setting. It is not a new native Fronius
+reserve. While an EV is connected, battery protection is entered below
 target −1 percentage point and retained until SoC rises above target +1 point.
 The native minimum and backup reserves remain authoritative. The 24-hour
 economic DP schedule improves the decision when tariff data are configured,
