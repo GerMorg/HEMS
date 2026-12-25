@@ -37,7 +37,7 @@ def _recommend(**overrides):
         "pv_forecast_age_seconds": 300,
         "pv_profile": pv,
         "load_profile": load,
-        "projected_quarter_net_import_kw": 2.0,
+        "projected_quarter_import_kw": 2.0,
         "quarter_import_status": "ready",
         "grid_limit_kw": 10.0,
         "safety_margin_pct": 10.0,
@@ -96,7 +96,7 @@ def test_low_battery_protection_is_held_until_soc_clears_hysteresis():
     result = _recommend(
         battery_soc_pct=55.5,
         previous_action="protect_battery",
-        projected_quarter_net_import_kw=2.0,
+        projected_quarter_import_kw=2.0,
     )
     assert result["action"] == "protect_battery"
 
@@ -105,20 +105,20 @@ def test_battery_protection_releases_above_hysteresis_band():
     result = _recommend(
         battery_soc_pct=56.1,
         previous_action="protect_battery",
-        projected_quarter_net_import_kw=2.0,
+        projected_quarter_import_kw=2.0,
     )
     assert result["action"] == "native_self_consumption"
 
 
 def test_manual_ev_priority_wins_over_global_dispatch():
-    result = _recommend(ev_priority=True, projected_quarter_net_import_kw=12.0)
+    result = _recommend(ev_priority=True, projected_quarter_import_kw=12.0)
     assert result["action"] == "native_ev_priority"
 
 
 def test_grid_peak_can_force_discharge_only_above_target_soc():
     result = _recommend(
         battery_soc_pct=75.0,
-        projected_quarter_net_import_kw=9.8,
+        projected_quarter_import_kw=9.8,
         battery_power_w=0.0,
     )
     assert result["action"] == "force_discharge"
@@ -128,7 +128,7 @@ def test_grid_peak_can_force_discharge_only_above_target_soc():
 def test_no_forced_discharge_below_target_soc():
     result = _recommend(
         battery_soc_pct=53.0,
-        projected_quarter_net_import_kw=9.8,
+        projected_quarter_import_kw=9.8,
         battery_power_w=0.0,
     )
     assert result["action"] == "protect_battery"
@@ -137,7 +137,7 @@ def test_no_forced_discharge_below_target_soc():
 def test_stale_battery_power_blocks_forced_peak_discharge():
     result = _recommend(
         battery_soc_pct=75.0,
-        projected_quarter_net_import_kw=9.8,
+        projected_quarter_import_kw=9.8,
         battery_power_age_seconds=61,
     )
     assert result["action"] == "native_self_consumption"
