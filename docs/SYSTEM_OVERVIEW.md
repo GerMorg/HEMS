@@ -105,7 +105,7 @@ Die Runtime-Diagnose ist unter **HEMS model runtime** zusammengefasst. Sie unter
 | PV-Verifikation | Automatisch | Gemessene PV-Leistung und zeitlich zuordenbare Prognosen |
 | Haushaltslastlernen | Automatisch | Gültige, zeitgestempelte Lastprofile; Konfidenz wächst mit der Historie |
 | Kalenderfeatures | Automatisch | HA-Zeitzone, Bundesland; optional HA-Kalender |
-| Mobilitätslernen | Bei GO-E-Verbindungs- oder Kilometerstandsquelle | Echte Verbindungsübergänge und neue, plausible Kilometerstände |
+| Mobilitätslernen | GO-E-Verbindungsentität; Kilometerstand optional für Distanzen | Echte Verbindungsübergänge; neue, plausible Kilometerstände für abgeschlossene Strecken |
 | Netzspitzenabschätzung | Automatisch | Ausreichend lückenlose 15-Minuten-Netzmessungen |
 | Economic Dispatch | Shadow-Economics oder Active + Global Optimizer | Frischer Batterie-SoC, Last- und PV-Prognose mit ausreichender Lastkonfidenz |
 | Global Optimizer | Explizit aktiviert, nur Active darf schreiben | Frische Telemetrie, vollständige Fronius-Zuordnung, Watchdog, Baselines und Readback |
