@@ -2945,3 +2945,21 @@ def test_dispatch_load_freshness_uses_total_household_load_when_ev_is_subtracted
     assert _latest_total_load_sample_age_seconds(
         samples, now=now, house_load_includes_ev=False
     ) == 600
+
+
+def test_system_overview_version_matches_integration_release() -> None:
+    """Keep the operator-facing architecture document aligned with the package."""
+    overview = (Path(__file__).parents[1] / "docs" / "SYSTEM_OVERVIEW.md").read_text()
+    assert f"**Version:** {VERSION}" in overview
+    for model in (
+        "pv_forecast",
+        "pv_forecast_verification",
+        "household_load_learning",
+        "calendar_features",
+        "mobility_learning",
+        "grid_peak_estimator",
+        "economic_dispatch",
+        "global_optimizer",
+        "ev_charge_planner",
+    ):
+        assert model in overview or model.replace("_", " ") in overview.lower()
