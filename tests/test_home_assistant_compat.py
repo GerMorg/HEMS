@@ -74,6 +74,8 @@ def test_model_runtime_status_exposes_activation_and_dependency_gates() -> None:
         data={
             "mode": "active",
             "pv_forecast_status": "ready",
+            "pv_forecast_points": 96,
+            "pv_forecast_profile_24h": [{"watts": 1000}],
             "pv_forecast_source": "GeoSphere",
             "pv_forecast_verified_count": 8,
             "pv_forecast_verification_metrics": [{"source": "GeoSphere"}],
