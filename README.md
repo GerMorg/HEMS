@@ -91,10 +91,11 @@ The coordinated control follows four priorities:
    battery as a buffer for short cloud gaps. HEMS caps battery discharge to
    the measured household base load plus a 25% margin, so normal household
    demand can still be supplied from the Reserva while extra EV charging is
-   covered by the grid and the go-e can pause ECO. The base-load measurement
-   excludes the wallbox only when **Subtract wallbox power from household
-   base load** is correctly configured. Missing or invalid base-load data fail
-   closed to 0 kW discharge. When conservative PV P10 minus household-load P90
+   covered by the grid and the go-e can pause ECO. The live controller subtracts fresh GO-E charging power directly from the
+   current total house load when the EV is connected. The
+   **Subtract wallbox power from household base load** option still controls
+   long-term learning only. If GO-E power is missing or stale, the live battery
+   discharge cap fails closed to 0 kW. When conservative PV P10 minus household-load P90
    indicates surplus over the next two hours and no EV shortfall is planned,
    HEMS can force a **PV-only** battery charge. The charger then receives only
    the surplus left after the Reserva has first access to PV.
