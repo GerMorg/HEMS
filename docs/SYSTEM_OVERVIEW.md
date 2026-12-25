@@ -1,9 +1,19 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.2  
+**Version:** 0.9.3  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.9.3 – Verlässlicher Modellstatus
+
+Die Diagnose `models_ready` wird aus expliziten Bereitschaftsbedingungen pro
+Modell berechnet. Ein vorhandener Kilometerstand allein aktiviert das
+Mobilitätslernen nicht: Für Abfahrtsgrenzen ist die GO-E-Verbindungsentität
+erforderlich. Die Diagnose zeigt Verbindungs- und Kilometerstandszuordnung
+getrennt an; fehlende Verbindungsdaten werden als eigener Blockierungsgrund
+ausgewiesen. Ein tatsächlich gelerntes Mobilitätsmodell (`learned`) zählt als
+bereit. Die Änderung betrifft ausschließlich Diagnose und Statusanzeige.
 
 ## 0.9.2 – Ereignisbasierte Mobilitätshistorie
 
