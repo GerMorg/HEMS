@@ -344,7 +344,10 @@ def recommend_global_dispatch(
             forecast_timestamp = pv_low[0][0]
             if schedule_timestamp is None:
                 optimizer_schedule_status = "invalid_schedule_timestamp"
-            elif abs(schedule_timestamp - forecast_timestamp) > FORECAST_ALIGNMENT_TOLERANCE_SECONDS:
+            elif (
+                abs(schedule_timestamp - forecast_timestamp)
+                > FORECAST_ALIGNMENT_TOLERANCE_SECONDS
+            ):
                 optimizer_schedule_status = "timestamp_mismatch"
             else:
                 scheduled_charge_w = _finite(first_hour.get("battery_charge_power_w"))
