@@ -2,7 +2,8 @@
 
 ## What changed
 
-When an EV is connected and the Reserva is below its configurable soft target,
+When an EV is connected and the Reserva is below the existing shared
+`battery_protect_soc_pct` soft target,
 HEMS no longer blocks all battery discharge by default. It now caps battery
 discharge to the measured household base load plus a 25% headroom margin. This
 lets the battery continue supplying ordinary household consumption while
