@@ -478,6 +478,9 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
             ),
             "action": fronius_control.get("action"),
             "reason": fronius_control.get("reason"),
+            "forecast_alignment_status": fronius_control.get(
+                "forecast_alignment_status"
+            ),
         },
         "ev_charge_planner": {
             "enabled": True,

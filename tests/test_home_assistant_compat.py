@@ -102,6 +102,7 @@ def test_model_runtime_status_exposes_activation_and_dependency_gates() -> None:
                     "status": "active",
                     "action": "protect_battery",
                     "reason": "Low Reserva SoC.",
+                    "forecast_alignment_status": "unavailable_or_misaligned",
                 },
             },
         },
@@ -121,6 +122,10 @@ def test_model_runtime_status_exposes_activation_and_dependency_gates() -> None:
     assert models["economic_dispatch"]["enabled"] is True
     assert models["economic_dispatch"]["status"] == "ready"
     assert models["global_optimizer"]["status"] == "active"
+    assert (
+        models["global_optimizer"]["forecast_alignment_status"]
+        == "unavailable_or_misaligned"
+    )
     assert models["ev_charge_planner"]["uses_vehicle_soc_for_live_control"] is False
 
 

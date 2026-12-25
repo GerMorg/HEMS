@@ -10,7 +10,7 @@ EV_SOC_PLANNING_MAX_AGE_SECONDS = 24 * 60 * 60
 # ID.4 cloud telemetry is event-driven and may be delayed for hours. Keep the
 # last valid snapshot for planning, while bounding how long it may be reused.
 NAME = "Home Energy Manager"
-VERSION = "0.8.1"
+VERSION = "0.8.2"
 PLATFORMS = (
     Platform.SENSOR,
     Platform.SELECT,

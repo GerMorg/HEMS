@@ -1,5 +1,7 @@
 """Tests for coordinated battery/EV dispatch decisions."""
 
+from datetime import datetime, timedelta
+
 from custom_components.home_energy_manager.hem_core.global_optimizer import (
     fronius_limit_percentage,
     recommend_global_dispatch,
@@ -174,3 +176,71 @@ def test_missing_forecast_still_protects_connected_ev_battery():
     result = _recommend(pv_profile=pv[:4], load_profile=load)
     assert result["action"] == "protect_battery"
     assert result["protected_house_load_kw"] == 0.0
+
+
+
+def test_misaligned_pv_and_load_forecasts_block_forced_pv_charge() -> None:
+    pv, load = _profiles(surplus=True)
+    for point in pv[:8]:
+        point["datetime"] = (
+            datetime.fromisoformat(point["datetime"]) + timedelta(minutes=15)
+        ).isoformat()
+
+    result = _recommend(pv_profile=pv, load_profile=load)
+
+    assert result["action"] == "protect_battery"
+    assert result["solar_surplus_next_2h_kwh"] == 0.0
+    assert result["forecast_alignment_status"] == "unavailable_or_misaligned"
+
+
+def test_misaligned_forecasts_are_unavailable_when_battery_protection_is_inactive() -> None:
+    pv, load = _profiles(surplus=True)
+    for point in pv[:8]:
+        point["datetime"] = (
+            datetime.fromisoformat(point["datetime"]) + timedelta(minutes=15)
+        ).isoformat()
+
+    result = _recommend(
+        pv_profile=pv,
+        load_profile=load,
+        battery_soc_pct=70.0,
+    )
+
+    assert result["status"] == "forecast_unavailable"
+    assert result["action"] == "none"
+    assert result["forecast_alignment_status"] == "unavailable_or_misaligned"
+
+
+def test_forecast_with_internal_quarter_hour_gap_blocks_forced_pv_charge() -> None:
+    pv, load = _profiles(surplus=True)
+    pv[3]["datetime"] = (
+        datetime.fromisoformat(pv[3]["datetime"]) + timedelta(minutes=15)
+    ).isoformat()
+
+    result = _recommend(pv_profile=pv, load_profile=load)
+
+    assert result["action"] == "protect_battery"
+    assert result["solar_surplus_next_2h_kwh"] == 0.0
+    assert result["forecast_alignment_status"] == "unavailable_or_misaligned"
+
+
+def test_inverted_conservative_bands_block_forced_pv_charge() -> None:
+    pv, load = _profiles(surplus=True)
+    pv[0]["p10"] = pv[0]["watts"] + 1
+
+    result = _recommend(pv_profile=pv, load_profile=load)
+
+    assert result["action"] == "protect_battery"
+    assert result["solar_surplus_next_2h_kwh"] == 0.0
+    assert result["forecast_alignment_status"] == "unavailable_or_misaligned"
+
+
+def test_naive_forecast_timestamps_are_rejected() -> None:
+    pv, load = _profiles(surplus=True)
+    pv[0]["datetime"] = "2026-12-25T00:00:00"
+
+    result = _recommend(pv_profile=pv, load_profile=load)
+
+    assert result["action"] == "protect_battery"
+    assert result["solar_surplus_next_2h_kwh"] == 0.0
+    assert result["forecast_alignment_status"] == "unavailable_or_misaligned"

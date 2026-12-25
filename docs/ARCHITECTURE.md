@@ -15,6 +15,22 @@ The `HEMS model runtime` diagnostic sensor reports each model's effective state 
 - **Platforms** publish the lean measurement/status sensors, one operating-mode selector and a safe rediscovery button. HEMSControlAdapter is a separate opt-in actuator layer; it creates no additional sensor entities.
 
 
+## v0.8.2 aligned forecast safety for global dispatch
+
+The two-hour battery-protection/PV-priority decision now validates both
+conservative forecast bands as timestamped quarter-hour series. Each series
+must contain eight consecutive, timezone-aware slots. PV P10 and household
+load P90 must align slot-by-slot within 60 seconds, and an explicitly supplied
+band must remain on the conservative side of its point forecast.
+
+If either profile is missing, malformed, naive, internally discontinuous or
+misaligned, the optimizer does not calculate a PV surplus by positional zip.
+Battery protection remains available, but forced PV-only charging is blocked.
+The decision reports `forecast_alignment_status` for observability. This
+validation does not weaken the independent measured grid-peak path, urgent
+manual EV priority, telemetry freshness, Fronius interlocks or actuator
+baseline/readback checks.
+
 ## v0.8.1 uncertainty-aware economic planning
 
 The 24-hour dispatch keeps the point forecast as the reference result and now
