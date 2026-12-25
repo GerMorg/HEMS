@@ -104,9 +104,8 @@ def recommend_global_dispatch(
     projected = _finite(projected_quarter_net_import_kw)
 
     required = (
-        soc, soc_age, battery_w, battery_age, load_age, pv_age,
-        grid_limit, margin, capacity, charge_limit, discharge_limit,
-        reserve, target,
+        soc, soc_age, load_age, pv_age, grid_limit, margin, capacity,
+        charge_limit, discharge_limit, reserve, target,
     )
     if any(value is None for value in required):
         return {
@@ -116,7 +115,6 @@ def recommend_global_dispatch(
         }
     if (
         soc < 0 or soc > 100 or soc_age > MAX_SOC_AGE_SECONDS
-        or battery_age > MAX_BATTERY_POWER_AGE_SECONDS
         or load_age > MAX_LOAD_AGE_SECONDS or pv_age > MAX_PV_AGE_SECONDS
         or not 1 <= grid_limit <= 100 or not 0 <= margin <= 50
         or not 0.1 <= capacity <= 100
@@ -145,7 +143,12 @@ def recommend_global_dispatch(
         }
 
     # Positive battery_power_w means charging, negative means discharging.
-    battery_power_kw = battery_w / 1000.0
+    battery_power_fresh = (
+        battery_w is not None
+        and battery_age is not None
+        and 0 <= battery_age <= MAX_BATTERY_POWER_AGE_SECONDS
+    )
+    battery_power_kw = battery_w / 1000.0 if battery_power_fresh else 0.0
     safe_grid_kw = grid_limit * (1.0 - margin / 100.0)
     base_grid_without_battery_kw = projected - battery_power_kw
     ev_shortfall = _finite(ev_charge_shortfall_wh)
@@ -166,6 +169,7 @@ def recommend_global_dispatch(
     required_discharge_kw = base_grid_without_battery_kw - safe_grid_kw
     if (
         quarter_import_status == "ready"
+        and battery_power_fresh
         and required_discharge_kw > 0.25
         and soc > max(reserve, target + 2.0)
     ):
