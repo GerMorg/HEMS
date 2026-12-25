@@ -141,6 +141,54 @@ def test_model_runtime_status_exposes_activation_and_dependency_gates() -> None:
     assert models["ev_charge_planner"]["uses_vehicle_soc_for_live_control"] is False
 
 
+def test_model_runtime_counts_learned_mobility_only_with_goe_connection_entity() -> None:
+    coordinator = SimpleNamespace(
+        data={
+            "mode": "shadow",
+            "mobility_learning": {
+                "status": "learned",
+                "completed_trip_support": 4,
+                "minimum_support": 3,
+                "reason": None,
+            },
+            "control_status": {},
+        },
+        options={
+            "mode": "shadow",
+            "ev_connected_entity": "binary_sensor.goe_car_connected",
+            "ev_odometer_entity": "sensor.id4_odometer",
+        },
+    )
+    status = _model_runtime_status(coordinator)
+    mobility = status["models"]["mobility_learning"]
+    assert mobility["enabled"] is True
+    assert mobility["ready"] is True
+    assert mobility["status"] == "learned"
+    assert mobility["connection_entity_configured"] is True
+    assert mobility["odometer_entity_configured"] is True
+    assert status["models_ready"] >= 1
+
+
+def test_odometer_without_goe_connection_does_not_enable_mobility_learning() -> None:
+    coordinator = SimpleNamespace(
+        data={
+            "mode": "monitor",
+            "mobility_learning": {"status": "learned", "completed_trip_support": 5},
+            "control_status": {},
+        },
+        options={
+            "mode": "monitor",
+            "ev_odometer_entity": "sensor.id4_odometer",
+        },
+    )
+    mobility = _model_runtime_status(coordinator)["models"]["mobility_learning"]
+    assert mobility["enabled"] is False
+    assert mobility["ready"] is False
+    assert mobility["status"] == "connection_entity_not_configured"
+    assert mobility["odometer_entity_configured"] is True
+    assert "GO-E vehicle-connection" in mobility["reason"]
+
+
 def test_model_runtime_status_marks_optional_models_disabled_in_monitor() -> None:
     coordinator = SimpleNamespace(
         data={"mode": "monitor", "control_status": {}},
