@@ -77,6 +77,7 @@ def _forecast_band(
     lower_key: str,
     fallback_key: str,
     fallback_factor: float,
+    min_confidence_pct: float | None = None,
 ) -> list[float] | None:
     """Read a conservative forecast band without inventing missing intervals."""
     if not isinstance(profile, list) or len(profile) < FORECAST_LOOKAHEAD_SLOTS:
@@ -85,6 +86,14 @@ def _forecast_band(
     for item in profile[:FORECAST_LOOKAHEAD_SLOTS]:
         if not isinstance(item, dict):
             return None
+        if min_confidence_pct is not None:
+            confidence = _finite(item.get("confidence_pct"))
+            if (
+                confidence is None
+                or confidence < min_confidence_pct
+                or confidence > 100
+            ):
+                return None
         raw = item.get(lower_key)
         value = _finite(raw)
         if value is None:
@@ -184,7 +193,11 @@ def recommend_global_dispatch(
         pv_profile, lower_key="p10", fallback_key="watts", fallback_factor=0.85
     )
     load_high = _forecast_band(
-        load_profile, lower_key="p90_w", fallback_key="watts", fallback_factor=1.10
+        load_profile,
+        lower_key="p90_w",
+        fallback_key="watts",
+        fallback_factor=1.10,
+        min_confidence_pct=40.0,
     )
     # Positive battery_power_w means charging, negative means discharging.
     battery_power_fresh = (
