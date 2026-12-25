@@ -99,11 +99,17 @@ The coordinated control follows four priorities:
 **Fronius entity mapping for global dispatch:** in addition to the existing
 Battery discharge power limit and its enable switch, map Battery charge power
 limit, its enable switch, and Battery grid charging. All five entities must
-belong to the same Fronius inverter. The charge/discharge values use Fronius'
-signed percentage semantics: a negative discharge limit forces charging; a
-negative charge limit forces discharging. HEMS sets the opposite limit to
-100% so the pair remains valid. PV-only forced charging is permitted only
-when the mapped Battery grid charging switch is positively confirmed OFF.
+belong to the same Fronius inverter. HEMS automatically reads the native
+**Battery power limit reference** (Modbus WChaMax) sensor from that same
+inverter; enable this diagnostic sensor in the Fronius integration. It is the
+percentage base for both signed power-limit entities. HEMS converts the
+configured AC charge/discharge caps to that native percentage instead of
+assuming the inverter's nominal 10 kW output is the battery reference. The
+charge/discharge values use Fronius' signed semantics: a negative discharge
+limit forces charging; a negative charge limit forces discharging. The
+opposite-direction limit is set to the configured permitted maximum, not
+unconditionally to 100%. PV-only forced charging is permitted only when the
+mapped Battery grid charging switch is freshly confirmed OFF.
 HEMS never changes that switch, because Fronius does not automatically revert
 it on a Home Assistant outage. HEMS does not write Battery minimum reserve,
 backup reserve, or inverter AC power limit.
