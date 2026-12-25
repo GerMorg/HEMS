@@ -7,6 +7,8 @@ from custom_components.home_energy_manager.history import EnergyHistory
 def _history() -> EnergyHistory:
     history = object.__new__(EnergyHistory)
     history.samples = []
+    history.mobility_samples = []
+    history._mobility_dirty = False
     history.intervals = []
     history.pv_forecasts = []
     history.load_profiles = []
@@ -21,6 +23,85 @@ def _history() -> EnergyHistory:
     history._last_save = None
     history._last_profile_save = None
     return history
+
+
+def test_mobility_event_stream_records_only_changed_evidence() -> None:
+    history = _history()
+    start = datetime.now(UTC)
+    assert history.add_mobility_sample(
+        start,
+        ev_connected=True,
+        ev_odometer_km=10_000,
+        ev_odometer_updated_at=(start - timedelta(minutes=5)).isoformat(),
+    )
+    assert not history.add_mobility_sample(
+        start + timedelta(seconds=15),
+        ev_connected=True,
+        ev_odometer_km=10_000,
+        ev_odometer_updated_at=(start - timedelta(minutes=5)).isoformat(),
+    )
+    assert history.add_mobility_sample(
+        start + timedelta(seconds=30),
+        ev_connected=False,
+        ev_odometer_km=10_000,
+        ev_odometer_updated_at=(start - timedelta(minutes=5)).isoformat(),
+    )
+    assert history.add_mobility_sample(
+        start + timedelta(seconds=45),
+        ev_connected=False,
+        ev_odometer_km=10_018,
+        ev_odometer_updated_at=(start + timedelta(seconds=45)).isoformat(),
+    )
+    assert len(history.mobility_samples) == 3
+    assert history.samples == []
+    assert history._mobility_dirty is True
+
+
+def test_legacy_mobility_samples_migrate_to_dedicated_persistent_store(monkeypatch) -> None:
+    from custom_components.home_energy_manager import history as history_module
+
+    persisted: dict[str, dict] = {}
+    legacy = {
+        "timestamp": datetime.now(UTC).isoformat(),
+        "ev_connected": False,
+        "ev_odometer_km": 10_018.0,
+        "ev_odometer_updated_at": datetime.now(UTC).isoformat(),
+    }
+
+    class FakeStore:
+        def __init__(self, hass, version, key, **kwargs):
+            self.key = key
+
+        async def async_load(self):
+            return persisted.get(self.key)
+
+        async def async_save(self, data):
+            persisted[self.key] = dict(data)
+
+        async def async_remove(self):
+            persisted.pop(self.key, None)
+
+    monkeypatch.setattr(history_module, "Store", FakeStore)
+
+    async def exercise() -> None:
+        persisted["home_energy_manager_mobility-migration_history"] = {
+            "samples": [legacy]
+        }
+        history = EnergyHistory(object(), "mobility-migration")
+        await history.async_load()
+        assert history.mobility_samples == [legacy]
+        assert history._mobility_dirty is True
+        await history.async_save_mobility()
+        assert persisted["home_energy_manager_mobility-migration_mobility"] == {
+            "samples": [legacy]
+        }
+
+        restored = EnergyHistory(object(), "mobility-migration")
+        await restored.async_load()
+        assert restored.mobility_samples == [legacy]
+        assert restored._mobility_dirty is False
+
+    asyncio.run(exercise())
 
 
 def test_raw_samples_are_aggregated_to_valid_quarter_hour_profiles() -> None:
