@@ -686,11 +686,12 @@ class EnergyHistory:
             for forecast in self.pv_forecasts
             if _timestamp_in_range(forecast.get("issued_at"), raw_cutoff_ts)
         ][-5000:]
+        mobility_samples = getattr(self, "mobility_samples", [])
         retained_mobility = [
-            sample for sample in self.mobility_samples
+            sample for sample in mobility_samples
             if _timestamp_in_range(sample.get("timestamp"), raw_cutoff_ts)
         ][-20_000:]
-        if len(retained_mobility) != len(self.mobility_samples):
+        if len(retained_mobility) != len(mobility_samples):
             self._mobility_dirty = True
         self.mobility_samples = retained_mobility
 
