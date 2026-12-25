@@ -249,13 +249,19 @@ def test_naive_forecast_timestamps_are_rejected() -> None:
 
 
 
+
+def _quarter_hour_schedule(pv: list[dict], charge_w: float) -> list[dict]:
+    return [
+        {"datetime": point["datetime"], "battery_charge_power_w": charge_w}
+        for point in pv
+    ]
+
+
 def test_explicit_zero_dispatch_charge_is_respected_over_pv_surplus() -> None:
     pv, load = _profiles(surplus=True)
     dispatch_plan = {
         "status": "ready",
-        "quarter_hour_schedule": [
-            {"datetime": pv[0]["datetime"], "battery_charge_power_w": 0.0}
-        ],
+        "quarter_hour_schedule": _quarter_hour_schedule(pv, 0.0),
     }
     result = _recommend(
         pv_profile=pv, load_profile=load, dispatch_plan=dispatch_plan
@@ -270,9 +276,7 @@ def test_positive_dispatch_charge_caps_pv_priority_power() -> None:
     pv, load = _profiles(surplus=True)
     dispatch_plan = {
         "status": "ready",
-        "quarter_hour_schedule": [
-            {"datetime": pv[0]["datetime"], "battery_charge_power_w": 400.0}
-        ],
+        "quarter_hour_schedule": _quarter_hour_schedule(pv, 400.0),
     }
     result = _recommend(
         pv_profile=pv, load_profile=load, dispatch_plan=dispatch_plan
@@ -289,12 +293,13 @@ def test_dispatch_schedule_from_another_quarter_hour_is_not_applied() -> None:
         "status": "ready",
         "quarter_hour_schedule": [
             {
+                **_quarter_hour_schedule(pv, 400.0)[0],
                 "datetime": (
                     datetime.fromisoformat(pv[0]["datetime"])
                     + timedelta(minutes=15)
                 ).isoformat(),
-                "battery_charge_power_w": 400.0,
-            }
+            },
+            *_quarter_hour_schedule(pv, 400.0)[1:],
         ],
     }
     result = _recommend(
@@ -310,9 +315,7 @@ def test_dispatch_schedule_with_invalid_charge_power_is_not_applied() -> None:
     pv, load = _profiles(surplus=True)
     dispatch_plan = {
         "status": "ready",
-        "quarter_hour_schedule": [
-            {"datetime": pv[0]["datetime"], "battery_charge_power_w": -100.0}
-        ],
+        "quarter_hour_schedule": _quarter_hour_schedule(pv, -100.0),
     }
     result = _recommend(
         pv_profile=pv, load_profile=load, dispatch_plan=dispatch_plan

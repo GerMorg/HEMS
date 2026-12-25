@@ -336,7 +336,7 @@ def recommend_global_dispatch(
         quarter_hour = dispatch_plan.get("quarter_hour_schedule")
         if (
             not isinstance(quarter_hour, list)
-            or not quarter_hour
+            or len(quarter_hour) != 96
             or not isinstance(quarter_hour[0], dict)
         ):
             optimizer_schedule_status = "schedule_unavailable"
