@@ -10,7 +10,7 @@ EV_SOC_PLANNING_MAX_AGE_SECONDS = 24 * 60 * 60
 # ID.4 cloud telemetry is event-driven and may be delayed for hours. Keep the
 # last valid snapshot for planning, while bounding how long it may be reused.
 NAME = "Home Energy Manager"
-VERSION = "0.6.15"
+VERSION = "0.7.0"
 PLATFORMS = (
     Platform.SENSOR,
     Platform.SELECT,
@@ -65,6 +65,8 @@ CONF_BATTERY_MAX_DISCHARGE = "battery_max_discharge_kw"
 CONF_BATTERY_RESERVE_SOC = "battery_reserve_soc_pct"
 CONF_BATTERY_ROUND_TRIP_EFFICIENCY = "battery_round_trip_efficiency_pct"
 CONF_BATTERY_WEAR_COST = "battery_wear_cost_eur_kwh"
+CONF_GLOBAL_OPTIMIZER_ENABLED = "global_optimizer_enabled"
+CONF_GLOBAL_OPTIMIZER_TARGET_SOC = "global_optimizer_target_soc_pct"
 
 # Optional, explicitly enabled actuator mappings. These map existing native
 # Fronius/go-e entities; HEMS does not implement a second device protocol.
@@ -82,6 +84,9 @@ CONF_GOE_STOP_TIME_ENTITY = "goe_stop_time_entity"
 CONF_GOE_CURRENT_LIMIT_ENTITY = "goe_current_limit_entity"
 CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY = "fronius_discharge_limit_entity"
 CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY = "fronius_discharge_limit_switch_entity"
+CONF_FRONIUS_CHARGE_LIMIT_ENTITY = "fronius_charge_limit_entity"
+CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY = "fronius_charge_limit_switch_entity"
+CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY = "fronius_grid_charging_switch_entity"
 CONF_EV_CONSUMPTION_KWH_PER_100KM = "ev_consumption_kwh_per_100km"
 CONF_EV_TARGET_SOC_BUFFER_PCT = "ev_target_soc_buffer_pct"
 CONF_EV_MAX_CHARGING_CURRENT_A = "ev_max_charging_current_a"
@@ -104,6 +109,9 @@ CONTROL_ENTITY_KEYS = (
     CONF_GOE_CURRENT_LIMIT_ENTITY,
     CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY,
     CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY,
+    CONF_FRONIUS_CHARGE_LIMIT_ENTITY,
+    CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY,
+    CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY,
 )
 
 SERVICE_PLAN_TRIP = "plan_trip"
@@ -214,6 +222,8 @@ DEFAULTS = {
     # Economic planning is opt-in. Prices and battery limits must be confirmed
     # for the actual tariff and installed battery before the schedule is useful.
     CONF_SHADOW_ECONOMICS_ENABLED: False,
+    CONF_GLOBAL_OPTIMIZER_ENABLED: False,
+    CONF_GLOBAL_OPTIMIZER_TARGET_SOC: 55.0,
     CONF_IMPORT_ENERGY_PRICE: 0.0,
     CONF_EXPORT_COMPENSATION: 0.0,
     CONF_VARIABLE_GRID_FEE: 0.0,
@@ -226,6 +236,9 @@ DEFAULTS = {
     # The usable ID.4 battery capacity is deliberately unset until the exact variant is confirmed.
     CONF_EV_ODOMETER_ENTITY: None,
     CONF_EV_PLANNING_SOC_ENTITY: None,
+    CONF_FRONIUS_CHARGE_LIMIT_ENTITY: None,
+    CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY: None,
+    CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY: None,
     CONF_EV_BATTERY_CAPACITY_KWH: 0.0,
     CONF_GOE_PHASE_MODE_ENTITY: None,
     CONF_EV_CONSUMPTION_KWH_PER_100KM: 20.0,
