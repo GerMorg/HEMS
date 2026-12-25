@@ -566,6 +566,12 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                     .get("fronius", {})
                     .get("reason")
                 ),
+                "global_optimizer_action": (
+                    (data.get("control_status") or {}).get("fronius", {}).get("action")
+                ),
+                "global_optimizer_status": (
+                    (data.get("control_status") or {}).get("fronius", {}).get("status")
+                ),
                 "deadline_status": (
                     "at_risk"
                     if ev_control.get("deadline_feasible") is False
@@ -778,6 +784,16 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
             return {
                 "setup_status": data.get("setup_status"),
                 "operating_mode": data.get("mode"),
+                "global_optimizer_enabled": data.get("global_optimizer_enabled", False),
+                "global_optimizer_status": (
+                    (data.get("control_status") or {}).get("fronius", {}).get("status")
+                ),
+                "global_optimizer_action": (
+                    (data.get("control_status") or {}).get("fronius", {}).get("action")
+                ),
+                "global_optimizer_reason": (
+                    (data.get("control_status") or {}).get("fronius", {}).get("reason")
+                ),
                 "optimizer_status": data.get("optimizer_status"),
                 "recommendation": data.get("shadow_recommendation"),
                 "mapped_source_count": data.get("mapped_sensor_count"),
