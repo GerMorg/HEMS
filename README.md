@@ -109,10 +109,15 @@ it on a Home Assistant outage. HEMS does not write Battery minimum reserve,
 backup reserve, or inverter AC power limit.
 
 The Global optimizer's target is a **soft SoC target**, not a new native
-Fronius reserve. The native minimum and backup reserves remain authoritative.
-Fronius automatic power-limit fallback must be enabled. Active dispatch is
-still an alpha feature and must be observed against the physical installation
-before unattended operation.
+Fronius reserve. While an EV is connected, battery protection is entered below
+target −1 percentage point and retained until SoC rises above target +1 point.
+The native minimum and backup reserves remain authoritative. The 24-hour
+economic DP schedule improves the decision when tariff data are configured,
+but its absence does not prevent forecast-based safety and PV-priority control.
+PV priority still requires fresh PV forecasts and an established learned-load
+confidence of at least 40%. Fronius automatic power-limit fallback must be
+enabled. Active dispatch is still an alpha feature and must be observed against
+the physical installation before unattended operation.
 
 ## Current limitations
 
