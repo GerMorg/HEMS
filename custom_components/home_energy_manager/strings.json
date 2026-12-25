@@ -319,6 +319,11 @@
       "clear_id4_trip": {
         "name": "Clear ID.4 trip plan"
       }
+    },
+    "sensor": {
+      "model_runtime_status": {
+        "name": "HEMS model runtime"
+      }
     }
   }
 }
