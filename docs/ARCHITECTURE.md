@@ -72,12 +72,21 @@ flowchart TD
 
 - Forced PV charging writes a negative **Battery discharge power limit** and
   enables that limit. The counterpart **Battery charge power limit** is set
-  to +100% and enabled. The separate **Battery grid charging** switch must
-  already report OFF. HEMS never turns it on or off.
+  to the configured charge cap, converted to Fronius' common WChaMax
+  percentage reference. The separate **Battery grid charging** switch must
+  already report OFF and be fresh (maximum age five minutes). HEMS never
+  turns it on or off.
 - Forced grid-peak discharge writes a negative **Battery charge power limit**
   and enables it. The counterpart **Battery discharge power limit** is set
-  to +100% and enabled. The forced rate is derived from the projected
-  quarter-hour import gap and is capped by the configured battery capability.
+  to the configured discharge cap, also converted from the live WChaMax
+  reference. The forced rate is derived from the projected quarter-hour
+  import gap; PV charge rounds down to the forecast surplus, peak support
+  rounds up to the nearest supported percentage, then both are capped by the
+  configured battery capability.
+- The WChaMax **Battery power limit reference** sensor is discovered
+  automatically on the same Fronius inverter. It must be enabled and fresh
+  within 15 minutes. A missing/stale reference blocks forced charge/discharge;
+  battery protection (0% discharge) remains available.
 - Battery discharge is blocked while the vehicle is connected and the Reserva
   is below its soft target. This prevents a transient PV spike followed by a
   cloud from being silently supplied by an almost-empty Reserva.
@@ -91,8 +100,11 @@ flowchart TD
   then restores original values and states when leaving that dispatch action.
 
 The cost optimizer still uses constant import/export prices across its
-24-hour horizon. It does not yet include a time-varying tariff, explicit
-capacity-fee function, or a full joint EV/battery mixed-integer schedule.
+24-hour horizon. Its schedule is an optional economic input: without tariff
+prices, the global safety/priority decisions can still use fresh PV P10,
+household-load P90 (with at least 40% learning confidence), battery and grid
+telemetry. It does not yet include a time-varying tariff, explicit capacity-fee
+function, or a full joint EV/battery mixed-integer schedule.
 The global layer coordinates the high-priority control rules around the
 existing battery schedule; it is not a substitute for hardware-in-the-loop
 validation.
