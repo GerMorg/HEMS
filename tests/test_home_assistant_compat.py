@@ -2274,7 +2274,6 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
 
 
 def test_live_house_base_load_subtracts_fresh_goe_power_when_ev_connected() -> None:
-    now = datetime.now(UTC)
     coordinator = SimpleNamespace(history=SimpleNamespace(), options={})
     adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
     adapter._pv_telemetry_issue = lambda _data: None
