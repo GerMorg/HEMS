@@ -1082,11 +1082,21 @@ class HEMSControlAdapter:
                 DEFAULTS[CONF_GLOBAL_OPTIMIZER_TARGET_SOC],
             )
         )
+        manual_trip_shortfall = None
+        if isinstance(ev_control, dict):
+            try:
+                manual_trip_shortfall = float(
+                    ev_control.get("charge_energy_shortfall_wh")
+                )
+            except (TypeError, ValueError, OverflowError):
+                manual_trip_shortfall = None
         ev_priority = bool(
             ev_control
             and ev_control.get("source") == "manual_trip"
             and ev_control.get("priority_override")
-            and ev_control.get("grid_limit_overridden")
+            and manual_trip_shortfall is not None
+            and isfinite(manual_trip_shortfall)
+            and manual_trip_shortfall > 100.0
         )
         optimizer_plan_ready = (
             isinstance(optimizer_plan, dict)
