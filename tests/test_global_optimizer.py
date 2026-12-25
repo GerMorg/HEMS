@@ -81,14 +81,17 @@ def test_no_forced_discharge_below_target_soc():
     assert result["action"] == "protect_battery"
 
 
-def test_stale_battery_power_blocks_active_dispatch():
-    result = _recommend(battery_power_age_seconds=61)
-    assert result["status"] == "invalid_or_stale_data"
-    assert result["action"] == "none"
+def test_stale_battery_power_blocks_forced_peak_discharge():
+    result = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_net_import_kw=9.8,
+        battery_power_age_seconds=61,
+    )
+    assert result["action"] == "native_self_consumption"
 
 
-def test_missing_forecast_band_blocks_forced_charge():
+def test_missing_forecast_still_protects_connected_ev_battery():
     pv, load = _profiles(surplus=True)
     result = _recommend(pv_profile=pv[:4], load_profile=load)
-    assert result["status"] == "forecast_unavailable"
-    assert result["action"] == "none"
+    assert result["action"] == "protect_battery"
+    assert result["limit_pct"] == 0
