@@ -33,6 +33,7 @@ def _recommend(**overrides):
         "battery_soc_age_seconds": 30,
         "battery_power_w": 0.0,
         "battery_power_age_seconds": 10,
+        "house_base_load_power_w": None,
         "load_data_age_seconds": 120,
         "pv_forecast_age_seconds": 300,
         "pv_profile": pv,
@@ -82,7 +83,19 @@ def test_fronius_setpoint_below_one_percent_is_not_forced():
 def test_connected_ev_cannot_drain_low_reserva_during_cloud_gaps():
     result = _recommend()
     assert result["action"] == "protect_battery"
-    assert result["limit_pct"] == 0
+    assert result["protected_house_load_kw"] == 0.0
+
+
+def test_reserva_can_still_supply_household_base_load_while_ev_is_connected():
+    result = _recommend(house_base_load_power_w=800.0)
+    assert result["action"] == "protect_battery"
+    assert result["protected_house_load_kw"] == 1.0
+
+
+def test_invalid_household_base_load_fails_closed_to_zero_battery_discharge():
+    result = _recommend(house_base_load_power_w=150_000.0)
+    assert result["action"] == "protect_battery"
+    assert result["protected_house_load_kw"] == 0.0
 
 
 def test_pv_surplus_is_reserved_for_battery_before_unneeded_ev_charge():
@@ -160,4 +173,4 @@ def test_missing_forecast_still_protects_connected_ev_battery():
     pv, load = _profiles(surplus=True)
     result = _recommend(pv_profile=pv[:4], load_profile=load)
     assert result["action"] == "protect_battery"
-    assert result["limit_pct"] == 0
+    assert result["protected_house_load_kw"] == 0.0
