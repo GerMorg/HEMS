@@ -1264,6 +1264,10 @@ class HEMSControlAdapter:
             and ev_control.get("status") == "default_charge"
         )
         battery_soc = data.get("battery_soc_pct")
+        if manual_trip_priority:
+            # Remove any previous forced charge/discharge direction before
+            # releasing the battery for an explicitly urgent manual trip.
+            await self._release_fronius_control()
         protect_soc = max(
             float(self._option(
                 CONF_BATTERY_RESERVE_SOC,
@@ -1315,6 +1319,16 @@ class HEMSControlAdapter:
                     "capability is released above the configured battery protection reserve."
                 ),
             }
+
+        global_dispatch = await self._apply_global_battery_dispatch(
+            data, now, ev_control=ev_control
+        )
+        if global_dispatch is not None and (
+            global_dispatch.get("managed")
+            or global_dispatch.get("status")
+            in {"write_failed", "baseline_restore_failed"}
+        ):
+            return global_dispatch
 
         if data.get("quarter_import_status") != "ready":
             await self._release_fronius_control()
@@ -2684,6 +2698,7 @@ class HEMSControlAdapter:
                 self._goe_applied_mode = None
                 self._goe_baseline_restore_pending = False
                 self._baseline_recovery_blocked = False
+                self._global_dispatch_action = None
             return {
                 "status": "disabled",
                 "reason": "Monitor and Shadow modes never write to devices.",
