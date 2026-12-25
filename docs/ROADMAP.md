@@ -1,6 +1,6 @@
 # HEMS development roadmap
 
-**Current baseline: v0.9.2.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.9.3.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 ## Model lifecycle and activation
 
@@ -16,6 +16,14 @@
 | EV trip planner | Always calculates planning information when a plan or mobility evidence exists | Vehicle planning SoC is a snapshot only; it is never live charging feedback |
 
 The `HEMS model runtime` diagnostic sensor is the single overview of enabled state, runtime status, current action, source, confidence and blocking reason. A model marked enabled is not necessarily ready: `warming_up`, `stale`, `unavailable`, `waiting_*` and `baseline_recovery_blocked` remain meaningful states and must not be presented as successful operation.
+
+## Delivered in v0.9.3 — truthful model readiness
+
+- Calculate `models_ready` from explicit per-model readiness gates instead of treating status strings as interchangeable.
+- Count a mobility model as enabled only when the GO-E connection entity is configured; an odometer-only mapping cannot imply that trip boundaries can be detected.
+- Expose connection and odometer mapping readiness separately, and include a direct missing-connection reason.
+- Treat a successfully learned mobility model (`learned`) as ready.
+- Keep this change diagnostic-only: no new entities, options or actuator behavior.
 
 ## Delivered in v0.9.2 — event-based mobility evidence
 
