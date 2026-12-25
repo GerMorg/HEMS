@@ -256,7 +256,6 @@ class EnergyHistory:
             if latest_profile_epoch is None or sample_bucket > latest_profile_epoch:
                 self._record_load_profile(sample)
         self._trim()
-        await self.async_save_mobility()
 
     def add_mobility_sample(
         self,
@@ -733,8 +732,6 @@ class EnergyHistory:
             and (self._dirty_profile_months or self._removed_profile_months)
         ):
             return
-
-        await self.async_save_mobility()
 
         if profiles_due:
             for month_key in sorted(self._dirty_profile_months):
