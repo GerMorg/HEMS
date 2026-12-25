@@ -75,6 +75,7 @@ def recommend_global_dispatch(
     ev_connected: bool | None,
     ev_charge_shortfall_wh: float | None,
     ev_priority: bool = False,
+    previous_action: str | None = None,
 ) -> dict[str, Any]:
     """Choose one conservative, explainable battery/EV dispatch action.
 
@@ -205,7 +206,11 @@ def recommend_global_dispatch(
             ),
         }
 
-    if soc < target - 1.0 and ev_connected is True:
+    battery_protection_active = soc < target - 1.0 or (
+        previous_action in {"protect_battery", "force_pv_charge"}
+        and soc <= target + 1.0
+    )
+    if battery_protection_active and ev_connected is True:
         # Battery protection does not depend on a working forecast. This is
         # the cloud-gap safety gate for a connected EV and a low Reserva.
         solar_surplus_kwh = (
