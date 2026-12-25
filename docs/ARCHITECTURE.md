@@ -15,6 +15,24 @@ The `HEMS model runtime` diagnostic sensor reports each model's effective state 
 - **Platforms** publish the lean measurement/status sensors, one operating-mode selector and a safe rediscovery button. HEMSControlAdapter is a separate opt-in actuator layer; it creates no additional sensor entities.
 
 
+## v0.8.3 economic schedule authority
+
+A ready 24-hour DP schedule is authoritative for the next battery charging
+decision. The first hourly charge target is accepted only when its timezone-
+aware timestamp matches the validated PV/load forecast horizon. A valid
+explicit 0 W target remains a real decision and is never replaced by a truthy
+fallback expression.
+
+Unavailable, non-ready, malformed or timestamp-mismatched schedules receive
+distinct optimizer_schedule_status values. Only when no valid matching
+schedule is available may the Global Optimizer fall back to the existing
+conservative P10/P90 PV-surplus policy. A valid 0 W schedule suppresses forced
+PV charging while leaving the low-SoC battery-protection action in place.
+
+The status and accepted scheduled kW are exposed through the existing model
+runtime attributes. No additional sensors, options or device-write paths are
+introduced.
+
 ## v0.8.2 aligned forecast safety for global dispatch
 
 The two-hour battery-protection/PV-priority decision now validates both

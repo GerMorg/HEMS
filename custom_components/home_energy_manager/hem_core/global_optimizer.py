@@ -324,13 +324,38 @@ def recommend_global_dispatch(
     ev_shortfall = _finite(ev_charge_shortfall_wh)
     ev_has_known_shortfall = ev_shortfall is not None
     ev_needs_energy = ev_has_known_shortfall and ev_shortfall > 100.0
-    optimizer_charge_kw = 0.0
-    if isinstance(dispatch_plan, dict) and dispatch_plan.get("status") == "ready":
+    # None means that no trustworthy economic schedule is available. A valid
+    # 0.0 kW schedule is an explicit optimizer decision and must not be treated
+    # as missing: a truthy fallback would otherwise erase that decision.
+    optimizer_charge_kw: float | None = None
+    if dispatch_plan is None:
+        optimizer_schedule_status = "not_available"
+    elif not isinstance(dispatch_plan, dict) or dispatch_plan.get("status") != "ready":
+        optimizer_schedule_status = "not_ready"
+    else:
         hourly = dispatch_plan.get("hourly_schedule")
-        if isinstance(hourly, list) and hourly and isinstance(hourly[0], dict):
-            scheduled_charge_w = _finite(hourly[0].get("battery_charge_power_w"))
-            if scheduled_charge_w is not None and 0 <= scheduled_charge_w <= 50_000:
-                optimizer_charge_kw = scheduled_charge_w / 1000.0
+        if not isinstance(hourly, list) or not hourly or not isinstance(hourly[0], dict):
+            optimizer_schedule_status = "schedule_unavailable"
+        elif pv_low is None or load_high is None:
+            optimizer_schedule_status = "forecast_unavailable"
+        else:
+            first_hour = hourly[0]
+            schedule_timestamp = _forecast_timestamp(first_hour.get("datetime"))
+            forecast_timestamp = pv_low[0][0]
+            if schedule_timestamp is None:
+                optimizer_schedule_status = "invalid_schedule_timestamp"
+            elif (
+                abs(schedule_timestamp - forecast_timestamp)
+                > FORECAST_ALIGNMENT_TOLERANCE_SECONDS
+            ):
+                optimizer_schedule_status = "timestamp_mismatch"
+            else:
+                scheduled_charge_w = _finite(first_hour.get("battery_charge_power_w"))
+                if scheduled_charge_w is None or not 0 <= scheduled_charge_w <= 50_000:
+                    optimizer_schedule_status = "invalid_charge_power"
+                else:
+                    optimizer_charge_kw = scheduled_charge_w / 1000.0
+                    optimizer_schedule_status = "used"
 
     if ev_priority:
         return {
@@ -395,29 +420,36 @@ def recommend_global_dispatch(
         )
         if solar_surplus_kwh >= 0.20 and not ev_needs_energy:
             average_surplus_kw = solar_surplus_kwh / 2.0
-            # The DP schedule is the economic planning layer; the PV P10 /
-            # load P90 surplus is the real-time safety bound on PV-only charging.
+            # A ready, time-matched DP result is authoritative, including 0 kW.
+            # Without a usable schedule, conservative PV surplus remains the fallback.
             desired_kw = min(
                 charge_limit,
-                min(average_surplus_kw, optimizer_charge_kw or average_surplus_kw),
+                average_surplus_kw,
+                optimizer_charge_kw if optimizer_charge_kw is not None else average_surplus_kw,
             )
-            percent = min(40, max(1, ceil(desired_kw / charge_limit * 100.0)))
-            return {
-                "status": "ready",
-                "action": "force_pv_charge",
-                "limit_pct": -percent,
-                "requested_power_kw": round(desired_kw, 3),
-                "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
-                "forecast_alignment_status": forecast_alignment_status,
-                "optimizer_scheduled_charge_kw": round(optimizer_charge_kw, 3),
-                "battery_soc_pct": round(soc, 1),
-                "target_soc_pct": round(target, 1),
-                "reason": (
-                    "The vehicle is connected but has no planned energy shortfall. "
-                    "The Reserva receives forecast PV surplus first; grid charging "
-                    "must remain disabled."
-                ),
-            }
+            if desired_kw > 0.0:
+                percent = min(40, max(1, ceil(desired_kw / charge_limit * 100.0)))
+                return {
+                    "status": "ready",
+                    "action": "force_pv_charge",
+                    "limit_pct": -percent,
+                    "requested_power_kw": round(desired_kw, 3),
+                    "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
+                    "forecast_alignment_status": forecast_alignment_status,
+                    "optimizer_schedule_status": optimizer_schedule_status,
+                    "optimizer_scheduled_charge_kw": (
+                        round(optimizer_charge_kw, 3)
+                        if optimizer_charge_kw is not None
+                        else None
+                    ),
+                    "battery_soc_pct": round(soc, 1),
+                    "target_soc_pct": round(target, 1),
+                    "reason": (
+                        "The vehicle is connected but has no planned energy shortfall. "
+                        "The Reserva receives forecast PV surplus first; grid charging "
+                        "must remain disabled."
+                    ),
+                }
         protected_house_load_kw = house_load_discharge_cap_kw(
             house_base_load_power_w,
             discharge_limit,
@@ -428,6 +460,12 @@ def recommend_global_dispatch(
             "protected_house_load_kw": protected_house_load_kw,
             "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
             "forecast_alignment_status": forecast_alignment_status,
+            "optimizer_schedule_status": optimizer_schedule_status,
+            "optimizer_scheduled_charge_kw": (
+                round(optimizer_charge_kw, 3)
+                if optimizer_charge_kw is not None
+                else None
+            ),
             "battery_soc_pct": round(soc, 1),
             "target_soc_pct": round(target, 1),
             "reason": (
@@ -462,6 +500,12 @@ def recommend_global_dispatch(
             "status": "forecast_unavailable",
             "action": "none",
             "forecast_alignment_status": forecast_alignment_status,
+            "optimizer_schedule_status": optimizer_schedule_status,
+            "optimizer_scheduled_charge_kw": (
+                round(optimizer_charge_kw, 3)
+                if optimizer_charge_kw is not None
+                else None
+            ),
             "reason": (
                 "The conservative PV P10 and household-load P90 forecasts must both "
                 "cover the next two hours with valid, matching quarter-hour timestamps."

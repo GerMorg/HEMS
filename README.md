@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.8.2 alpha / uncertainty-aware planning and forecast alignment safeguards (hardware validation pending)**
+> **Current status — v0.8.3 alpha / optimizer schedule authority and forecast safeguards (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -15,6 +15,7 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 > - Opt-in 24-hour battery planning using a deterministic dynamic-programming optimizer, 96 quarter-hour steps, explicit tariff/battery assumptions, reserve and efficiency limits, and battery wear cost. The planner blends point forecasts with a conservative household-load P90 / PV P10 stress scenario, reports empirical-band and fallback coverage, and keeps stress/risk-adjusted metrics separate from point-forecast results. It runs in Shadow when enabled, or as a dependency of the Active Global Optimizer; planning remains read-only.
 > - A unified **HEMS model runtime** diagnostic sensor reports whether PV forecasting, PV forecast verification, household-load learning, mobility learning, economic dispatch, the Global Optimizer and EV trip planning are running, warming up, disabled or waiting on dependencies.
 > - Before forced PV-only battery charging, the Active Global Optimizer validates that the PV P10 and household-load P90 forecasts are timezone-aware, contiguous 15-minute series with matching slot timestamps; inconsistent forecasts block forced PV charging while battery protection remains active.
+> - A time-matched economic DP schedule is authoritative for the next battery charge cap, including an explicit zero target. Missing or invalid schedules are diagnosed separately and use only the conservative PV-surplus fallback.
 > - Foundational models (PV forecast, forecast verification, household-load learning, calendar features and mobility learning) run automatically; economic dispatch and the Global Optimizer remain explicitly opt-in. The registry exposes their effective runtime state instead of adding redundant enable switches.
 > - Direct GeoSphere Austria C-LAEF v2 weather ingestion with ensemble-median and deterministic fallback; the last successful weather response is retained for up to nine hours after a transient outage, with specific errors exposed in PV forecast diagnostics. Optional Helios Forecast remains supported.
 > - Fixed-lead PV forecast verification against locally measured PV power, with source/horizon MAE, RMSE, bias and WAPE metrics once sufficient samples exist.

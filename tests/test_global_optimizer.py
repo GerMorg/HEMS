@@ -161,6 +161,8 @@ def test_stale_battery_power_blocks_forced_peak_discharge():
 def test_missing_cost_schedule_does_not_block_pv_priority():
     result = _recommend(surplus=True, dispatch_plan={"status": "import_price_not_configured"})
     assert result["action"] == "force_pv_charge"
+    assert result["optimizer_schedule_status"] == "not_ready"
+    assert result["optimizer_scheduled_charge_kw"] is None
 
 
 def test_low_household_load_confidence_blocks_forced_pv_charge():
@@ -244,3 +246,77 @@ def test_naive_forecast_timestamps_are_rejected() -> None:
     assert result["action"] == "protect_battery"
     assert result["solar_surplus_next_2h_kwh"] == 0.0
     assert result["forecast_alignment_status"] == "unavailable_or_misaligned"
+
+
+
+def test_explicit_zero_dispatch_charge_is_respected_over_pv_surplus() -> None:
+    pv, load = _profiles(surplus=True)
+    dispatch_plan = {
+        "status": "ready",
+        "hourly_schedule": [
+            {"datetime": pv[0]["datetime"], "battery_charge_power_w": 0.0}
+        ],
+    }
+    result = _recommend(
+        pv_profile=pv, load_profile=load, dispatch_plan=dispatch_plan
+    )
+    assert result["action"] == "protect_battery"
+    assert result["optimizer_schedule_status"] == "used"
+    assert result["optimizer_scheduled_charge_kw"] == 0.0
+    assert result["solar_surplus_next_2h_kwh"] > 0.20
+
+
+def test_positive_dispatch_charge_caps_pv_priority_power() -> None:
+    pv, load = _profiles(surplus=True)
+    dispatch_plan = {
+        "status": "ready",
+        "hourly_schedule": [
+            {"datetime": pv[0]["datetime"], "battery_charge_power_w": 400.0}
+        ],
+    }
+    result = _recommend(
+        pv_profile=pv, load_profile=load, dispatch_plan=dispatch_plan
+    )
+    assert result["action"] == "force_pv_charge"
+    assert result["optimizer_schedule_status"] == "used"
+    assert result["optimizer_scheduled_charge_kw"] == 0.4
+    assert result["requested_power_kw"] == 0.4
+
+
+def test_dispatch_schedule_from_another_quarter_hour_is_not_applied() -> None:
+    pv, load = _profiles(surplus=True)
+    dispatch_plan = {
+        "status": "ready",
+        "hourly_schedule": [
+            {
+                "datetime": (
+                    datetime.fromisoformat(pv[0]["datetime"])
+                    + timedelta(minutes=15)
+                ).isoformat(),
+                "battery_charge_power_w": 400.0,
+            }
+        ],
+    }
+    result = _recommend(
+        pv_profile=pv, load_profile=load, dispatch_plan=dispatch_plan
+    )
+    assert result["action"] == "force_pv_charge"
+    assert result["optimizer_schedule_status"] == "timestamp_mismatch"
+    assert result["optimizer_scheduled_charge_kw"] is None
+    assert result["requested_power_kw"] > 0.4
+
+
+def test_dispatch_schedule_with_invalid_charge_power_is_not_applied() -> None:
+    pv, load = _profiles(surplus=True)
+    dispatch_plan = {
+        "status": "ready",
+        "hourly_schedule": [
+            {"datetime": pv[0]["datetime"], "battery_charge_power_w": -100.0}
+        ],
+    }
+    result = _recommend(
+        pv_profile=pv, load_profile=load, dispatch_plan=dispatch_plan
+    )
+    assert result["action"] == "force_pv_charge"
+    assert result["optimizer_schedule_status"] == "invalid_charge_power"
+    assert result["optimizer_scheduled_charge_kw"] is None

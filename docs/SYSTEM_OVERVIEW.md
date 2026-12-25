@@ -1,9 +1,27 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.8.2  
+**Version:** 0.8.3  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.8.3 – Verbindlichkeit des Economic Dispatch
+
+Ein gültiger 24-Stunden-Dispatch ist für die nächste Batterie-Ladeentscheidung
+verbindlich. Der erste Stunden-Sollwert wird nur übernommen, wenn sein
+zeitzonenbewusster Zeitstempel mit dem validierten PV-/Last-Forecast-Horizont
+übereinstimmt. Ein ausdrücklich geplanter Ladebedarf von 0 W bleibt ein
+gültiger Wert und wird nicht wie ein fehlender Plan behandelt. Damit kann die
+PV-Prioritätsregel keine wirtschaftliche Null-Ladeentscheidung mehr durch
+einen allgemeinen Überschusswert überschreiben.
+
+Fehlt ein Tarifplan, ist die Planung noch nicht bereit oder ist der
+Stundenwert ungültig beziehungsweise zeitlich versetzt, wird dies separat als
+optimizer_schedule_status ausgewiesen. Nur dann darf die bereits
+sicherheitsgeprüfte PV-P10-/Last-P90-Überschusslogik als Fallback einspringen.
+Der geplante Sollwert und sein Status sind in der bestehenden
+Modell-Runtime-Diagnose sichtbar. Es werden weder zusätzliche Sensoren noch
+weitere Konfigurationsschalter eingeführt.
 
 ## 0.8.2 – Zeitliche Absicherung des Global Optimizers
 
