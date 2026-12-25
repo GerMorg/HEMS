@@ -1235,114 +1235,112 @@ class HEMSControlAdapter:
         global_entities_ready, readiness_reason, reference_power_w = (
             self._fronius_global_entities_ready(now)
         )
-        if action in {"force_pv_charge", "force_discharge"} and not global_entities_ready:
-            if action == "force_pv_charge":
-                decision = {
-                    **decision,
-                    "status": "not_ready",
-                    "action": "protect_battery",
-                    "limit_pct": 0,
-                    "reason": (
-                        f"{readiness_reason} Battery discharge will be blocked, "
-                        "but no forced PV charge will be issued."
-                    ),
-                }
-                action = "protect_battery"
-            else:
-                if self._global_dispatch_action is not None:
-                    restore = await self.async_restore_originals(
-                        roles={
-                            "fronius_charge_limit",
-                            "fronius_charge_limit_switch",
-                            "fronius_discharge_limit",
-                            "fronius_discharge_limit_switch",
-                        }
-                    )
-                    self._global_dispatch_action = None
-                    if restore.get("failures"):
-                        return {
-                            **decision,
-                            "status": "baseline_restore_failed",
-                            "reason": (
-                                "A previous forced Fronius action could not be restored "
-                                "after the native WChaMax reference became unavailable."
-                            ),
-                            "restore": restore,
-                        }
-                return {
-                    **decision,
-                    "status": "not_ready",
-                    "reason": readiness_reason,
-                }
-        if action in {"force_pv_charge", "force_discharge"}:
-            maximum_power_kw = float(
+        if action in managed_actions and not global_entities_ready:
+            if self._global_dispatch_action is not None:
+                restore = await self.async_restore_originals(
+                    roles={
+                        "fronius_charge_limit",
+                        "fronius_charge_limit_switch",
+                        "fronius_discharge_limit",
+                        "fronius_discharge_limit_switch",
+                    }
+                )
+                self._global_dispatch_action = None
+                if restore.get("failures"):
+                    return {
+                        **decision,
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "A previous forced Fronius action could not be restored "
+                            "after native battery-reference data became unavailable."
+                        ),
+                        "restore": restore,
+                    }
+            return {
+                **decision,
+                "status": "not_ready",
+                "reason": readiness_reason,
+            }
+
+        discharge_number = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
+        discharge_switch = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY)
+        charge_number = self._option(CONF_FRONIUS_CHARGE_LIMIT_ENTITY)
+        charge_switch = self._option(CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY)
+
+        reference_w = float(reference_power_w)
+        if action in {"protect_battery", "force_pv_charge"}:
+            maximum_charge_kw = float(
                 self._option(
-                    CONF_BATTERY_MAX_CHARGE
-                    if action == "force_pv_charge"
-                    else CONF_BATTERY_MAX_DISCHARGE,
-                    DEFAULTS[
-                        CONF_BATTERY_MAX_CHARGE
-                        if action == "force_pv_charge"
-                        else CONF_BATTERY_MAX_DISCHARGE
-                    ],
+                    CONF_BATTERY_MAX_CHARGE,
+                    DEFAULTS[CONF_BATTERY_MAX_CHARGE],
+                )
+            )
+            requested_kw = (
+                maximum_charge_kw
+                if action == "protect_battery"
+                else float(decision["requested_power_kw"])
+            )
+            scaled_limit = fronius_limit_percentage(
+                requested_kw,
+                reference_w,
+                maximum_charge_kw,
+            )
+        else:
+            maximum_discharge_kw = float(
+                self._option(
+                    CONF_BATTERY_MAX_DISCHARGE,
+                    DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
                 )
             )
             scaled_limit = fronius_limit_percentage(
                 float(decision["requested_power_kw"]),
-                float(reference_power_w),
-                maximum_power_kw,
-                round_up=action == "force_discharge",
+                reference_w,
+                maximum_discharge_kw,
+                round_up=True,
             )
-            requested_pct, max_allowed_pct = (
-                scaled_limit if scaled_limit is not None else (0, 0)
-            )
-            if max_allowed_pct < 1 or requested_pct < 1:
-                if action == "force_pv_charge":
-                    decision = {
-                        **decision,
-                        "status": "below_fronius_resolution",
-                        "action": "protect_battery",
-                        "limit_pct": 0,
-                        "reason": (
-                            "The forecast surplus is below the smallest safe Fronius "
-                            "charge setpoint. Protect the Reserva without forcing charge."
-                        ),
+
+        if scaled_limit is None:
+            if self._global_dispatch_action is not None:
+                restore = await self.async_restore_originals(
+                    roles={
+                        "fronius_charge_limit",
+                        "fronius_charge_limit_switch",
+                        "fronius_discharge_limit",
+                        "fronius_discharge_limit_switch",
                     }
-                    action = "protect_battery"
-                else:
-                    restore = await self.async_restore_originals(
-                        roles={
-                            "fronius_charge_limit",
-                            "fronius_charge_limit_switch",
-                            "fronius_discharge_limit",
-                            "fronius_discharge_limit_switch",
-                        }
-                    )
-                    self._global_dispatch_action = None
-                    if restore.get("failures"):
-                        return {
-                            **decision,
-                            "status": "baseline_restore_failed",
-                            "reason": "A previous forced Fronius action could not be restored.",
-                            "restore": restore,
-                        }
+                )
+                self._global_dispatch_action = None
+                if restore.get("failures"):
                     return {
                         **decision,
-                        "status": "below_fronius_resolution",
-                        "action": "native_self_consumption",
-                        "reason": (
-                            "The projected grid-support request is below the Fronius "
-                            "setpoint resolution; no forced discharge is issued."
-                        ),
+                        "status": "baseline_restore_failed",
+                        "reason": "A previous forced Fronius action could not be restored.",
+                        "restore": restore,
                     }
-            else:
-                decision = {
-                    **decision,
-                    "fronius_reference_power_w": round(float(reference_power_w), 1),
-                    "fronius_limit_pct": requested_pct,
-                    "fronius_maximum_pct": max_allowed_pct,
-                    "limit_pct": -requested_pct,
-                }
+            return {
+                **decision,
+                "status": "not_ready",
+                "reason": (
+                    "The configured battery power cap is below the smallest supported "
+                    "Fronius WChaMax percentage. No forced battery action was applied."
+                ),
+            }
+
+        requested_pct, max_allowed_pct = scaled_limit
+        if action in {"force_pv_charge", "force_discharge"}:
+            decision = {
+                **decision,
+                "fronius_reference_power_w": round(reference_w, 1),
+                "fronius_limit_pct": requested_pct,
+                "fronius_maximum_pct": max_allowed_pct,
+                "limit_pct": -requested_pct,
+            }
+        else:
+            decision = {
+                **decision,
+                "fronius_reference_power_w": round(reference_w, 1),
+                "fronius_maximum_charge_pct": max_allowed_pct,
+            }
 
         roles = {
             "fronius_charge_limit",
@@ -1362,66 +1360,55 @@ class HEMSControlAdapter:
                     "restore": restore,
                 }
 
-        discharge_number = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
-        discharge_switch = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY)
-        charge_number = self._option(CONF_FRONIUS_CHARGE_LIMIT_ENTITY)
-        charge_switch = self._option(CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY)
-
-        if action == "protect_battery":
-            capture = (
-                await self._capture_baseline("fronius_discharge_limit", discharge_number)
-                and await self._capture_baseline(
-                    "fronius_discharge_limit_switch", discharge_switch
-                )
+        capture = (
+            await self._capture_baseline("fronius_charge_limit", charge_number)
+            and await self._capture_baseline(
+                "fronius_charge_limit_switch", charge_switch
             )
-            if not capture:
-                return {
-                    **decision,
-                    "status": "baseline_unavailable",
-                    "reason": "Could not capture the native Fronius discharge-limit baseline.",
-                }
-            writes = (
+            and await self._capture_baseline(
+                "fronius_discharge_limit", discharge_number
+            )
+            and await self._capture_baseline(
+                "fronius_discharge_limit_switch", discharge_switch
+            )
+        )
+        if not capture:
+            return {
+                **decision,
+                "status": "baseline_unavailable",
+                "reason": "Could not capture every native Fronius charge/discharge baseline.",
+            }
+
+        # Make the pair valid before enabling either limit. Disable both,
+        # write a positive ceiling first, then the negative minimum, clamp the
+        # positive ceiling to the configured kW cap, and finally enable both.
+        switch_off = (
+            (charge_switch, False),
+            (discharge_switch, False),
+        )
+        if action == "protect_battery":
+            setpoints = (
+                (charge_number, 100),
                 (discharge_number, 0),
-                (discharge_switch, True),
+                (charge_number, max_allowed_pct),
+            )
+        elif action == "force_pv_charge":
+            setpoints = (
+                (charge_number, 100),
+                (discharge_number, -requested_pct),
+                (charge_number, max_allowed_pct),
             )
         else:
-            capture = (
-                await self._capture_baseline("fronius_charge_limit", charge_number)
-                and await self._capture_baseline(
-                    "fronius_charge_limit_switch", charge_switch
-                )
-                and await self._capture_baseline(
-                    "fronius_discharge_limit", discharge_number
-                )
-                and await self._capture_baseline(
-                    "fronius_discharge_limit_switch", discharge_switch
-                )
+            setpoints = (
+                (discharge_number, 100),
+                (charge_number, -requested_pct),
+                (discharge_number, max_allowed_pct),
             )
-            if not capture:
-                return {
-                    **decision,
-                    "status": "baseline_unavailable",
-                    "reason": "Could not capture every native Fronius charge/discharge baseline.",
-                }
-            if action == "force_pv_charge":
-                # WChaMax is the common percentage base. Respect the configured
-                # battery charge cap while forcing only the forecast surplus.
-                writes = (
-                    (charge_number, decision["fronius_maximum_pct"]),
-                    (charge_switch, True),
-                    (discharge_number, decision["limit_pct"]),
-                    (discharge_switch, True),
-                )
-            else:
-                # The positive discharge limit caps the maximum permitted rate;
-                # the negative charge limit forces only the required minimum.
-                writes = (
-                    (discharge_number, decision["fronius_maximum_pct"]),
-                    (discharge_switch, True),
-                    (charge_number, decision["limit_pct"]),
-                    (charge_switch, True),
-                )
-
+        switch_on = (
+            (charge_switch, True),
+            (discharge_switch, True),
+        )
+        writes = (*switch_off, *setpoints, *switch_on)
         for entity_id, value in writes:
             if not await self._write_entity(entity_id, value):
                 restore = await self.async_restore_originals(roles=roles)
