@@ -196,3 +196,49 @@ def test_id4_soc_is_sampled_once_then_ignored_for_same_trip() -> None:
         assert second["planning_soc_pct"] == 37.0
 
     asyncio.run(exercise())
+
+
+def test_ev_charge_shortfall_adds_base_floor_beneath_trip_energy() -> None:
+    from custom_components.home_energy_manager.hem_core.mobility import (
+        required_ev_charge_shortfall_ac_wh,
+    )
+
+    shortfall = required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=4200,
+        available_battery_energy_wh=77_000 * 0.37,
+        charging_efficiency_pct=90,
+        minimum_battery_energy_wh=77_000 * 0.40,
+    )
+    assert shortfall == 6767
+
+
+def test_ev_baseline_only_recovery_can_be_planned_without_a_trip() -> None:
+    from custom_components.home_energy_manager.hem_core.mobility import (
+        required_ev_charge_shortfall_ac_wh,
+    )
+
+    shortfall = required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=0,
+        available_battery_energy_wh=77_000 * 0.20,
+        charging_efficiency_pct=90,
+        minimum_battery_energy_wh=77_000 * 0.40,
+    )
+    assert shortfall == 17112
+
+
+def test_ev_base_floor_is_validated_and_zero_trip_requires_a_floor() -> None:
+    from custom_components.home_energy_manager.hem_core.mobility import (
+        required_ev_charge_shortfall_ac_wh,
+    )
+
+    assert required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=0,
+        available_battery_energy_wh=20_000,
+        charging_efficiency_pct=90,
+    ) is None
+    assert required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=4200,
+        available_battery_energy_wh=20_000,
+        charging_efficiency_pct=90,
+        minimum_battery_energy_wh=130_000,
+    ) is None
