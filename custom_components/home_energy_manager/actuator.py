@@ -1983,11 +1983,29 @@ class HEMSControlAdapter:
                     initial_target = 0.0
                     delivered_wh = 0.0
                 if not session_error and session_wh is not None:
+                    last_session_wh = float(
+                        plan.get(
+                            "goe_session_last_wh",
+                            plan.get("goe_session_energy_at_plan_wh", start_wh),
+                        )
+                    )
+                    if float(session_wh) < last_session_wh - 25.0:
+                        return {
+                            "status": "waiting_for_energy_estimate",
+                            "reason": (
+                                "The GO-E session-energy counter decreased during the "
+                                "same connected session. Baseline recovery is paused "
+                                "until a new, continuous session ledger is confirmed."
+                            ),
+                            "session_energy_age_seconds": session_age,
+                        }
                     remaining_wh = max(0.0, initial_target - delivered_wh)
                     plan.update(
                         {
                             "session_energy_wh": round(session_wh),
                             "session_energy_age_seconds": round(session_age or 0),
+                            "session_energy_last_wh": round(session_wh),
+                            "goe_session_last_wh": round(session_wh),
                             "session_progress_ac_wh": round(delivered_wh),
                             "remaining_charge_energy_wh": round(remaining_wh),
                             "charge_energy_shortfall_wh": int(ceil(remaining_wh)),
