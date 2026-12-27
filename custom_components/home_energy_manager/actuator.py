@@ -1860,7 +1860,7 @@ class HEMSControlAdapter:
         }
 
     def _baseline_recovery_trip(self, data: dict, now: datetime) -> dict | None:
-        """Build a non-urgent 24-hour recovery target when no trip is imminent."""
+        """Build or preserve a non-urgent 24-hour baseline recovery target."""
         try:
             capacity_kwh = float(self._option(
                 CONF_EV_BATTERY_CAPACITY_KWH,
@@ -1870,17 +1870,11 @@ class HEMSControlAdapter:
                 CONF_EV_BASELINE_SOC_PCT,
                 DEFAULTS[CONF_EV_BASELINE_SOC_PCT],
             ))
-            planning_soc = float(data.get("ev_planning_soc_pct"))
-            age = float(data.get("ev_planning_soc_age_seconds"))
         except (TypeError, ValueError, OverflowError):
             return None
         if (
             not isfinite(capacity_kwh) or not 1 <= capacity_kwh <= 120
             or not isfinite(baseline_pct) or not 20 <= baseline_pct <= 80
-            or data.get("ev_planning_soc_status") != "ok"
-            or not isfinite(planning_soc) or not 0 <= planning_soc <= 100
-            or not isfinite(age) or not 0 <= age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
-            or planning_soc >= baseline_pct - 1.0
         ):
             return None
 
@@ -1891,7 +1885,11 @@ class HEMSControlAdapter:
             isinstance(existing, dict)
             and existing.get("source") == "battery_baseline"
             and existing.get("trip_key") == trip_key
+            and existing.get("status") == "ready"
         ):
+            # Once a baseline plan has frozen its ID.4 snapshot, subsequent VW
+            # cloud updates must not disarm it. GO-E session energy is the only
+            # progress signal until the car is unplugged or the target is met.
             saved_departure = existing.get("departure_at")
             if isinstance(saved_departure, str):
                 try:
@@ -1900,6 +1898,30 @@ class HEMSControlAdapter:
                         departure = parsed
                 except ValueError:
                     pass
+            elif isinstance(saved_departure, datetime) and saved_departure > now:
+                departure = saved_departure
+            return {
+                "status": "baseline_recovery",
+                "source": "battery_baseline",
+                "trip_key": trip_key,
+                "departure_at": departure,
+                "required_energy_wh": 0.0,
+                "distance_km": 0.0,
+                "baseline_soc_target_pct": baseline_pct,
+            }
+
+        try:
+            planning_soc = float(data.get("ev_planning_soc_pct"))
+            age = float(data.get("ev_planning_soc_age_seconds"))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if (
+            data.get("ev_planning_soc_status") != "ok"
+            or not isfinite(planning_soc) or not 0 <= planning_soc <= 100
+            or not isfinite(age) or not 0 <= age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
+            or planning_soc >= baseline_pct - 1.0
+        ):
+            return None
         return {
             "status": "baseline_recovery",
             "source": "battery_baseline",
@@ -2059,8 +2081,11 @@ class HEMSControlAdapter:
                         and float(session_wh) >= anchor_start - 25.0
                     )
                     if same_session:
-                        session_start_wh = anchor_start
                         delivered_ac_wh = max(0.0, float(session_wh) - anchor_start)
+                        # The new plan's energy target is calculated from this
+                        # updated available-energy estimate, so its GO-E progress
+                        # ledger must start at the current session reading.
+                        session_start_wh = float(session_wh)
                         available_battery_wh = min(
                             battery_capacity_wh,
                             anchor_available + delivered_ac_wh * efficiency,

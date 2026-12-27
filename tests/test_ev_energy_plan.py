@@ -364,6 +364,7 @@ def test_new_trip_uses_frozen_soc_plus_fresh_goe_energy_without_live_soc() -> No
         assert plan["planning_soc_pct"] == 20.0
         assert plan["available_battery_energy_wh"] == 18100
         assert plan["minimum_target_soc_pct"] == 40.0
+        assert plan["goe_session_start_wh"] == 3000.0
 
     asyncio.run(exercise())
 
@@ -413,3 +414,42 @@ def test_baseline_session_counter_reset_blocks_additional_charging() -> None:
         assert "counter decreased" in plan["reason"]
 
     asyncio.run(exercise())
+
+
+def test_active_baseline_plan_is_not_disarmed_by_a_later_id4_soc_update() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    saved_departure = "2026-12-28T12:00:00+01:00"
+    adapter.history.ev_energy_plan = {
+        "status": "ready",
+        "source": "battery_baseline",
+        "trip_key": "battery_baseline|40.0|77.00",
+        "departure_at": saved_departure,
+        "planning_soc_pct": 20.0,
+        "minimum_target_soc_pct": 40.0,
+        "battery_capacity_kwh": 77.0,
+        "charge_energy_shortfall_wh": 17112,
+        "initial_charge_energy_shortfall_wh": 17112,
+        "goe_session_start_wh": 0.0,
+        "goe_session_energy_at_plan_wh": 0.0,
+    }
+    # This later VW snapshot looks above the floor, but the baseline plan has
+    # already frozen its original SoC and must wait for GO-E session accounting.
+    later_snapshot = {
+        "ev_planning_soc_pct": 75.0,
+        "ev_planning_soc_age_seconds": 30,
+        "ev_planning_soc_status": "ok",
+    }
+    now = datetime.fromisoformat("2026-12-27T13:00:00+01:00")
+    trip = adapter._baseline_recovery_trip(later_snapshot, now)
+    assert trip is not None
+    assert trip["source"] == "battery_baseline"
+    assert trip["departure_at"] == datetime.fromisoformat(saved_departure)
+    assert trip["trip_key"] == adapter.history.ev_energy_plan["trip_key"]
+
