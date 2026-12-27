@@ -2729,6 +2729,21 @@ class HEMSControlAdapter:
                     "default_fallback_blocked": True,
                     "reason": default_energy_control["reason"],
                 }
+            elif (
+                trip.get("source") == "battery_baseline"
+                and default_energy_control.get("status")
+                == "default_charge_target_reached"
+            ):
+                schedule = {
+                    **schedule,
+                    "mode": "eco",
+                    "planning_status": "baseline_recovery_dwo_ceiling_reached",
+                    "reason": (
+                        "The existing GO-E DWO/user energy ceiling was reached "
+                        "before the ID.4 baseline target. HEMS will not raise or "
+                        "override that user limit; wait for a new charging session."
+                    ),
+                }
 
         if schedule.get("mode") == "automatic_stop":
             target_entities = (
@@ -2822,8 +2837,9 @@ class HEMSControlAdapter:
             self._goe_baseline_restore_pending = False
         elif schedule.get("mode") == "default_charge":
             # DWO is a native charger-side Wh ceiling, based on the WH meter
-            # since plug-in. It stays fixed until reached; a newer VW snapshot
-            # is required before HEMS can authorise another energy tranche.
+            # since plug-in. It stays fixed until reached. Baseline progress is
+            # accounted from its frozen snapshot plus fresh GO-E session energy;
+            # a new trip target requires a separately accepted planning snapshot.
             if default_energy_control is None or not default_energy_control["ok"]:
                 raise RuntimeError("The supervised GO-e DWO energy ceiling is not ready.")
             was_restore_pending = self._goe_baseline_restore_pending

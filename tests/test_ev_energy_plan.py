@@ -266,7 +266,7 @@ def test_baseline_recovery_trip_arms_below_one_point_hysteresis() -> None:
     assert trip is not None
     assert trip["source"] == "battery_baseline"
     assert trip["required_energy_wh"] == 0.0
-    assert trip["departure_at"] == datetime.fromisoformat("2026-12-28T12:00:00+01:00")
+    assert trip["departure_at"] is None
 
     data["ev_planning_soc_pct"] = 39.2
     assert adapter._baseline_recovery_trip(data, now) is None
@@ -285,7 +285,7 @@ def test_baseline_only_energy_plan_freezes_soc_and_computes_wallbox_energy() -> 
     trip = {
         "trip_key": "battery_baseline|40.0|77.00",
         "source": "battery_baseline",
-        "departure_at": "2026-12-28T12:00:00+01:00",
+        "departure_at": None,
     }
     snapshot = {
         "ev_planning_soc_pct": 20.0,
@@ -425,12 +425,11 @@ def test_active_baseline_plan_is_not_disarmed_by_a_later_id4_soc_update() -> Non
         }
     )
     adapter.history = _History()
-    saved_departure = "2026-12-28T12:00:00+01:00"
     adapter.history.ev_energy_plan = {
         "status": "ready",
         "source": "battery_baseline",
         "trip_key": "battery_baseline|40.0|77.00",
-        "departure_at": saved_departure,
+        "departure_at": None,
         "planning_soc_pct": 20.0,
         "minimum_target_soc_pct": 40.0,
         "battery_capacity_kwh": 77.0,
@@ -450,6 +449,101 @@ def test_active_baseline_plan_is_not_disarmed_by_a_later_id4_soc_update() -> Non
     trip = adapter._baseline_recovery_trip(later_snapshot, now)
     assert trip is not None
     assert trip["source"] == "battery_baseline"
-    assert trip["departure_at"] == datetime.fromisoformat(saved_departure)
+    assert trip["departure_at"] is None
     assert trip["trip_key"] == adapter.history.ev_energy_plan["trip_key"]
 
+
+
+
+def test_baseline_plan_blocks_stale_or_missing_goe_session_counter() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    adapter.history.ev_energy_plan = {
+        "status": "ready",
+        "source": "battery_baseline",
+        "trip_key": "battery_baseline|40.0|77.00",
+        "minimum_target_soc_pct": 40.0,
+        "battery_capacity_kwh": 77.0,
+        "journey_ac_energy_wh": 0.0,
+        "goe_session_start_wh": 0.0,
+        "goe_session_energy_at_plan_wh": 0.0,
+        "goe_session_last_wh": 500.0,
+        "initial_charge_energy_shortfall_wh": 5000,
+        "charge_energy_shortfall_wh": 4500,
+    }
+    adapter._goe_energy_limit_entities = lambda: ("number.goe_dwo", "sensor.goe_wh")
+    adapter._goe_session_energy_wh = (
+        lambda entity_id, now: (None, 180.0, "session energy stale")
+    )
+    trip = {
+        "trip_key": "battery_baseline|40.0|77.00",
+        "source": "battery_baseline",
+    }
+
+    async def exercise() -> None:
+        plan = await adapter._get_or_create_ev_energy_plan(
+            trip,
+            {},
+            datetime.fromisoformat("2026-12-27T13:00:00+01:00"),
+            0.0,
+            connected=True,
+            charging_power_w=None,
+        )
+        assert plan["status"] == "waiting_for_energy_estimate"
+        assert "fresh GO-E session-energy counter is unavailable" in plan["reason"]
+
+    asyncio.run(exercise())
+
+
+def test_baseline_session_progress_is_persisted_in_250_wh_steps() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    adapter.history.ev_energy_plan = {
+        "status": "ready",
+        "source": "battery_baseline",
+        "trip_key": "battery_baseline|40.0|77.00",
+        "minimum_target_soc_pct": 40.0,
+        "battery_capacity_kwh": 77.0,
+        "journey_ac_energy_wh": 0.0,
+        "goe_session_start_wh": 0.0,
+        "goe_session_energy_at_plan_wh": 0.0,
+        "goe_session_last_wh": 0.0,
+        "goe_session_persisted_wh": 0.0,
+        "initial_charge_energy_shortfall_wh": 5000,
+        "charge_energy_shortfall_wh": 5000,
+    }
+    adapter._goe_energy_limit_entities = lambda: ("number.goe_dwo", "sensor.goe_wh")
+    adapter._goe_session_energy_wh = lambda entity_id, now: (300.0, 3.0, None)
+    trip = {
+        "trip_key": "battery_baseline|40.0|77.00",
+        "source": "battery_baseline",
+    }
+
+    async def exercise() -> None:
+        plan = await adapter._get_or_create_ev_energy_plan(
+            trip,
+            {},
+            datetime.fromisoformat("2026-12-27T13:00:00+01:00"),
+            0.0,
+            connected=True,
+            charging_power_w=None,
+        )
+        assert plan["status"] == "ready"
+        assert plan["session_progress_ac_wh"] == 300
+        assert plan["goe_session_persisted_wh"] == 300
+        assert adapter.history.ev_energy_plan["goe_session_last_wh"] == 300
+        assert adapter.history.saved is True
+
+    asyncio.run(exercise())

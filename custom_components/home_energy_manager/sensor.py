@@ -588,6 +588,10 @@ def _ev_control_summary(ev_control: dict) -> str | None:
         return "ID.4-Basisladung blockiert – GO-E-Energielimit nicht bestätigt"
     if planning_status == "baseline_recovery_waiting_for_telemetry":
         return "ID.4-Basisladung wartet auf frische PV-/Netz-/GO-E-Daten"
+    if planning_status == "baseline_recovery_invalid_telemetry":
+        return "ID.4-Basisladung pausiert – PV-/Netztelemetrie ungültig oder veraltet"
+    if planning_status == "baseline_recovery_dwo_ceiling_reached":
+        return "ID.4-Basisladung begrenzt – vorhandenes GO-E-Energielimit erreicht"
     if planning_status == "baseline_recovery_deferred":
         return "ID.4-Basisladung zurückgestellt – kein sicherer Ladezeitraum"
     status = ev_control.get("status")
