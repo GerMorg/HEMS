@@ -571,8 +571,14 @@ def _ev_control_summary(ev_control: dict) -> str | None:
         return "ID.4-Basisniveau erreicht – zurück zu PV-Überschussladen"
     if planning_status == "baseline_recovery":
         target = ev_control.get("baseline_target_soc_pct")
-        target_text = f"{target:.0f} %" if isinstance(target, (int, float)) else "konfiguriertes Niveau"
+        target_text = (
+            f"{target:.0f} %"
+            if isinstance(target, (int, float))
+            else "konfiguriertes Niveau"
+        )
         return f"ID.4-Basisladung geplant – Ziel {target_text}, ohne Fahrtzeitdruck"
+    if planning_status == "baseline_recovery_deferred":
+        return "ID.4-Basisladung zurückgestellt – kein sicherer Ladezeitraum"
     status = ev_control.get("status")
     if ev_control.get("default_fallback_blocked"):
         return "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"

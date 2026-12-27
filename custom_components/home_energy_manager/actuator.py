@@ -2524,6 +2524,22 @@ class HEMSControlAdapter:
             phase_control_available=phase_control_available,
             timezone_name=self.hass.config.time_zone or "UTC",
         )
+        if (
+            trip.get("source") == "battery_baseline"
+            and schedule.get("mode") == "default_charge"
+        ):
+            # A reserve-maintenance target has no urgent departure deadline.
+            # It must never enter Default/Basic; defer to ECO/Next Trip instead.
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "planning_status": "baseline_recovery_deferred",
+                "reason": (
+                    "The baseline recovery is deliberately non-urgent. "
+                    "Default/Basic is reserved for a genuine time-critical trip; "
+                    "keep PV ECO and retry the baseline in a later safe window."
+                ),
+            }
         if target_energy_wh is not None and not energy_estimate_ready:
             schedule = {
                 **schedule,

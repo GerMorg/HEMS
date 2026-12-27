@@ -1,6 +1,6 @@
 # HEMS development roadmap
 
-**Current baseline: v0.9.3.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.9.4.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 ## Model lifecycle and activation
 
@@ -16,6 +16,15 @@
 | EV trip planner | Always calculates planning information when a plan or mobility evidence exists | Vehicle planning SoC is a snapshot only; it is never live charging feedback |
 
 The `HEMS model runtime` diagnostic sensor is the single overview of enabled state, runtime status, current action, source, confidence and blocking reason. A model marked enabled is not necessarily ready: `warming_up`, `stale`, `unavailable`, `waiting_*` and `baseline_recovery_blocked` remain meaningful states and must not be presented as successful operation.
+
+## Delivered in v0.9.4 — independent ID.4 battery baseline
+
+- Add a configurable ID.4 baseline SoC target (20–80%, default 40%) that is maintained independently of trip planning.
+- When the planning snapshot falls more than one percentage point below the baseline, create a flexible recovery plan with a 24-hour horizon; recovery is not treated as an urgent trip.
+- Add the baseline battery energy to automatic and manual journey energy, so a departure target is calculated on top of the reserve level.
+- Freeze each plan from one accepted ID.4 planning snapshot. During a connected charging session, use only the fresh GO-E session-energy counter to account for delivered energy; never feed delayed vehicle SoC into live control.
+- Preserve ECO/PV priority and grid-headroom limits. Baseline-only recovery is not allowed to use the supervised Default/Basic emergency fallback.
+- Expose the baseline target, combined battery target and recovery progress on the existing EV trip-plan diagnostic sensor; no separate duplicate sensor is added.
 
 ## Delivered in v0.9.3 — truthful model readiness
 

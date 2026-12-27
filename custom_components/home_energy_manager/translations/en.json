@@ -170,7 +170,7 @@
       },
       "control": {
         "title": "Device control configuration – ID.4, go-e and Fronius",
-        "description": "This page maps GO-E, Fronius and planning entities. Global optimization additionally needs the battery charge limit and enable switch, plus the grid-charging status. HEMS automatically finds the Fronius Battery power limit reference (Modbus WChaMax) sensor on the same inverter; enable this diagnostic entity in the Fronius integration. It is the percentage base for charge/discharge power limits. ID.4 SoC is read only as a planning snapshot when a new trip energy plan is created (maximum age 24 hours). Later ID.4 cloud updates are ignored during the charging session. Monitor and Shadow remain read-only; only Active writes device setpoints.",
+        "description": "The ID.4 baseline is maintained independently of trip plans. Trip plans add their journey energy on top of the baseline. Recovery is time-flexible and continues to prioritize PV surplus, verified grid headroom and Reserva protection. This page maps GO-E, Fronius and planning entities. Global optimization additionally needs the battery charge limit and enable switch, plus the grid-charging status. HEMS automatically finds the Fronius Battery power limit reference (Modbus WChaMax) sensor on the same inverter; enable this diagnostic entity in the Fronius integration. It is the percentage base for charge/discharge power limits. ID.4 SoC is read only as a planning snapshot when a new trip energy plan is created (maximum age 24 hours). Later ID.4 cloud updates are ignored during the charging session. Monitor and Shadow remain read-only; only Active writes device setpoints.",
         "data": {
           "ev_connected_entity": "go-e: Vehicle connected",
           "goe_pv_surplus_switch_entity": "go-e: PV surplus charging (fup)",
@@ -190,6 +190,7 @@
           "battery_protect_soc_pct": "Shared Reserva protection / global optimizer target (SoC %)",
           "battery_saver_discharge_pct": "Normal discharge power cap during energy scarcity (%)",
           "goe_phase_mode_entity": "go-e: Phase selection (psm)",
+          "ev_baseline_soc_pct": "ID.4: Independent battery baseline (SoC %)",
           "ev_planning_soc_entity": "ID.4: SoC for trip planning (not live feedback)",
           "ev_battery_capacity_kwh": "ID.4: Usable battery capacity (kWh)",
           "fronius_charge_limit_entity": "Fronius: Battery charge power limit (%)",
@@ -216,6 +217,7 @@
           "battery_protect_soc_pct": "One shared target SoC for the existing Fronius battery-protection rule and the Global optimizer. With the Global optimizer enabled, below target −1 percentage point and with an EV connected, battery discharge is capped to current household base load plus 25%; normal discharge is released only above target +1 percentage point. The existing battery protection also uses this target during forecast energy deficits. Native Fronius minimum and backup reserves remain untouched.",
           "battery_saver_discharge_pct": "Maximum normal discharge power during expected energy scarcity. The cap is released when a grid peak is imminent and measurements are valid.",
           "goe_phase_mode_entity": "Map the go-e APIv2 psm select entity (options 0=automatic, 1=single phase, 2=three phase). In PV ECO mode HEMS selects automatic so the wallbox follows its native ECO thresholds. A future scheduled grid top-up will select the lowest suitable phase count after the HEMS energy ledger authorizes a real shortfall. In v0.6.15 scheduled grid top-up remains blocked.",
+          "ev_baseline_soc_pct": "Independent minimum charge level for the ID.4 battery. When it falls below the threshold, HEMS plans a flexible recovery within a 24-hour window; charging does not have to start immediately. The target is calculated from a one-time ID.4 planning SoC snapshot and the configured usable capacity. Automatic and manual trip plans add their journey energy on top of this baseline. A 1-percentage-point hysteresis avoids unnecessary tiny top-ups. During an active charging session ID.4 SoC is never used as live feedback; delivered energy is accounted for only by the fresh GO-E session-energy counter.",
           "ev_planning_soc_entity": "ID.4 SoC entity for the one-time snapshot when a new trip plan is created. Later SoC updates are completely ignored for the same trip. Maximum accepted age: 24 hours.",
           "ev_battery_capacity_kwh": "Usable capacity of the exact ID.4 battery variant, not gross capacity. With 0 or an unconfirmed capacity, automatic grid top-up remains blocked.",
           "fronius_charge_limit_entity": "Maps “Battery charge power limit”. For forced discharge, HEMS uses a negative value; Fronius interprets this as a minimum discharge rate. Percentages are scaled against WChaMax (Battery power limit reference) and capped by the configured battery power.",

@@ -2986,6 +2986,7 @@ def test_global_optimizer_toggle_is_configured_on_device_control_page() -> None:
 
         assert "global_optimizer_enabled" not in economics_fields
         assert "global_optimizer_enabled" in control_fields
+        assert "ev_baseline_soc_pct" in control_fields
 
     asyncio.run(exercise())
 
@@ -3048,3 +3049,10 @@ def test_system_overview_version_matches_integration_release() -> None:
         "EV-Fahrtplanung",
     ):
         assert model_label in overview
+
+
+def test_ev_baseline_soc_target_is_normalized_and_defaults_to_forty_percent() -> None:
+    assert normalise_options({})["ev_baseline_soc_pct"] == 40.0
+    assert normalise_options({"ev_baseline_soc_pct": 12})["ev_baseline_soc_pct"] == 20.0
+    assert normalise_options({"ev_baseline_soc_pct": 95})["ev_baseline_soc_pct"] == 80.0
+

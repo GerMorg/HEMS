@@ -1,9 +1,58 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.3  
+**Version:** 0.9.4  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.9.4 – Unabhängiges ID.4-Basisniveau
+
+Das konfigurierbare Basisniveau ist ein eigenständiges Energieziel und kein
+zweiter Ladecontroller. Standardmäßig liegt es bei 40 % und kann zwischen
+20 % und 80 % eingestellt werden. Sinkt der akzeptierte ID.4-Planungs-Snapshot
+mehr als einen Prozentpunkt unter das Ziel, erstellt HEMS einen flexiblen
+Wiederherstellungsplan mit 24-Stunden-Horizont. Es wird nicht sofort mit
+maximaler Leistung geladen: PV-ECO bleibt vorrangig; eine Netz-Nachladung wird
+erst innerhalb des berechneten Ladefensters und nur bei bestätigtem
+GO-E-Strom-/Netzspielraum freigegeben.
+
+Bei einem Fahrtplan addiert HEMS den Batterieenergiebedarf der Strecke auf
+das Basisniveau. Das gilt für gelernte automatische und manuelle Sonderfahrten.
+Damit beschreibt die Zielenergie „Basisreserve plus Fahrt“, nicht nur die
+Strecke. Reicht der vorhandene SoC bereits aus, entsteht kein unnötiger
+Netz-Ladebedarf.
+
+Der einmalige ID.4-SoC-Snapshot wird je Energieplan eingefroren. Während einer
+aktiven Ladesitzung wird er nicht erneut als Live-Regelgröße gelesen. Bei
+einer bereits laufenden, noch verbundenen Sitzung kann ein gespeicherter
+Snapshot nur mit einem frischen, durchgängigen GO-E-Sitzungsenergiezähler
+fortgeschrieben werden. Fehlt diese Evidenz, bleibt die Planung in ECO und
+wartet statt blind nachzuladen. Bereits gelieferte Energie wird dem
+Basisziel gutgeschrieben. Baseline-only Recovery darf nie den
+Default/Basic-Notfallmodus verwenden; der bleibt ausschließlich echten
+zeitkritischen Fahrt-Shortfalls vorbehalten.
+
+```mermaid
+flowchart TD
+    A["ID.4 Planungs-Snapshot"] --> B{"SoC < Basisziel − 1 pp?"}
+    B -- "Nein" --> C["Kein Basis-Top-up"]
+    B -- "Ja" --> D["Flexibler 24h-Basisplan"]
+    E["Manueller / gelernter Fahrtplan"] --> F["Fahrtenergie berechnen"]
+    D --> G["Basisenergie"]
+    F --> H["Basisenergie + Fahrtenergie"]
+    G --> I["Energieplan einfrieren"]
+    H --> I
+    I --> J["PV-ECO und sichere Netzreserve bevorzugen"]
+    J --> K["GO-E Next Trip nur im berechneten Ladefenster"]
+    K --> L["GO-E Sitzungsenergie bilanziert Fortschritt"]
+    L --> M{"Basis-/Fahrtziel erreicht?"}
+    M -- "Nein" --> J
+    M -- "Ja" --> N["Zurück zu ECO"]
+```
+
+Der vorhandene Sensor **ID.4 trip plan status** zeigt Zielniveau, kombiniertes
+Energieziel, SoC-Snapshot und GO-E-basierten Wiederherstellungsfortschritt.
+Es wird kein zusätzlicher Sensor für dieselben Zwischenwerte angelegt.
 
 ## 0.9.3 – Verlässlicher Modellstatus
 
