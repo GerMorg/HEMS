@@ -366,3 +366,50 @@ def test_new_trip_uses_frozen_soc_plus_fresh_goe_energy_without_live_soc() -> No
         assert plan["minimum_target_soc_pct"] == 40.0
 
     asyncio.run(exercise())
+
+
+def test_baseline_session_counter_reset_blocks_additional_charging() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            CONF_EV_CHARGING_EFFICIENCY_PCT: 90.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    adapter.history.ev_energy_plan = {
+        "status": "ready",
+        "trip_key": "battery_baseline|40.0|77.00",
+        "source": "battery_baseline",
+        "minimum_target_soc_pct": 40.0,
+        "battery_capacity_kwh": 77.0,
+        "journey_ac_energy_wh": 0.0,
+        "goe_session_start_wh": 0.0,
+        "goe_session_energy_at_plan_wh": 500.0,
+        "goe_session_last_wh": 2500.0,
+        "initial_charge_energy_shortfall_wh": 17112,
+        "charge_energy_shortfall_wh": 15112,
+    }
+    adapter._goe_energy_limit_entities = lambda: ("number.goe_dwo", "sensor.goe_wh")
+    # A sudden reduction within the same connection must not re-authorize
+    # energy that could already have been delivered earlier in the session.
+    adapter._goe_session_energy_wh = lambda entity_id, now: (100.0, 3.0, None)
+    trip = {
+        "trip_key": "battery_baseline|40.0|77.00",
+        "source": "battery_baseline",
+    }
+
+    async def exercise() -> None:
+        plan = await adapter._get_or_create_ev_energy_plan(
+            trip,
+            {},
+            datetime.fromisoformat("2026-12-27T13:00:00+01:00"),
+            0.0,
+            connected=True,
+            charging_power_w=None,
+        )
+        assert plan["status"] == "waiting_for_energy_estimate"
+        assert "counter decreased" in plan["reason"]
+
+    asyncio.run(exercise())

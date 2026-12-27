@@ -2071,7 +2071,7 @@ class HEMSControlAdapter:
                 except (KeyError, TypeError, ValueError, OverflowError):
                     available_battery_wh = None
             if available_battery_wh is None:
-                if session_error or session_wh is None or session_wh > 25 or charging_is_active:
+                if session_error or session_wh is None or session_wh > 0.0 or charging_is_active:
                     return {
                         "status": "waiting_for_energy_estimate",
                         "reason": (
