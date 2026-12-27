@@ -1,9 +1,19 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.2  
+**Version:** 0.9.3  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.9.3 – Verlässlicher Modellstatus
+
+Die Diagnose `models_ready` wird aus expliziten Bereitschaftsbedingungen pro
+Modell berechnet. Ein vorhandener Kilometerstand allein aktiviert das
+Mobilitätslernen nicht: Für Abfahrtsgrenzen ist die GO-E-Verbindungsentität
+erforderlich. Die Diagnose zeigt Verbindungs- und Kilometerstandszuordnung
+getrennt an; fehlende Verbindungsdaten werden als eigener Blockierungsgrund
+ausgewiesen. Ein tatsächlich gelerntes Mobilitätsmodell (`learned`) zählt als
+bereit. Die Änderung betrifft ausschließlich Diagnose und Statusanzeige.
 
 ## 0.9.2 – Ereignisbasierte Mobilitätshistorie
 
@@ -95,7 +105,7 @@ Die Runtime-Diagnose ist unter **HEMS model runtime** zusammengefasst. Sie unter
 | PV-Verifikation | Automatisch | Gemessene PV-Leistung und zeitlich zuordenbare Prognosen |
 | Haushaltslastlernen | Automatisch | Gültige, zeitgestempelte Lastprofile; Konfidenz wächst mit der Historie |
 | Kalenderfeatures | Automatisch | HA-Zeitzone, Bundesland; optional HA-Kalender |
-| Mobilitätslernen | Bei GO-E-Verbindungs- oder Kilometerstandsquelle | Echte Verbindungsübergänge und neue, plausible Kilometerstände |
+| Mobilitätslernen | GO-E-Verbindungsentität; Kilometerstand optional für Distanzen | Echte Verbindungsübergänge; neue, plausible Kilometerstände für abgeschlossene Strecken |
 | Netzspitzenabschätzung | Automatisch | Ausreichend lückenlose 15-Minuten-Netzmessungen |
 | Economic Dispatch | Shadow-Economics oder Active + Global Optimizer | Frischer Batterie-SoC, Last- und PV-Prognose mit ausreichender Lastkonfidenz |
 | Global Optimizer | Explizit aktiviert, nur Active darf schreiben | Frische Telemetrie, vollständige Fronius-Zuordnung, Watchdog, Baselines und Readback |
