@@ -1880,7 +1880,7 @@ class HEMSControlAdapter:
             or data.get("ev_planning_soc_status") != "ok"
             or not isfinite(planning_soc) or not 0 <= planning_soc <= 100
             or not isfinite(age) or not 0 <= age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
-            or planning_soc >= baseline_pct - 3.0
+            or planning_soc >= baseline_pct - 1.0
         ):
             return None
 
@@ -2517,6 +2517,20 @@ class HEMSControlAdapter:
                 "planning_status": "waiting_for_energy_estimate",
                 "reason": energy_plan.get("reason"),
             }
+        elif (
+            trip.get("source") == "battery_baseline"
+            and energy_estimate_ready
+            and control_energy_wh <= 100
+        ):
+            schedule = {
+                **schedule,
+                "mode": "eco",
+                "planning_status": "baseline_recovered",
+                "reason": (
+                    "The GO-E session energy ledger confirms that the configured "
+                    "ID.4 baseline SoC target has been restored. Return to PV ECO."
+                ),
+            }
         elif target_energy_wh is not None and control_energy_wh <= 100:
             schedule = {
                 **schedule,
@@ -2524,7 +2538,7 @@ class HEMSControlAdapter:
                 "planning_status": "trip_energy_already_available",
                 "reason": (
                     "The stored planning snapshot shows that the vehicle already has "
-                    "enough energy for this trip. No grid top-up is required."
+                    "enough energy for the trip while respecting the configured baseline."
                 ),
             }
 
@@ -2879,6 +2893,12 @@ class HEMSControlAdapter:
                 available_energy_wh if energy_estimate_ready else None
             ),
             "journey_battery_energy_wh": energy_plan.get("journey_battery_energy_wh"),
+            "baseline_target_soc_pct": energy_plan.get("minimum_target_soc_pct"),
+            "baseline_target_energy_wh": energy_plan.get("minimum_battery_energy_wh"),
+            "combined_target_battery_energy_wh": energy_plan.get("target_battery_energy_wh"),
+            "baseline_recovered": bool(energy_plan.get("baseline_recovered")),
+            "baseline_session_progress_ac_wh": energy_plan.get("session_progress_ac_wh"),
+            "baseline_remaining_charge_energy_wh": energy_plan.get("remaining_charge_energy_wh"),
             "planning_soc_pct": energy_plan.get("planning_soc_pct"),
             "planning_soc_updated_at": energy_plan.get("planning_soc_updated_at"),
             "planning_soc_age_seconds": energy_plan.get("planning_soc_age_seconds"),

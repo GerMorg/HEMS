@@ -566,7 +566,13 @@ def _ev_control_summary(ev_control: dict) -> str | None:
     if planning_status == "waiting_for_energy_estimate":
         return "Fahrtplanung wartet auf gültigen ID.4-SoC-Snapshot / Batteriekapazität"
     if planning_status == "trip_energy_already_available":
-        return "Fahrtenergie bereits vorhanden – kein Netz-Nachladen erforderlich"
+        return "Fahrtenergie inklusive ID.4-Basisniveau bereits vorhanden"
+    if planning_status == "baseline_recovered":
+        return "ID.4-Basisniveau erreicht – zurück zu PV-Überschussladen"
+    if planning_status == "baseline_recovery":
+        target = ev_control.get("baseline_target_soc_pct")
+        target_text = f"{target:.0f} %" if isinstance(target, (int, float)) else "konfiguriertes Niveau"
+        return f"ID.4-Basisladung geplant – Ziel {target_text}, ohne Fahrtzeitdruck"
     status = ev_control.get("status")
     if ev_control.get("default_fallback_blocked"):
         return "Sofortladen gesperrt – Sicherheitsvoraussetzung fehlt"
@@ -643,7 +649,9 @@ def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
         ev_control = (data.get("control_status") or {}).get("ev") or {}
         if (
             data.get("mode") == "active"
-            and ev_control.get("source") in {"mobility_history", "solar_overflow"}
+            and ev_control.get("source") in {
+                "mobility_history", "solar_overflow", "battery_baseline"
+            }
             and ev_control.get("departure_at")
         ):
             summary = _ev_control_summary(ev_control)
@@ -738,6 +746,12 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "charge_energy_shortfall_wh": ev_control.get("charge_energy_shortfall_wh"),
                 "available_vehicle_energy_wh": ev_control.get("available_vehicle_energy_wh"),
                 "journey_battery_energy_wh": ev_control.get("journey_battery_energy_wh"),
+                "baseline_target_soc_pct": ev_control.get("baseline_target_soc_pct"),
+                "baseline_target_energy_wh": ev_control.get("baseline_target_energy_wh"),
+                "combined_target_battery_energy_wh": ev_control.get("combined_target_battery_energy_wh"),
+                "baseline_recovered": ev_control.get("baseline_recovered", False),
+                "baseline_session_progress_ac_wh": ev_control.get("baseline_session_progress_ac_wh"),
+                "baseline_remaining_charge_energy_wh": ev_control.get("baseline_remaining_charge_energy_wh"),
                 "planning_soc_pct": ev_control.get("planning_soc_pct"),
                 "planning_soc_updated_at": ev_control.get("planning_soc_updated_at"),
                 "planning_soc_age_seconds": ev_control.get("planning_soc_age_seconds"),
