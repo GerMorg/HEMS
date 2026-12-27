@@ -266,7 +266,7 @@ def test_baseline_recovery_trip_arms_below_one_point_hysteresis() -> None:
     assert trip is not None
     assert trip["source"] == "battery_baseline"
     assert trip["required_energy_wh"] == 0.0
-    assert trip["departure_at"] == now.replace(hour=12) + __import__("datetime").timedelta(hours=24)
+    assert trip["departure_at"] == datetime.fromisoformat("2026-12-28T12:00:00+01:00")
 
     data["ev_planning_soc_pct"] = 39.2
     assert adapter._baseline_recovery_trip(data, now) is None

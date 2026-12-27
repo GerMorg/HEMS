@@ -1933,6 +1933,15 @@ class HEMSControlAdapter:
             isinstance(existing, dict)
             and existing.get("trip_key") == trip_key
             and existing.get("status") == "ready"
+            and existing.get("minimum_target_soc_pct") == float(self._option(
+                CONF_EV_BASELINE_SOC_PCT,
+                DEFAULTS[CONF_EV_BASELINE_SOC_PCT],
+            ))
+            and existing.get("battery_capacity_kwh") == round(float(self._option(
+                CONF_EV_BATTERY_CAPACITY_KWH,
+                DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
+            )), 2)
+            and existing.get("journey_ac_energy_wh") == round(float(journey_ac_energy_wh))
         ):
             plan = dict(existing)
             if plan.get("source") == "battery_baseline" and connected is not False:
@@ -2026,7 +2035,12 @@ class HEMSControlAdapter:
             except (TypeError, ValueError, OverflowError):
                 charging_is_active = True
             anchor = existing if isinstance(existing, dict) and existing.get("status") == "ready" else None
-            if not session_error and session_wh is not None and anchor is not None:
+            if (
+                not session_error
+                and session_wh is not None
+                and float(session_wh) > 25.0
+                and anchor is not None
+            ):
                 try:
                     anchor_available = float(anchor["available_battery_energy_wh"])
                     anchor_start = float(anchor.get("goe_session_start_wh", 0.0))
