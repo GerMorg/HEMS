@@ -25,6 +25,7 @@ from .const import (
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_BATTERY_STANDBY_ENTITY,
     CONF_EV_BATTERY_CAPACITY_KWH,
+    CONF_EV_BASELINE_SOC_PCT,
     CONF_EV_CHARGING_EFFICIENCY_PCT,
     CONF_EV_CHARGING_PHASES,
     CONF_EV_CONNECTED_ENTITY,
@@ -1858,6 +1859,57 @@ class HEMSControlAdapter:
             "trip_key": trip_key,
         }
 
+    def _baseline_recovery_trip(self, data: dict, now: datetime) -> dict | None:
+        """Build a non-urgent 24-hour recovery target when no trip is imminent."""
+        try:
+            capacity_kwh = float(self._option(
+                CONF_EV_BATTERY_CAPACITY_KWH,
+                DEFAULTS[CONF_EV_BATTERY_CAPACITY_KWH],
+            ))
+            baseline_pct = float(self._option(
+                CONF_EV_BASELINE_SOC_PCT,
+                DEFAULTS[CONF_EV_BASELINE_SOC_PCT],
+            ))
+            planning_soc = float(data.get("ev_planning_soc_pct"))
+            age = float(data.get("ev_planning_soc_age_seconds"))
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if (
+            not isfinite(capacity_kwh) or not 1 <= capacity_kwh <= 120
+            or not isfinite(baseline_pct) or not 20 <= baseline_pct <= 80
+            or data.get("ev_planning_soc_status") != "ok"
+            or not isfinite(planning_soc) or not 0 <= planning_soc <= 100
+            or not isfinite(age) or not 0 <= age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
+            or planning_soc >= baseline_pct - 3.0
+        ):
+            return None
+
+        trip_key = f"battery_baseline|{baseline_pct:.1f}|{capacity_kwh:.2f}"
+        existing = self.history.ev_energy_plan
+        departure = now + timedelta(hours=24)
+        if (
+            isinstance(existing, dict)
+            and existing.get("source") == "battery_baseline"
+            and existing.get("trip_key") == trip_key
+        ):
+            saved_departure = existing.get("departure_at")
+            if isinstance(saved_departure, str):
+                try:
+                    parsed = datetime.fromisoformat(saved_departure.replace("Z", "+00:00"))
+                    if parsed.tzinfo is not None and parsed > now:
+                        departure = parsed
+                except ValueError:
+                    pass
+        return {
+            "status": "baseline_recovery",
+            "source": "battery_baseline",
+            "trip_key": trip_key,
+            "departure_at": departure,
+            "required_energy_wh": 0.0,
+            "distance_km": 0.0,
+            "baseline_soc_target_pct": baseline_pct,
+        }
+
     async def _get_or_create_ev_energy_plan(
         self,
         trip: dict,
@@ -1868,12 +1920,12 @@ class HEMSControlAdapter:
         connected: bool | None = False,
         charging_power_w: float | None = None,
     ) -> dict:
-        """Freeze one planning-only ID.4 SoC snapshot into a persistent GO-E Wh target."""
+        """Freeze an ID.4 planning snapshot and add the configured SoC floor to trips."""
         trip_key = trip.get("trip_key")
         if not trip_key or journey_ac_energy_wh is None:
             return {
                 "status": "unavailable",
-                "reason": "No complete trip identity or journey energy requirement is available.",
+                "reason": "No complete trip identity or energy target is available.",
             }
 
         existing = self.history.ev_energy_plan
@@ -1882,39 +1934,38 @@ class HEMSControlAdapter:
             and existing.get("trip_key") == trip_key
             and existing.get("status") == "ready"
         ):
-            return dict(existing)
-
-        # Never sample ID.4 cloud data once a connected charging session has
-        # started. A learned trip without a prior snapshot stays ECO until a
-        # later trip-planning event can safely create one.
-        if connected is not False:
-            try:
-                charging_is_active = (
-                    charging_power_w is not None
-                    and abs(float(charging_power_w)) > 150
+            plan = dict(existing)
+            if plan.get("source") == "battery_baseline" and connected is not False:
+                _, wh_entity_id = self._goe_energy_limit_entities()
+                session_wh, session_age, session_error = self._goe_session_energy_wh(
+                    wh_entity_id, now
                 )
-            except (TypeError, ValueError, OverflowError):
-                charging_is_active = True
-            if charging_is_active:
-                return {
-                    "status": "waiting_for_energy_estimate",
-                    "reason": (
-                        "A charging session is active; ID.4 SoC is not "
-                        "used as live feedback."
-                    ),
-                }
-            _, wh_entity_id = self._goe_energy_limit_entities()
-            session_wh, _, session_error = self._goe_session_energy_wh(
-                wh_entity_id, now
-            )
-            if session_error or session_wh is None or session_wh > 0:
-                return {
-                    "status": "waiting_for_energy_estimate",
-                    "reason": (
-                        "GO-E does not confirm a fresh, empty charging session. "
-                        "A new ID.4 planning snapshot is not read during charging."
-                    ),
-                }
+                try:
+                    start_wh = float(plan.get("goe_session_start_wh", 0.0))
+                    initial_target = float(plan.get(
+                        "initial_charge_energy_shortfall_wh",
+                        plan.get("charge_energy_shortfall_wh"),
+                    ))
+                    delivered_wh = max(0.0, float(session_wh) - start_wh)
+                except (TypeError, ValueError, OverflowError):
+                    session_error = session_error or "The stored GO-E session ledger is invalid."
+                    initial_target = 0.0
+                    delivered_wh = 0.0
+                if not session_error and session_wh is not None:
+                    remaining_wh = max(0.0, initial_target - delivered_wh)
+                    plan.update(
+                        {
+                            "session_energy_wh": round(session_wh),
+                            "session_energy_age_seconds": round(session_age or 0),
+                            "session_progress_ac_wh": round(delivered_wh),
+                            "remaining_charge_energy_wh": round(remaining_wh),
+                            "charge_energy_shortfall_wh": int(ceil(remaining_wh)),
+                            "baseline_recovered": remaining_wh <= 100,
+                        }
+                    )
+                    if remaining_wh <= 100:
+                        plan["charge_energy_shortfall_wh"] = 0
+            return plan
 
         try:
             capacity_kwh = float(self._option(
@@ -1926,55 +1977,125 @@ class HEMSControlAdapter:
                 DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
             ))
             journey_ac_wh = float(journey_ac_energy_wh)
-            planning_soc = float(data.get("ev_planning_soc_pct"))
-            planning_soc_age = float(data.get("ev_planning_soc_age_seconds"))
+            baseline_pct = float(self._option(
+                CONF_EV_BASELINE_SOC_PCT,
+                DEFAULTS[CONF_EV_BASELINE_SOC_PCT],
+            ))
         except (TypeError, ValueError, OverflowError):
             return {
                 "status": "waiting_for_energy_estimate",
-                "reason": (
-                    "Map an ID.4 planning-only SoC sensor and configure "
-                    "usable battery capacity."
-                ),
+                "reason": "Configure usable ID.4 battery capacity and valid charging efficiency.",
             }
 
         if (
             not isfinite(capacity_kwh) or not 1 <= capacity_kwh <= 120
             or not isfinite(efficiency_pct) or not 80 <= efficiency_pct <= 100
-            or not isfinite(journey_ac_wh) or not 100 <= journey_ac_wh <= 200_000
+            or not isfinite(journey_ac_wh) or not 0 <= journey_ac_wh <= 200_000
+            or (0 < journey_ac_wh < 100)
+            or not isfinite(baseline_pct) or not 20 <= baseline_pct <= 80
         ):
             return {
                 "status": "waiting_for_energy_estimate",
-                "reason": (
-                    "Usable ID.4 capacity, charging efficiency or journey "
-                    "energy is invalid."
-                ),
-            }
-        if (
-            data.get("ev_planning_soc_status") != "ok"
-            or not isfinite(planning_soc) or not 0 <= planning_soc <= 100
-            or not isfinite(planning_soc_age)
-            or not 0 <= planning_soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
-        ):
-            return {
-                "status": "waiting_for_energy_estimate",
-                "reason": (
-                    "A valid ID.4 SoC snapshot no older than 24 hours is "
-                    "required for a new trip plan."
-                ),
-                "planning_soc_status": data.get("ev_planning_soc_status"),
-                "planning_soc_age_seconds": data.get("ev_planning_soc_age_seconds"),
+                "reason": "Usable ID.4 capacity, baseline SoC, efficiency or journey energy is invalid.",
             }
 
-        available_battery_wh = capacity_kwh * 1000.0 * planning_soc / 100.0
+        battery_capacity_wh = capacity_kwh * 1000.0
+        minimum_battery_wh = battery_capacity_wh * baseline_pct / 100.0
+        efficiency = efficiency_pct / 100.0
+        planning_soc = None
+        planning_soc_age = None
+        planning_soc_updated_at = None
+        session_wh = 0.0
+        session_start_wh = 0.0
+        session_age = None
+        available_battery_wh = None
+
+        # A previous frozen snapshot plus fresh GO-E session energy is a valid
+        # energy ledger for a still-connected car. It avoids delayed VW telemetry
+        # during charging and allows later plans to include already delivered Wh.
+        if connected is not False:
+            _, wh_entity_id = self._goe_energy_limit_entities()
+            session_wh, session_age, session_error = self._goe_session_energy_wh(
+                wh_entity_id, now
+            )
+            try:
+                charging_is_active = (
+                    charging_power_w is not None
+                    and abs(float(charging_power_w)) > 150
+                )
+            except (TypeError, ValueError, OverflowError):
+                charging_is_active = True
+            anchor = existing if isinstance(existing, dict) and existing.get("status") == "ready" else None
+            if not session_error and session_wh is not None and anchor is not None:
+                try:
+                    anchor_available = float(anchor["available_battery_energy_wh"])
+                    anchor_start = float(anchor.get("goe_session_start_wh", 0.0))
+                    anchor_capacity = float(anchor["battery_capacity_kwh"])
+                    anchor_efficiency = float(anchor["charging_efficiency_pct"]) / 100.0
+                    same_session = (
+                        abs(anchor_capacity - capacity_kwh) < 0.05
+                        and abs(anchor_efficiency - efficiency) < 0.001
+                        and float(session_wh) >= anchor_start - 25.0
+                    )
+                    if same_session:
+                        session_start_wh = anchor_start
+                        delivered_ac_wh = max(0.0, float(session_wh) - anchor_start)
+                        available_battery_wh = min(
+                            battery_capacity_wh,
+                            anchor_available + delivered_ac_wh * efficiency,
+                        )
+                        planning_soc = float(anchor["planning_soc_pct"])
+                        planning_soc_age = anchor.get("planning_soc_age_seconds")
+                        planning_soc_updated_at = anchor.get("planning_soc_updated_at")
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    available_battery_wh = None
+            if available_battery_wh is None:
+                if session_error or session_wh is None or session_wh > 25 or charging_is_active:
+                    return {
+                        "status": "waiting_for_energy_estimate",
+                        "reason": (
+                            "A fresh ID.4 planning snapshot or a previous frozen snapshot "
+                            "with a continuous, fresh GO-E session-energy ledger is required. "
+                            "ID.4 telemetry is never sampled during active charging."
+                        ),
+                        "session_energy_age_seconds": session_age,
+                    }
+                session_start_wh = float(session_wh)
+
+        if available_battery_wh is None:
+            try:
+                planning_soc = float(data.get("ev_planning_soc_pct"))
+                planning_soc_age = float(data.get("ev_planning_soc_age_seconds"))
+                planning_soc_updated_at = data.get("ev_planning_soc_updated_at")
+            except (TypeError, ValueError, OverflowError):
+                return {
+                    "status": "waiting_for_energy_estimate",
+                    "reason": "Map an ID.4 planning-only SoC entity and configure usable battery capacity.",
+                }
+            if (
+                data.get("ev_planning_soc_status") != "ok"
+                or not isfinite(planning_soc) or not 0 <= planning_soc <= 100
+                or not isfinite(planning_soc_age)
+                or not 0 <= planning_soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
+            ):
+                return {
+                    "status": "waiting_for_energy_estimate",
+                    "reason": "A valid ID.4 planning SoC snapshot no older than 24 hours is required.",
+                    "planning_soc_status": data.get("ev_planning_soc_status"),
+                    "planning_soc_age_seconds": data.get("ev_planning_soc_age_seconds"),
+                }
+            available_battery_wh = battery_capacity_wh * planning_soc / 100.0
+
         shortfall_ac_wh = required_ev_charge_shortfall_ac_wh(
             journey_ac_energy_wh=journey_ac_wh,
             available_battery_energy_wh=available_battery_wh,
             charging_efficiency_pct=efficiency_pct,
+            minimum_battery_energy_wh=minimum_battery_wh,
         )
         if shortfall_ac_wh is None:
             return {
                 "status": "waiting_for_energy_estimate",
-                "reason": "The calculated ID.4 energy shortfall is outside safe bounds.",
+                "reason": "The calculated ID.4 trip-plus-baseline energy target is outside safe bounds.",
             }
 
         plan = {
@@ -1982,16 +2103,27 @@ class HEMSControlAdapter:
             "trip_key": str(trip_key),
             "source": trip.get("source", trip.get("status")),
             "created_at": now.isoformat(),
-            "planning_soc_pct": round(planning_soc, 1),
-            "planning_soc_updated_at": data.get("ev_planning_soc_updated_at"),
-            "planning_soc_age_seconds": round(planning_soc_age),
+            "departure_at": (
+                trip.get("departure_at").isoformat()
+                if isinstance(trip.get("departure_at"), datetime)
+                else trip.get("departure_at")
+            ),
+            "planning_soc_pct": round(float(planning_soc), 1),
+            "planning_soc_updated_at": planning_soc_updated_at,
+            "planning_soc_age_seconds": round(float(planning_soc_age)) if planning_soc_age is not None else None,
             "battery_capacity_kwh": round(capacity_kwh, 2),
             "charging_efficiency_pct": round(efficiency_pct, 1),
+            "minimum_target_soc_pct": round(baseline_pct, 1),
+            "minimum_battery_energy_wh": round(minimum_battery_wh),
+            "target_battery_energy_wh": round(minimum_battery_wh + journey_ac_wh * efficiency),
             "journey_distance_km": trip.get("distance_km"),
             "journey_ac_energy_wh": round(journey_ac_wh),
-            "journey_battery_energy_wh": round(journey_ac_wh * efficiency_pct / 100.0),
+            "journey_battery_energy_wh": round(journey_ac_wh * efficiency),
             "available_battery_energy_wh": round(available_battery_wh),
             "charge_energy_shortfall_wh": int(shortfall_ac_wh),
+            "initial_charge_energy_shortfall_wh": int(shortfall_ac_wh),
+            "goe_session_start_wh": round(session_start_wh, 1),
+            "goe_session_energy_at_plan_wh": round(float(session_wh or 0.0), 1),
         }
         self.history.set_ev_energy_plan(plan)
         await self.history.async_save(force=True)
@@ -2196,6 +2328,10 @@ class HEMSControlAdapter:
                 "PV telemetry is sent only while the vehicle is physically connected.",
                 now=now,
             )
+            pending_plan = self.history.ev_energy_plan
+            if isinstance(pending_plan, dict) and pending_plan.get("source") == "battery_baseline":
+                self.history.clear_ev_energy_plan()
+                await self.history.async_save(force=True)
 
         sensor_ages = data.get("sensor_age_seconds", {})
         # The EV charging-power input is accepted only from the mapped GO-E
@@ -2215,6 +2351,25 @@ class HEMSControlAdapter:
         target_energy_wh = trip.get("required_energy_wh")
         if not isinstance(target_energy_wh, (int, float)):
             target_energy_wh = None
+
+        # Maintain the independent reserve even without an imminent trip.
+        # Near-term automatic/manual trip plans include the same floor below.
+        trip_horizon_seconds = (
+            (departure.astimezone(UTC) - now.astimezone(UTC)).total_seconds()
+            if departure is not None
+            else None
+        )
+        if departure is None or trip_horizon_seconds > 24 * 3600:
+            baseline_trip = self._baseline_recovery_trip(data, now) if connected else None
+            if baseline_trip is not None:
+                trip = baseline_trip
+                departure = baseline_trip["departure_at"]
+                target_energy_wh = 0.0
+            elif departure is not None and trip_horizon_seconds > 24 * 3600:
+                # Do not freeze a long-range trip snapshot before it enters the
+                # native go-e 24-hour time-of-day scheduling horizon.
+                trip = {**trip, "required_energy_wh": None}
+                target_energy_wh = None
         phases = int(
             self._option(CONF_EV_CHARGING_PHASES, DEFAULTS[CONF_EV_CHARGING_PHASES])
         )
