@@ -1961,52 +1961,77 @@ class HEMSControlAdapter:
                 session_wh, session_age, session_error = self._goe_session_energy_wh(
                     wh_entity_id, now
                 )
+                if session_error or session_wh is None:
+                    return {
+                        "status": "waiting_for_energy_estimate",
+                        "reason": (
+                            "The fresh GO-E session-energy counter is unavailable. "
+                            "Baseline charging is paused; the last saved deficit is "
+                            "not reused as a live authorization."
+                        ),
+                        "session_energy_age_seconds": session_age,
+                    }
                 try:
                     start_wh = float(plan.get("goe_session_start_wh", 0.0))
-                    initial_target = float(plan.get(
-                        "initial_charge_energy_shortfall_wh",
-                        plan.get("charge_energy_shortfall_wh"),
-                    ))
-                    delivered_wh = max(0.0, float(session_wh) - start_wh)
-                except (TypeError, ValueError, OverflowError):
-                    session_error = session_error or "The stored GO-E session ledger is invalid."
-                    initial_target = 0.0
-                    delivered_wh = 0.0
-                if not session_error and session_wh is not None:
+                    initial_target = float(
+                        plan.get(
+                            "initial_charge_energy_shortfall_wh",
+                            plan.get("charge_energy_shortfall_wh"),
+                        )
+                    )
                     last_session_wh = float(
                         plan.get(
                             "goe_session_last_wh",
                             plan.get("goe_session_energy_at_plan_wh", start_wh),
                         )
                     )
-                    if float(session_wh) < last_session_wh - 25.0:
-                        return {
-                            "status": "waiting_for_energy_estimate",
-                            "reason": (
-                                "The GO-E session-energy counter decreased during the "
-                                "same connected session. Baseline recovery is paused "
-                                "until a new, continuous session ledger is confirmed."
-                            ),
-                            "session_energy_age_seconds": session_age,
-                        }
-                    remaining_wh = max(0.0, initial_target - delivered_wh)
-                    plan.update(
-                        {
-                            "session_energy_wh": round(session_wh),
-                            "session_energy_age_seconds": round(session_age or 0),
-                            "session_energy_last_wh": round(session_wh),
-                            "goe_session_last_wh": round(session_wh),
-                            "session_progress_ac_wh": round(delivered_wh),
-                            "remaining_charge_energy_wh": round(remaining_wh),
-                            "charge_energy_shortfall_wh": int(ceil(remaining_wh)),
-                            "baseline_recovered": remaining_wh <= 100,
-                        }
+                    persisted_session_wh = float(
+                        plan.get("goe_session_persisted_wh", start_wh)
                     )
-                    if remaining_wh <= 100:
-                        plan["charge_energy_shortfall_wh"] = 0
+                    current_session_wh = float(session_wh)
+                except (TypeError, ValueError, OverflowError):
+                    return {
+                        "status": "waiting_for_energy_estimate",
+                        "reason": "The stored GO-E session-energy ledger is invalid.",
+                        "session_energy_age_seconds": session_age,
+                    }
+                if current_session_wh < last_session_wh - 25.0:
+                    return {
+                        "status": "waiting_for_energy_estimate",
+                        "reason": (
+                            "The GO-E session-energy counter decreased during the "
+                            "same connected session. Baseline recovery is paused "
+                            "until a new, continuous session ledger is confirmed."
+                        ),
+                        "session_energy_age_seconds": session_age,
+                    }
+                delivered_wh = max(0.0, current_session_wh - start_wh)
+                remaining_wh = max(0.0, initial_target - delivered_wh)
+                plan.update(
+                    {
+                        "session_energy_wh": round(current_session_wh),
+                        "session_energy_age_seconds": round(session_age or 0),
+                        "session_energy_last_wh": round(current_session_wh),
+                        "goe_session_last_wh": round(current_session_wh),
+                        "session_progress_ac_wh": round(delivered_wh),
+                        "remaining_charge_energy_wh": round(remaining_wh),
+                        "charge_energy_shortfall_wh": int(ceil(remaining_wh)),
+                        "baseline_recovered": remaining_wh <= 100,
+                    }
+                )
+                if remaining_wh <= 100:
+                    plan["charge_energy_shortfall_wh"] = 0
+                self.history.set_ev_energy_plan(plan)
+                # Persist the monotonic session meter periodically. A restart
+                # cannot re-authorize a large amount already delivered.
+                if (
+                    current_session_wh - persisted_session_wh >= 250.0
+                    or remaining_wh <= 100
+                ):
+                    plan["goe_session_persisted_wh"] = round(current_session_wh)
                     self.history.set_ev_energy_plan(plan)
-                    # In-memory progress is refreshed every control cycle.
-                    # The history layer throttles persistent raw-store writes.
+                    await self.history.async_save(force=True)
+                else:
                     await self.history.async_save()
             return plan
 
@@ -2228,6 +2253,8 @@ class HEMSControlAdapter:
             "initial_charge_energy_shortfall_wh": int(shortfall_ac_wh),
             "goe_session_start_wh": round(session_start_wh, 1),
             "goe_session_energy_at_plan_wh": round(float(session_wh or 0.0), 1),
+            "goe_session_last_wh": round(float(session_wh or 0.0), 1),
+            "goe_session_persisted_wh": round(float(session_wh or 0.0), 1),
         }
         self.history.set_ev_energy_plan(plan)
         await self.history.async_save(force=True)

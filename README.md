@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.9.0 alpha / forecast grid-aware battery charging (hardware validation pending)**
+> **Current status — v0.9.4 alpha / ID.4 baseline recovery and coordinated EV/battery planning (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -26,30 +26,43 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 > - Lean sensor inventory: core measurements, key forecasts and outcome metrics remain separate entities; intermediate values are grouped as attributes and retired HEMS entity IDs are removed safely.
 > - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and distance-based departure planning with a one-time ID.4 SoC planning snapshot, a persisted GO-E Wh target, and GO-E-only live charging feedback, Fronius battery-discharge release above the configured protection reserve, GO-e setpoint readback with bounded timeout and transition-aware baseline restoration.
 
-## Manual departure priority
+## ID.4 battery baseline and trip priority
 
-A manually submitted ID.4 journey has the highest EV planning priority, but
-v0.6.15 deliberately separates **journey energy** from **energy to add**. HEMS
-converts the entered or learned distance into a conservative AC energy
-requirement in Wh using configured consumption, charging efficiency and buffer.
-That value alone does not prove a battery shortfall.
+The configurable ID.4 baseline is an independent minimum battery level
+(default 40%, adjustable from 20–80%). When the frozen planning snapshot is
+more than one percentage point below that level, HEMS creates a non-urgent
+recovery plan even when no journey is scheduled. It does not invent a
+departure time: native PV ECO stays active while measured export or the
+conservative next-hour PV forecast indicates surplus. Only when fresh PV,
+household-load, GO-E and grid data show no likely surplus and sufficient
+quarter-hour grid headroom may HEMS begin a maintenance tranche. It uses the
+lowest supported current and the native GO-E DWO energy ceiling, supervised
+by the fresh WH session-energy counter. Baseline-only maintenance does not
+write GO-E Next Trip's stop-time parameter (att).
 
-For each new trip, HEMS calculates the required battery energy from distance,
-configured consumption and buffer, then reads the configured ID.4 SoC once
-(maximum age 24 hours) together with the exact usable battery capacity. It
-converts only the battery-side deficit into GO-E AC energy Wh and persists the
-result per trip. If the ID.4 already has enough energy, the target is 0 Wh and
-HEMS keeps GO-E in ECO rather than adding the whole commute energy.
+A manually submitted ID.4 journey has the highest EV planning priority.
+HEMS converts the entered or learned distance into a conservative AC energy
+requirement in Wh using configured consumption, charging efficiency and
+buffer. For each new journey, it adds the required battery-side journey energy
+on top of the configured baseline floor and reads the configured ID.4 SoC
+once (maximum age 24 hours) together with the exact usable battery capacity.
+If the snapshot already covers both the journey and baseline, no grid top-up
+is planned. If the combined target exceeds usable capacity, HEMS caps it at
+100% and exposes the reduced effective reserve floor; a journey that alone
+exceeds the pack capacity is marked as not fully achievable.
 
-The stored shortfall is frozen for that trip and survives a Home Assistant
-restart. Later ID.4 SoC/range/cloud-power updates are ignored. During charging,
-HEMS uses GO-E session energy, current/connection telemetry and its own
-grid/PV/battery calculations only. It chooses the lowest current and phase
-count that can deliver the stored shortfall with a 15% duration reserve and
-15-minute margin; native go-e Next Trip / Automatic Stop is preferred, while
-Default/Basic remains a supervised best-effort fallback only when the deadline
-cannot otherwise be met. The charger-side DWO energy ceiling and fresh GO-E
-session energy (Wh) bound the fallback.
+The stored planning snapshot and energy ledger survive a Home Assistant
+restart. Later ID.4 SoC/range/cloud-power updates are ignored while charging.
+During a connected session, HEMS uses only the fresh GO-E session-energy
+counter, current/connection telemetry and its own grid/PV/battery calculations.
+Automatic and manual trips retain their real departure deadline and use the
+existing lowest-feasible-current/phase planner, preferring native Next Trip.
+Default/Basic remains a supervised trip fallback only when a genuine urgent
+departure cannot otherwise be met. For standalone baseline maintenance,
+Default/Basic is used only as a separate lowest-current DWO-bounded tranche;
+it does not use Next Trip's time stop. A stale, missing or decreasing GO-E
+session counter blocks further baseline authorization rather than reusing a
+saved deficit as a live command.
 
 **Fronius battery support:** HEMS may lower the battery discharge power limit when the conservative 24-hour PV outlook is below household demand and the battery SoC is below its protection target. It releases the limit for an imminent 15-minute grid peak. It never writes the inverter AC power limit, battery grid-charging mode, native minimum reserve or backup reserve. Active Fronius setpoints require the official integration's automatic-revert option; that integration already resends active limits on its 15-minute heartbeat.
 
