@@ -8,6 +8,7 @@
 - Baseline-only recovery keeps native PV ECO active when measured export or the conservative next-hour PV outlook indicates surplus.
 - Only when fresh PV, household-load, GO-E power, grid-export and quarter-hour grid-projection data show no likely PV surplus and sufficient grid headroom may HEMS begin a maintenance tranche. It uses the lowest supported live current and a native GO-E DWO energy ceiling measured by the GO-E WH session counter.
 - Baseline-only maintenance does not use GO-E Next Trip (att) and is not treated as an urgent Default/Basic trip fallback. Actual manual and automatic journeys keep their real departure plan and have their journey energy added on top of the baseline.
+- The combined target is physically capped at the configured usable battery capacity. If trip plus baseline do not fit, HEMS exposes the reduced effective reserve floor and whether the journey itself exceeds the pack capacity.
 
 ## Data integrity and safety
 

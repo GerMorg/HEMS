@@ -363,6 +363,7 @@ def required_ev_charge_shortfall_ac_wh(
     available_battery_energy_wh: float | None,
     charging_efficiency_pct: float,
     minimum_battery_energy_wh: float = 0.0,
+    battery_capacity_wh: float = 120_000.0,
 ) -> float | None:
     """Return wallbox energy for a trip plus an independent minimum SoC floor.
 
@@ -378,14 +379,20 @@ def required_ev_charge_shortfall_ac_wh(
         available_battery_energy_wh,
         charging_efficiency_pct,
         minimum_battery_energy_wh,
+        battery_capacity_wh,
     )
     if any(isinstance(value, bool) for value in values):
         return None
     try:
-        journey_ac, available, efficiency, minimum = (float(value) for value in values)
+        journey_ac, available, efficiency, minimum, capacity = (
+            float(value) for value in values
+        )
     except (TypeError, ValueError, OverflowError):
         return None
-    if not all(isfinite(value) for value in (journey_ac, available, efficiency, minimum)):
+    if not all(
+        isfinite(value)
+        for value in (journey_ac, available, efficiency, minimum, capacity)
+    ):
         return None
     if (
         not 0 <= journey_ac <= 200_000
@@ -393,11 +400,18 @@ def required_ev_charge_shortfall_ac_wh(
         or not 0 <= available <= 120_000
         or not 80 <= efficiency <= 100
         or not 0 <= minimum <= 120_000
-        or journey_ac * efficiency / 100.0 + minimum > 200_000
+        or not 1_000 <= capacity <= 120_000
         or (journey_ac == 0 and minimum <= 0)
     ):
         return None
-    required_battery_wh = journey_ac * efficiency / 100.0 + minimum
+    # The combined target can never exceed the configured usable battery
+    # capacity. If trip plus baseline do not fit, the physical maximum is
+    # planned and the caller reports that the requested trip reserve was
+    # capacity-limited.
+    required_battery_wh = min(
+        capacity,
+        journey_ac * efficiency / 100.0 + minimum,
+    )
     battery_shortfall_wh = max(0.0, required_battery_wh - available)
     return float(ceil(battery_shortfall_wh / (efficiency / 100.0) - 1e-9))
 

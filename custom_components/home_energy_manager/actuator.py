@@ -2155,6 +2155,7 @@ class HEMSControlAdapter:
             available_battery_energy_wh=available_battery_wh,
             charging_efficiency_pct=efficiency_pct,
             minimum_battery_energy_wh=minimum_battery_wh,
+            battery_capacity_wh=battery_capacity_wh,
         )
         if shortfall_ac_wh is None:
             return {
@@ -2186,7 +2187,39 @@ class HEMSControlAdapter:
             "charging_efficiency_pct": round(efficiency_pct, 1),
             "minimum_target_soc_pct": round(baseline_pct, 1),
             "minimum_battery_energy_wh": round(minimum_battery_wh),
-            "target_battery_energy_wh": round(minimum_battery_wh + journey_ac_wh * efficiency),
+            "target_battery_energy_wh": round(
+                min(
+                    battery_capacity_wh,
+                    minimum_battery_wh + journey_ac_wh * efficiency,
+                )
+            ),
+            "effective_minimum_battery_energy_wh": round(
+                max(
+                    0.0,
+                    min(battery_capacity_wh, minimum_battery_wh + journey_ac_wh * efficiency)
+                    - journey_ac_wh * efficiency,
+                )
+            ),
+            "effective_minimum_target_soc_pct": round(
+                max(
+                    0.0,
+                    min(
+                        battery_capacity_wh,
+                        minimum_battery_wh + journey_ac_wh * efficiency,
+                    )
+                    - journey_ac_wh * efficiency,
+                )
+                / battery_capacity_wh
+                * 100.0,
+                1,
+            ),
+            "target_capacity_limited": (
+                minimum_battery_wh + journey_ac_wh * efficiency
+                > battery_capacity_wh + 1.0
+            ),
+            "trip_energy_exceeds_capacity": (
+                journey_ac_wh * efficiency > battery_capacity_wh + 1.0
+            ),
             "journey_distance_km": trip.get("distance_km"),
             "journey_ac_energy_wh": round(journey_ac_wh),
             "journey_battery_energy_wh": round(journey_ac_wh * efficiency),
@@ -3026,7 +3059,19 @@ class HEMSControlAdapter:
             "journey_battery_energy_wh": energy_plan.get("journey_battery_energy_wh"),
             "baseline_target_soc_pct": energy_plan.get("minimum_target_soc_pct"),
             "baseline_target_energy_wh": energy_plan.get("minimum_battery_energy_wh"),
+            "effective_baseline_target_soc_pct": energy_plan.get(
+                "effective_minimum_target_soc_pct"
+            ),
+            "effective_baseline_target_energy_wh": energy_plan.get(
+                "effective_minimum_battery_energy_wh"
+            ),
             "combined_target_battery_energy_wh": energy_plan.get("target_battery_energy_wh"),
+            "target_capacity_limited": bool(
+                energy_plan.get("target_capacity_limited")
+            ),
+            "trip_energy_exceeds_capacity": bool(
+                energy_plan.get("trip_energy_exceeds_capacity")
+            ),
             "baseline_recovered": bool(energy_plan.get("baseline_recovered")),
             "baseline_session_progress_ac_wh": energy_plan.get("session_progress_ac_wh"),
             "baseline_remaining_charge_energy_wh": energy_plan.get("remaining_charge_energy_wh"),

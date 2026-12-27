@@ -567,6 +567,10 @@ def _ev_control_summary(ev_control: dict) -> str | None:
         return "Fahrtplanung wartet auf gültigen ID.4-SoC-Snapshot / Batteriekapazität"
     if planning_status == "trip_energy_already_available":
         return "Fahrtenergie inklusive ID.4-Basisniveau bereits vorhanden"
+    if ev_control.get("trip_energy_exceeds_capacity"):
+        return "Fahrtbedarf übersteigt nutzbare ID.4-Kapazität – Ziel nur bestmöglich erreichbar"
+    if ev_control.get("target_capacity_limited"):
+        return "Fahrtziel auf 100 % begrenzt – Basisreserve bei dieser Strecke reduziert"
     if planning_status == "baseline_recovered":
         return "ID.4-Basisniveau erreicht – zurück zu PV-Überschussladen"
     if planning_status == "baseline_recovery":
@@ -772,8 +776,18 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "journey_battery_energy_wh": ev_control.get("journey_battery_energy_wh"),
                 "baseline_target_soc_pct": ev_control.get("baseline_target_soc_pct"),
                 "baseline_target_energy_wh": ev_control.get("baseline_target_energy_wh"),
+                "effective_baseline_target_soc_pct": ev_control.get(
+                    "effective_baseline_target_soc_pct"
+                ),
+                "effective_baseline_target_energy_wh": ev_control.get(
+                    "effective_baseline_target_energy_wh"
+                ),
                 "combined_target_battery_energy_wh": ev_control.get(
                     "combined_target_battery_energy_wh"
+                ),
+                "target_capacity_limited": ev_control.get("target_capacity_limited", False),
+                "trip_energy_exceeds_capacity": ev_control.get(
+                    "trip_energy_exceeds_capacity", False
                 ),
                 "baseline_recovered": ev_control.get("baseline_recovered", False),
                 "baseline_session_progress_ac_wh": ev_control.get(

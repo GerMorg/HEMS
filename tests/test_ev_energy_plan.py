@@ -547,3 +547,37 @@ def test_baseline_session_progress_is_persisted_in_250_wh_steps() -> None:
         assert adapter.history.saved is True
 
     asyncio.run(exercise())
+
+
+
+def test_trip_plus_baseline_energy_is_capped_at_usable_battery_capacity() -> None:
+    from custom_components.home_energy_manager.hem_core.mobility import (
+        required_ev_charge_shortfall_ac_wh,
+    )
+
+    # A 60 kWh wallbox-equivalent journey is about 54 kWh battery-side.
+    # Adding a 40% reserve (30.8 kWh) would exceed a 77 kWh usable pack;
+    # the planner targets at most 100% of that pack.
+    shortfall = required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=60_000,
+        available_battery_energy_wh=15_400,
+        charging_efficiency_pct=90,
+        minimum_battery_energy_wh=30_800,
+        battery_capacity_wh=77_000,
+    )
+    assert shortfall == 68_445
+
+
+def test_trip_energy_above_usable_capacity_never_creates_unbounded_energy() -> None:
+    from custom_components.home_energy_manager.hem_core.mobility import (
+        required_ev_charge_shortfall_ac_wh,
+    )
+
+    shortfall = required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=100_000,
+        available_battery_energy_wh=10_000,
+        charging_efficiency_pct=90,
+        minimum_battery_energy_wh=30_800,
+        battery_capacity_wh=77_000,
+    )
+    assert shortfall == 74_445

@@ -23,6 +23,14 @@ seit dem Anstecken begrenzt. Für diese Basisladung schreibt HEMS weder Next
 Trip noch dessen Stop-Zeit att. Fehlen frische oder konsistente Messwerte,
 bleibt HEMS in ECO und wartet.
 
+Auch das gemeinsame Energieziel ist physikalisch begrenzt: Basisenergie
+plus Fahrtenergie kann nie mehr als die konfigurierte nutzbare Kapazität
+betragen. Wenn beides nicht gleichzeitig in den Akku passt, wird das Ziel
+höchstens auf 100 % gesetzt. Die Diagnose zeigt die dadurch reduzierte
+effektive Basisreserve und kennzeichnet Fahrten, deren Bedarf bereits allein
+die nutzbare Kapazität übersteigt; HEMS erzeugt keinen unerreichbaren
+Wallbox-Energiewert.
+
 Bei einem manuellen oder gelernten Fahrtplan addiert HEMS den
 Batterieenergiebedarf der Strecke auf das Basisniveau. Das gilt auch dann,
 wenn eine Basis-Erholung bereits begonnen hat: Bereits über GO-E gelieferte
