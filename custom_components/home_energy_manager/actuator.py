@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
-from math import isfinite
+from math import ceil, isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -24,8 +24,8 @@ from .const import (
     CONF_BATTERY_RESERVE_SOC,
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_BATTERY_STANDBY_ENTITY,
-    CONF_EV_BATTERY_CAPACITY_KWH,
     CONF_EV_BASELINE_SOC_PCT,
+    CONF_EV_BATTERY_CAPACITY_KWH,
     CONF_EV_CHARGING_EFFICIENCY_PCT,
     CONF_EV_CHARGING_PHASES,
     CONF_EV_CONNECTED_ENTITY,
@@ -2005,7 +2005,10 @@ class HEMSControlAdapter:
         ):
             return {
                 "status": "waiting_for_energy_estimate",
-                "reason": "Usable ID.4 capacity, baseline SoC, efficiency or journey energy is invalid.",
+                "reason": (
+                    "Usable ID.4 capacity, baseline SoC, efficiency or journey "
+                    "energy is invalid."
+                ),
             }
 
         battery_capacity_wh = capacity_kwh * 1000.0
@@ -2034,7 +2037,11 @@ class HEMSControlAdapter:
                 )
             except (TypeError, ValueError, OverflowError):
                 charging_is_active = True
-            anchor = existing if isinstance(existing, dict) and existing.get("status") == "ready" else None
+            anchor = (
+                existing
+                if isinstance(existing, dict) and existing.get("status") == "ready"
+                else None
+            )
             if (
                 not session_error
                 and session_wh is not None
@@ -2084,7 +2091,10 @@ class HEMSControlAdapter:
             except (TypeError, ValueError, OverflowError):
                 return {
                     "status": "waiting_for_energy_estimate",
-                    "reason": "Map an ID.4 planning-only SoC entity and configure usable battery capacity.",
+                    "reason": (
+                        "Map an ID.4 planning-only SoC entity and configure usable "
+                        "battery capacity."
+                    ),
                 }
             if (
                 data.get("ev_planning_soc_status") != "ok"
@@ -2094,7 +2104,10 @@ class HEMSControlAdapter:
             ):
                 return {
                     "status": "waiting_for_energy_estimate",
-                    "reason": "A valid ID.4 planning SoC snapshot no older than 24 hours is required.",
+                    "reason": (
+                        "A valid ID.4 planning SoC snapshot no older than 24 hours "
+                        "is required."
+                    ),
                     "planning_soc_status": data.get("ev_planning_soc_status"),
                     "planning_soc_age_seconds": data.get("ev_planning_soc_age_seconds"),
                 }
@@ -2109,7 +2122,10 @@ class HEMSControlAdapter:
         if shortfall_ac_wh is None:
             return {
                 "status": "waiting_for_energy_estimate",
-                "reason": "The calculated ID.4 trip-plus-baseline energy target is outside safe bounds.",
+                "reason": (
+                    "The calculated ID.4 trip-plus-baseline energy target is "
+                    "outside safe bounds."
+                ),
             }
 
         plan = {
@@ -2124,7 +2140,11 @@ class HEMSControlAdapter:
             ),
             "planning_soc_pct": round(float(planning_soc), 1),
             "planning_soc_updated_at": planning_soc_updated_at,
-            "planning_soc_age_seconds": round(float(planning_soc_age)) if planning_soc_age is not None else None,
+            "planning_soc_age_seconds": (
+                round(float(planning_soc_age))
+                if planning_soc_age is not None
+                else None
+            ),
             "battery_capacity_kwh": round(capacity_kwh, 2),
             "charging_efficiency_pct": round(efficiency_pct, 1),
             "minimum_target_soc_pct": round(baseline_pct, 1),

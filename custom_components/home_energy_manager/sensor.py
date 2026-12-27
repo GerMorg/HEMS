@@ -754,10 +754,16 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "journey_battery_energy_wh": ev_control.get("journey_battery_energy_wh"),
                 "baseline_target_soc_pct": ev_control.get("baseline_target_soc_pct"),
                 "baseline_target_energy_wh": ev_control.get("baseline_target_energy_wh"),
-                "combined_target_battery_energy_wh": ev_control.get("combined_target_battery_energy_wh"),
+                "combined_target_battery_energy_wh": ev_control.get(
+                    "combined_target_battery_energy_wh"
+                ),
                 "baseline_recovered": ev_control.get("baseline_recovered", False),
-                "baseline_session_progress_ac_wh": ev_control.get("baseline_session_progress_ac_wh"),
-                "baseline_remaining_charge_energy_wh": ev_control.get("baseline_remaining_charge_energy_wh"),
+                "baseline_session_progress_ac_wh": ev_control.get(
+                    "baseline_session_progress_ac_wh"
+                ),
+                "baseline_remaining_charge_energy_wh": ev_control.get(
+                    "baseline_remaining_charge_energy_wh"
+                ),
                 "planning_soc_pct": ev_control.get("planning_soc_pct"),
                 "planning_soc_updated_at": ev_control.get("planning_soc_updated_at"),
                 "planning_soc_age_seconds": ev_control.get("planning_soc_age_seconds"),
