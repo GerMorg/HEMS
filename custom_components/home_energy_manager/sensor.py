@@ -576,7 +576,18 @@ def _ev_control_summary(ev_control: dict) -> str | None:
             if isinstance(target, (int, float))
             else "konfiguriertes Niveau"
         )
+        if ev_control.get("status") == "default_charge":
+            current = ev_control.get("scheduled_current_a")
+            current_text = f"{current} A" if isinstance(current, (int, float)) else "Minimum"
+            return (
+                f"ID.4-Basisladung aktiv – {current_text}, GO-E-Energielimit, "
+                "keine Abfahrtszeit"
+            )
         return f"ID.4-Basisladung geplant – Ziel {target_text}, ohne Fahrtzeitdruck"
+    if planning_status == "baseline_recovery_blocked":
+        return "ID.4-Basisladung blockiert – GO-E-Energielimit nicht bestätigt"
+    if planning_status == "baseline_recovery_waiting_for_telemetry":
+        return "ID.4-Basisladung wartet auf frische PV-/Netz-/GO-E-Daten"
     if planning_status == "baseline_recovery_deferred":
         return "ID.4-Basisladung zurückgestellt – kein sicherer Ladezeitraum"
     status = ev_control.get("status")
@@ -658,7 +669,10 @@ def _ev_trip_plan_status(coordinator: HEMSCoordinator) -> str:
             and ev_control.get("source") in {
                 "mobility_history", "solar_overflow", "battery_baseline"
             }
-            and ev_control.get("departure_at")
+            and (
+                ev_control.get("departure_at")
+                or ev_control.get("source") == "battery_baseline"
+            )
         ):
             summary = _ev_control_summary(ev_control)
             if summary:

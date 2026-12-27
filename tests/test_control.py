@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 from custom_components.home_energy_manager.hem_core.control import (
+    plan_ev_baseline_recovery,
     plan_ev_charge,
     plan_ev_charge_with_phase_control,
     recommend_battery_discharge_limit,
@@ -344,3 +345,112 @@ def test_phase_planner_keeps_eco_if_neither_phase_plan_has_headroom() -> None:
         ),
     )
     assert plan["mode"] == "eco"
+
+
+def test_baseline_recovery_uses_minimum_current_and_no_trip_stop_time() -> None:
+    plan = plan_ev_baseline_recovery(
+        connected=True,
+        required_energy_wh=12_000,
+        pv_forecast_next_hour_w=100,
+        pv_forecast_age_seconds=300,
+        pv_forecast_coverage_pct=100,
+        household_load_forecast_p90_w=500,
+        grid_export_power_w=0,
+        grid_export_age_seconds=10,
+        projected_quarter_net_import_kw=3.0,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        min_current_a=6,
+        current_step_a=1,
+        phases=3,
+        phase_control_available=True,
+    )
+    assert plan["mode"] == "default_charge"
+    assert plan["current_a"] == 6
+    assert plan["phases"] == 1
+    assert plan["phase_mode"] == "1"
+    assert plan["energy_wh"] == 12_000
+    assert plan["stop_time_seconds"] is None
+    assert plan["priority_override"] is False
+
+
+def test_baseline_recovery_keeps_pv_eco_when_surplus_is_expected() -> None:
+    plan = plan_ev_baseline_recovery(
+        connected=True,
+        required_energy_wh=12_000,
+        pv_forecast_next_hour_w=1_000,
+        pv_forecast_age_seconds=300,
+        pv_forecast_coverage_pct=100,
+        household_load_forecast_p90_w=500,
+        grid_export_power_w=0,
+        grid_export_age_seconds=10,
+        projected_quarter_net_import_kw=3.0,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        min_current_a=6,
+        current_step_a=1,
+        phases=3,
+        phase_control_available=True,
+    )
+    assert plan["mode"] == "eco"
+    assert "forecast indicates" in plan["reason"]
+
+
+def test_baseline_recovery_waits_when_grid_headroom_is_below_minimum() -> None:
+    plan = plan_ev_baseline_recovery(
+        connected=True,
+        required_energy_wh=12_000,
+        pv_forecast_next_hour_w=100,
+        pv_forecast_age_seconds=300,
+        pv_forecast_coverage_pct=100,
+        household_load_forecast_p90_w=500,
+        grid_export_power_w=0,
+        grid_export_age_seconds=10,
+        projected_quarter_net_import_kw=9.0,
+        current_ev_power_w=0,
+        grid_limit_kw=10,
+        safety_margin_pct=10,
+        max_current_a=16,
+        min_current_a=6,
+        current_step_a=1,
+        phases=1,
+        phase_control_available=True,
+    )
+    assert plan["mode"] == "eco"
+    assert "below the wallbox minimum" in plan["reason"]
+
+
+def test_baseline_recovery_fails_closed_on_stale_pv_or_grid_export() -> None:
+    base = {
+        "connected": True,
+        "required_energy_wh": 12_000,
+        "pv_forecast_next_hour_w": 100,
+        "pv_forecast_age_seconds": 300,
+        "pv_forecast_coverage_pct": 100,
+        "household_load_forecast_p90_w": 500,
+        "grid_export_power_w": 0,
+        "grid_export_age_seconds": 10,
+        "projected_quarter_net_import_kw": 3.0,
+        "current_ev_power_w": 0,
+        "grid_limit_kw": 10,
+        "safety_margin_pct": 10,
+        "max_current_a": 16,
+        "min_current_a": 6,
+        "current_step_a": 1,
+        "phases": 1,
+        "phase_control_available": True,
+    }
+    stale_forecast = plan_ev_baseline_recovery(
+        **{**base, "pv_forecast_age_seconds": 7 * 60 * 60}
+    )
+    stale_export = plan_ev_baseline_recovery(
+        **{**base, "grid_export_age_seconds": 180}
+    )
+    assert stale_forecast["mode"] == "eco"
+    assert stale_export["mode"] == "eco"
+    assert stale_forecast["planning_status"] == "baseline_recovery_invalid_telemetry"
+    assert stale_export["planning_status"] == "baseline_recovery_invalid_telemetry"

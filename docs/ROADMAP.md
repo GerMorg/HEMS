@@ -20,11 +20,11 @@ The `HEMS model runtime` diagnostic sensor is the single overview of enabled sta
 ## Delivered in v0.9.4 — independent ID.4 battery baseline
 
 - Add a configurable ID.4 baseline SoC target (20–80%, default 40%) that is maintained independently of trip planning.
-- When the planning snapshot falls more than one percentage point below the baseline, create a flexible recovery plan with a 24-hour horizon; recovery is not treated as an urgent trip.
-- Add the baseline battery energy to automatic and manual journey energy, so a departure target is calculated on top of the reserve level.
-- Freeze each plan from one accepted ID.4 planning snapshot. During a connected charging session, use only the fresh GO-E session-energy counter to account for delivered energy; never feed delayed vehicle SoC into live control.
-- Preserve ECO/PV priority and grid-headroom limits. Baseline-only recovery is not allowed to use the supervised Default/Basic emergency fallback.
-- Expose the baseline target, combined battery target and recovery progress on the existing EV trip-plan diagnostic sensor; no separate duplicate sensor is added.
+- When the frozen planning snapshot is more than one percentage point below the baseline, create a non-urgent recovery plan with no synthetic departure time.
+- Keep native PV ECO active when measured export or the conservative next-hour PV outlook indicates surplus. Only a fresh, grid-headroom-checked maintenance tranche may use the lowest supported current and a GO-E DWO/WH energy ceiling; no Next Trip stop-time (att) is written for baseline-only recovery.
+- Add baseline battery energy to automatic and manual journey energy, so real departure targets are calculated on top of the reserve level.
+- Freeze each plan from one accepted ID.4 SoC snapshot. During a connected charge, use only the fresh GO-E session-energy counter; a stale, missing or decreasing counter blocks further authorization.
+- Expose baseline target, combined battery target and recovery progress on the existing EV trip-plan diagnostic sensor; no duplicate sensor is added.
 
 ## Delivered in v0.9.3 — truthful model readiness
 

@@ -55,6 +55,7 @@ from .const import (
 )
 from .hem_core.control import (
     normalize_number_setpoint,
+    plan_ev_baseline_recovery,
     plan_ev_charge_with_phase_control,
     recommend_battery_discharge_limit,
 )
@@ -1860,7 +1861,7 @@ class HEMSControlAdapter:
         }
 
     def _baseline_recovery_trip(self, data: dict, now: datetime) -> dict | None:
-        """Build or preserve a non-urgent 24-hour baseline recovery target."""
+        """Build or preserve an independent ID.4 reserve target without a fake departure."""
         try:
             capacity_kwh = float(self._option(
                 CONF_EV_BATTERY_CAPACITY_KWH,
@@ -1880,31 +1881,20 @@ class HEMSControlAdapter:
 
         trip_key = f"battery_baseline|{baseline_pct:.1f}|{capacity_kwh:.2f}"
         existing = self.history.ev_energy_plan
-        departure = now + timedelta(hours=24)
         if (
             isinstance(existing, dict)
             and existing.get("source") == "battery_baseline"
             and existing.get("trip_key") == trip_key
             and existing.get("status") == "ready"
         ):
-            # Once a baseline plan has frozen its ID.4 snapshot, subsequent VW
-            # cloud updates must not disarm it. GO-E session energy is the only
-            # progress signal until the car is unplugged or the target is met.
-            saved_departure = existing.get("departure_at")
-            if isinstance(saved_departure, str):
-                try:
-                    parsed = datetime.fromisoformat(saved_departure.replace("Z", "+00:00"))
-                    if parsed.tzinfo is not None and parsed > now:
-                        departure = parsed
-                except ValueError:
-                    pass
-            elif isinstance(saved_departure, datetime) and saved_departure > now:
-                departure = saved_departure
+            # Once the baseline plan has frozen its VW snapshot, subsequent
+            # cloud updates must not disarm it. GO-E session energy is the
+            # only progress signal until the car is unplugged or the target is met.
             return {
                 "status": "baseline_recovery",
                 "source": "battery_baseline",
                 "trip_key": trip_key,
-                "departure_at": departure,
+                "departure_at": None,
                 "required_energy_wh": 0.0,
                 "distance_km": 0.0,
                 "baseline_soc_target_pct": baseline_pct,
@@ -1926,7 +1916,7 @@ class HEMSControlAdapter:
             "status": "baseline_recovery",
             "source": "battery_baseline",
             "trip_key": trip_key,
-            "departure_at": departure,
+            "departure_at": None,
             "required_energy_wh": 0.0,
             "distance_km": 0.0,
             "baseline_soc_target_pct": baseline_pct,
@@ -2014,6 +2004,10 @@ class HEMSControlAdapter:
                     )
                     if remaining_wh <= 100:
                         plan["charge_energy_shortfall_wh"] = 0
+                    self.history.set_ev_energy_plan(plan)
+                    # In-memory progress is refreshed every control cycle.
+                    # The history layer throttles persistent raw-store writes.
+                    await self.history.async_save()
             return plan
 
         try:
@@ -2429,8 +2423,9 @@ class HEMSControlAdapter:
         if not isinstance(target_energy_wh, (int, float)):
             target_energy_wh = None
 
-        # Maintain the independent reserve even without an imminent trip.
-        # Near-term automatic/manual trip plans include the same floor below.
+        # Maintain the independent reserve when no journey is within the
+        # native GO-E planning horizon. Baseline recovery has no artificial
+        # departure time and never configures the Next Trip stop-time field.
         trip_horizon_seconds = (
             (departure.astimezone(UTC) - now.astimezone(UTC)).total_seconds()
             if departure is not None
@@ -2440,11 +2435,9 @@ class HEMSControlAdapter:
             baseline_trip = self._baseline_recovery_trip(data, now) if connected else None
             if baseline_trip is not None:
                 trip = baseline_trip
-                departure = baseline_trip["departure_at"]
+                departure = None
                 target_energy_wh = 0.0
             elif departure is not None and trip_horizon_seconds > 24 * 3600:
-                # Do not freeze a long-range trip snapshot before it enters the
-                # native go-e 24-hour time-of-day scheduling horizon.
                 trip = {**trip, "required_energy_wh": None}
                 target_energy_wh = None
         phases = int(
@@ -2541,68 +2534,92 @@ class HEMSControlAdapter:
         energy_estimate_ready = control_energy_wh is not None
         available_energy_wh = energy_plan.get("available_battery_energy_wh")
 
-        schedule = plan_ev_charge_with_phase_control(
-            phase_control_available=phase_control_available,
-            preferred_phases=previous_phases,
-            priority_override=trip.get("source") == "manual_trip",
-            connected=connected,
-            departure_at=departure,
-            now=now,
-            timezone_name=self.hass.config.time_zone or "UTC",
-            required_energy_wh=control_energy_wh,
-            projected_quarter_net_import_kw=data.get(
-                "projected_quarter_net_import_kw"
-            ),
-            current_ev_power_w=ev_power,
-            grid_limit_kw=float(
-                self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
-            ),
-            safety_margin_pct=float(
-                self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
-            ),
-            max_current_a=effective_current_cap_a,
-            min_current_a=current_min_a,
-            current_step_a=current_step_a,
-            phases=phases,
-            schedule_lead_hours=int(
-                self._option(
-                    CONF_EV_SCHEDULE_LEAD_HOURS,
-                    DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
-                )
-            ),
-            charging_efficiency_pct=float(
-                self._option(
-                    CONF_EV_CHARGING_EFFICIENCY_PCT,
-                    DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
-                )
-            ),
-        )
-        schedule = self._stabilize_trip_schedule(
-            schedule,
-            trip,
-            departure=departure,
-            target_energy_wh=control_energy_wh,
-            now=now,
-            current_limit_a=effective_current_cap_a,
-            phase_control_available=phase_control_available,
-            timezone_name=self.hass.config.time_zone or "UTC",
-        )
-        if (
-            trip.get("source") == "battery_baseline"
-            and schedule.get("mode") == "default_charge"
-        ):
-            # A reserve-maintenance target has no urgent departure deadline.
-            # It must never enter Default/Basic; defer to ECO/Next Trip instead.
-            schedule = {
-                **schedule,
-                "mode": "eco",
-                "planning_status": "baseline_recovery_deferred",
-                "reason": (
-                    "The baseline recovery is deliberately non-urgent. "
-                    "Default/Basic is reserved for a genuine time-critical trip; "
-                    "keep PV ECO and retry the baseline in a later safe window."
+        if trip.get("source") == "battery_baseline":
+            baseline_charge_active = (
+                self._goe_applied_mode == "default_charge"
+                and self._last_ev_action.get("source") == "battery_baseline"
+            )
+            grid_export_age = sensor_ages.get("grid_export_power")
+            if grid_export_age is None:
+                grid_export_age = sensor_ages.get("grid_power")
+            household_load_p90 = data.get("learned_house_load_next_hour_p90_w")
+            if household_load_p90 is None:
+                household_load_p90 = data.get("house_base_load_power_w")
+            schedule = plan_ev_baseline_recovery(
+                connected=connected,
+                required_energy_wh=control_energy_wh,
+                pv_forecast_next_hour_w=data.get("pv_forecast_next_hour_w"),
+                pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
+                pv_forecast_coverage_pct=data.get(
+                    "pv_forecast_next_hour_coverage_pct"
                 ),
-            }
+                household_load_forecast_p90_w=household_load_p90,
+                grid_export_power_w=data.get("grid_export_power_w"),
+                grid_export_age_seconds=grid_export_age,
+                projected_quarter_net_import_kw=data.get(
+                    "projected_quarter_net_import_kw"
+                ),
+                current_ev_power_w=ev_power,
+                grid_limit_kw=float(
+                    self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
+                ),
+                safety_margin_pct=float(
+                    self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
+                ),
+                max_current_a=effective_current_cap_a,
+                min_current_a=current_min_a,
+                current_step_a=current_step_a,
+                phases=phases,
+                phase_control_available=phase_control_available,
+                baseline_charge_active=baseline_charge_active,
+            )
+        else:
+            schedule = plan_ev_charge_with_phase_control(
+                phase_control_available=phase_control_available,
+                preferred_phases=previous_phases,
+                priority_override=trip.get("source") == "manual_trip",
+                connected=connected,
+                departure_at=departure,
+                now=now,
+                timezone_name=self.hass.config.time_zone or "UTC",
+                required_energy_wh=control_energy_wh,
+                projected_quarter_net_import_kw=data.get(
+                    "projected_quarter_net_import_kw"
+                ),
+                current_ev_power_w=ev_power,
+                grid_limit_kw=float(
+                    self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
+                ),
+                safety_margin_pct=float(
+                    self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
+                ),
+                max_current_a=effective_current_cap_a,
+                min_current_a=current_min_a,
+                current_step_a=current_step_a,
+                phases=phases,
+                schedule_lead_hours=int(
+                    self._option(
+                        CONF_EV_SCHEDULE_LEAD_HOURS,
+                        DEFAULTS[CONF_EV_SCHEDULE_LEAD_HOURS],
+                    )
+                ),
+                charging_efficiency_pct=float(
+                    self._option(
+                        CONF_EV_CHARGING_EFFICIENCY_PCT,
+                        DEFAULTS[CONF_EV_CHARGING_EFFICIENCY_PCT],
+                    )
+                ),
+            )
+            schedule = self._stabilize_trip_schedule(
+                schedule,
+                trip,
+                departure=departure,
+                target_energy_wh=control_energy_wh,
+                now=now,
+                current_limit_a=effective_current_cap_a,
+                phase_control_available=phase_control_available,
+                timezone_name=self.hass.config.time_zone or "UTC",
+            )
         if target_energy_wh is not None and not energy_estimate_ready:
             schedule = {
                 **schedule,
@@ -2704,6 +2721,11 @@ class HEMSControlAdapter:
                 schedule = {
                     **schedule,
                     "mode": "eco",
+                    "planning_status": (
+                        "baseline_recovery_blocked"
+                        if trip.get("source") == "battery_baseline"
+                        else schedule.get("planning_status")
+                    ),
                     "default_fallback_blocked": True,
                     "reason": default_energy_control["reason"],
                 }

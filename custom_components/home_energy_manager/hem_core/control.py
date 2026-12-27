@@ -8,6 +8,9 @@ from typing import Any
 
 from .mobility import stop_time_seconds
 
+MAX_BASELINE_FORECAST_AGE_SECONDS = 6 * 60 * 60
+
+
 
 def normalize_number_setpoint(
     value: float,
@@ -138,6 +141,176 @@ def recommend_battery_discharge_limit(
         "status": "normal",
         "limit_pct": 100,
         "reason": "The PV outlook and battery state do not require a discharge cap.",
+    }
+
+
+def plan_ev_baseline_recovery(
+    *,
+    connected: bool,
+    required_energy_wh: float | None,
+    pv_forecast_next_hour_w: float | None,
+    pv_forecast_age_seconds: float | None,
+    pv_forecast_coverage_pct: float | None,
+    household_load_forecast_p90_w: float | None,
+    grid_export_power_w: float | None,
+    grid_export_age_seconds: float | None,
+    projected_quarter_net_import_kw: float | None,
+    current_ev_power_w: float | None,
+    grid_limit_kw: float,
+    safety_margin_pct: float,
+    max_current_a: int,
+    min_current_a: int,
+    current_step_a: int,
+    phases: int,
+    phase_control_available: bool,
+    baseline_charge_active: bool = False,
+) -> dict[str, Any]:
+    """Plan a gentle baseline top-up without a synthetic departure or time stop.
+
+    Native PV ECO remains in charge whenever measured export or the
+    conservative near-term forecast indicates surplus. When no surplus is
+    expected, the planner may allow a low-current maintenance tranche only
+    when fresh grid telemetry verifies enough quarter-hour headroom. The
+    caller bounds the session with the native GO-E DWO energy ceiling and WH
+    session meter; this function never writes Next Trip's stop-time field.
+    """
+    eco = {
+        "mode": "eco",
+        "planning_status": "baseline_recovery",
+        "reason": "Keep native go-e PV-surplus charging active during baseline recovery.",
+        "target_energy_wh": required_energy_wh,
+        "energy_wh": None,
+        "current_a": None,
+        "stop_time_seconds": None,
+        "priority_override": False,
+        "phases": phases,
+        "phase_mode": "0" if phase_control_available else None,
+    }
+    if not connected:
+        return {**eco, "reason": "No vehicle is connected."}
+    if required_energy_wh is None:
+        return {
+            **eco,
+            "planning_status": "waiting_for_energy_estimate",
+            "reason": "A frozen ID.4 planning snapshot is required.",
+        }
+    try:
+        energy_wh = float(required_energy_wh)
+        pv_w = float(pv_forecast_next_hour_w)
+        pv_age = float(pv_forecast_age_seconds)
+        coverage = float(pv_forecast_coverage_pct)
+        load_p90_w = float(household_load_forecast_p90_w)
+        export_w = float(grid_export_power_w)
+        export_age = float(grid_export_age_seconds)
+        projected_w = float(projected_quarter_net_import_kw) * 1000.0
+        ev_power_w = float(current_ev_power_w)
+        limit_kw = float(grid_limit_kw)
+        margin_pct = float(safety_margin_pct)
+        max_a = int(max_current_a)
+        min_a = int(min_current_a)
+        step_a = int(current_step_a)
+        phase_count = 1 if phase_control_available else int(phases)
+    except (TypeError, ValueError, OverflowError):
+        return {
+            **eco,
+            "planning_status": "baseline_recovery_waiting_for_telemetry",
+            "reason": (
+                "Fresh PV forecast, household load, GO-E power and grid-flow "
+                "telemetry are required before a baseline grid top-up can be authorised."
+            ),
+        }
+    numeric = (
+        energy_wh, pv_w, pv_age, coverage, load_p90_w, export_w, export_age,
+        projected_w, ev_power_w, limit_kw, margin_pct,
+    )
+    if not all(isfinite(value) for value in numeric):
+        return {
+            **eco,
+            "planning_status": "baseline_recovery_waiting_for_telemetry",
+            "reason": "A baseline recovery input is not finite.",
+        }
+    if (
+        not 100 <= energy_wh <= 200_000
+        or not 0 <= pv_w <= 100_000
+        or not 0 <= pv_age <= MAX_BASELINE_FORECAST_AGE_SECONDS
+        or not 50 <= coverage <= 100
+        or not 0 <= load_p90_w <= 100_000
+        or not 0 <= export_w <= 100_000
+        or not 0 <= export_age <= 120
+        or not 0 <= ev_power_w <= 100_000
+        or not 1 <= limit_kw <= 100
+        or not 0 <= margin_pct <= 50
+        or phase_count not in {1, 3}
+        or not 1 <= min_a <= max_a <= 32
+        or not 1 <= step_a <= 32
+    ):
+        return {
+            **eco,
+            "planning_status": "baseline_recovery_invalid_telemetry",
+            "reason": "Baseline recovery telemetry or charger limits are outside safe bounds.",
+        }
+
+    # Let the wallbox use genuine PV surplus first. A conservative household
+    # load band, not the point estimate, is used to avoid opportunistic grid
+    # charging when cloud cover may briefly lift generation.
+    if export_w > 150.0 or pv_w > load_p90_w + 150.0:
+        return {
+            **eco,
+            "reason": (
+                "Measured export or the conservative next-hour PV forecast indicates "
+                "surplus; retain native ECO and let the wallbox use solar energy."
+            ),
+        }
+    if ev_power_w > 150.0 and not baseline_charge_active:
+        return {
+            **eco,
+            "reason": (
+                "A charging session is already active. Keep PV ECO until the "
+                "existing session has stopped; do not take over a live charge."
+            ),
+        }
+
+    safe_import_w = limit_kw * 1000.0 * (1.0 - margin_pct / 100.0)
+    non_ev_import_w = projected_w - max(0.0, ev_power_w)
+    available_w = max(0.0, safe_import_w - non_ev_import_w)
+    available_a = floor(available_w / (230.0 * phase_count))
+    supported_max_a = min(max_a, available_a)
+    if supported_max_a < min_a:
+        return {
+            **eco,
+            "reason": (
+                f"Grid headroom is below the wallbox minimum of {min_a} A; "
+                "wait for a safer quarter-hour and keep PV ECO."
+            ),
+            "available_current_a": available_a,
+            "minimum_current_a": min_a,
+        }
+
+    # Baseline restoration is a maintenance task, not a deadline charge:
+    # select the minimum live current instead of maximising charging speed.
+    return {
+        **eco,
+        "mode": "default_charge",
+        "planning_status": "baseline_recovery",
+        "reason": (
+            "No conservative near-term PV surplus is expected. Restore the "
+            "ID.4 baseline at the lowest supported current, bounded by the "
+            "native GO-E DWO/WH session-energy limit. No Next Trip stop time is used."
+        ),
+        "energy_wh": round(energy_wh),
+        "current_a": min_a,
+        "phases": phase_count,
+        "phase_mode": "1" if phase_control_available else None,
+        "available_headroom_w": round(available_w),
+        "available_current_a": available_a,
+        "safe_current_limit_a": supported_max_a,
+        "safe_grid_import_limit_w": round(safe_import_w),
+        "projected_non_ev_import_w": round(non_ev_import_w),
+        "grid_limit_kw": round(limit_kw, 3),
+        "safety_margin_pct": round(margin_pct, 1),
+        "minimum_current_a": min_a,
+        "maximum_current_a": max_a,
+        "current_step_a": step_a,
     }
 
 
