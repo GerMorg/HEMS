@@ -362,39 +362,58 @@ def required_ev_charge_shortfall_ac_wh(
     journey_ac_energy_wh: float,
     available_battery_energy_wh: float | None,
     charging_efficiency_pct: float,
+    minimum_battery_energy_wh: float = 0.0,
+    battery_capacity_wh: float = 120_000.0,
 ) -> float | None:
-    """Return only the wallbox energy needed beyond the planning SoC snapshot.
+    """Return wallbox energy for a trip plus an independent minimum SoC floor.
 
-    Journey AC energy is converted back to estimated battery energy first.
-    The available battery energy is calculated from a one-time ID.4 SoC snapshot
-    and the configured usable capacity. The caller persists this result; it is
-    never recalculated from delayed vehicle telemetry during a live session.
+    Journey AC energy is converted to battery-side energy first. The minimum
+    battery energy is then added to that journey requirement, so a trip target
+    is always calculated on top of the configured reserve floor. A zero
+    journey is valid for a baseline-only recovery plan. The caller persists
+    the resulting Wh target and never recalculates it from live vehicle cloud
+    telemetry during a charging session.
     """
-    if any(
-        isinstance(value, bool)
-        for value in (journey_ac_energy_wh, available_battery_energy_wh, charging_efficiency_pct)
-    ):
+    values = (
+        journey_ac_energy_wh,
+        available_battery_energy_wh,
+        charging_efficiency_pct,
+        minimum_battery_energy_wh,
+        battery_capacity_wh,
+    )
+    if any(isinstance(value, bool) for value in values):
         return None
     try:
-        journey_ac = float(journey_ac_energy_wh)
-        available = float(available_battery_energy_wh)
-        efficiency = float(charging_efficiency_pct)
+        journey_ac, available, efficiency, minimum, capacity = (
+            float(value) for value in values
+        )
     except (TypeError, ValueError, OverflowError):
         return None
-    if not all(isfinite(value) for value in (journey_ac, available, efficiency)):
-        return None
-    if (
-        not 100 <= journey_ac <= 200_000
-        or not 0 <= available <= 120_000
-        or not 80 <= efficiency <= 100
+    if not all(
+        isfinite(value)
+        for value in (journey_ac, available, efficiency, minimum, capacity)
     ):
         return None
-    journey_battery_wh = journey_ac * efficiency / 100.0
-    return required_ev_charge_shortfall_wh(
-        journey_energy_wh=journey_battery_wh,
-        available_energy_wh=available,
-        charging_efficiency_pct=efficiency,
+    if (
+        not 0 <= journey_ac <= 200_000
+        or (0 < journey_ac < 100)
+        or not 0 <= available <= 120_000
+        or not 80 <= efficiency <= 100
+        or not 0 <= minimum <= 120_000
+        or not 1_000 <= capacity <= 120_000
+        or (journey_ac == 0 and minimum <= 0)
+    ):
+        return None
+    # The combined target can never exceed the configured usable battery
+    # capacity. If trip plus baseline do not fit, the physical maximum is
+    # planned and the caller reports that the requested trip reserve was
+    # capacity-limited.
+    required_battery_wh = min(
+        capacity,
+        journey_ac * efficiency / 100.0 + minimum,
     )
+    battery_shortfall_wh = max(0.0, required_battery_wh - available)
+    return float(ceil(battery_shortfall_wh / (efficiency / 100.0) - 1e-9))
 
 
 def stop_time_seconds(departure: datetime, timezone_name: str) -> int | None:

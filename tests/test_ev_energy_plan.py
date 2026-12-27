@@ -176,7 +176,9 @@ def test_id4_soc_is_sampled_once_then_ignored_for_same_trip() -> None:
         )
         assert first["status"] == "ready"
         assert first["planning_soc_pct"] == 37.0
-        assert first["charge_energy_shortfall_wh"] == 0
+        # Trip energy is now planned on top of the 40% battery floor.
+        assert first["charge_energy_shortfall_wh"] == 6767
+        assert first["minimum_target_soc_pct"] == 40.0
         assert adapter.history.saved is True
 
         # A later VW cloud reading must not alter an already planned trip.
@@ -196,3 +198,386 @@ def test_id4_soc_is_sampled_once_then_ignored_for_same_trip() -> None:
         assert second["planning_soc_pct"] == 37.0
 
     asyncio.run(exercise())
+
+
+def test_ev_charge_shortfall_adds_base_floor_beneath_trip_energy() -> None:
+    from custom_components.home_energy_manager.hem_core.mobility import (
+        required_ev_charge_shortfall_ac_wh,
+    )
+
+    shortfall = required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=4200,
+        available_battery_energy_wh=77_000 * 0.37,
+        charging_efficiency_pct=90,
+        minimum_battery_energy_wh=77_000 * 0.40,
+    )
+    assert shortfall == 6767
+
+
+def test_ev_baseline_only_recovery_can_be_planned_without_a_trip() -> None:
+    from custom_components.home_energy_manager.hem_core.mobility import (
+        required_ev_charge_shortfall_ac_wh,
+    )
+
+    shortfall = required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=0,
+        available_battery_energy_wh=77_000 * 0.20,
+        charging_efficiency_pct=90,
+        minimum_battery_energy_wh=77_000 * 0.40,
+    )
+    assert shortfall == 17112
+
+
+def test_ev_base_floor_is_validated_and_zero_trip_requires_a_floor() -> None:
+    from custom_components.home_energy_manager.hem_core.mobility import (
+        required_ev_charge_shortfall_ac_wh,
+    )
+
+    assert required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=0,
+        available_battery_energy_wh=20_000,
+        charging_efficiency_pct=90,
+    ) is None
+    assert required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=4200,
+        available_battery_energy_wh=20_000,
+        charging_efficiency_pct=90,
+        minimum_battery_energy_wh=130_000,
+    ) is None
+
+
+
+def test_baseline_recovery_trip_arms_below_one_point_hysteresis() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    now = datetime.fromisoformat("2026-12-27T12:00:00+01:00")
+    data = {
+        "ev_planning_soc_pct": 38.5,
+        "ev_planning_soc_age_seconds": 300,
+        "ev_planning_soc_status": "ok",
+    }
+    trip = adapter._baseline_recovery_trip(data, now)
+    assert trip is not None
+    assert trip["source"] == "battery_baseline"
+    assert trip["required_energy_wh"] == 0.0
+    assert trip["departure_at"] is None
+
+    data["ev_planning_soc_pct"] = 39.2
+    assert adapter._baseline_recovery_trip(data, now) is None
+
+
+def test_baseline_only_energy_plan_freezes_soc_and_computes_wallbox_energy() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            CONF_EV_CHARGING_EFFICIENCY_PCT: 90.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    trip = {
+        "trip_key": "battery_baseline|40.0|77.00",
+        "source": "battery_baseline",
+        "departure_at": None,
+    }
+    snapshot = {
+        "ev_planning_soc_pct": 20.0,
+        "ev_planning_soc_age_seconds": 300,
+        "ev_planning_soc_status": "ok",
+        "ev_planning_soc_updated_at": "2026-12-27T11:55:00+01:00",
+    }
+
+    async def exercise() -> None:
+        plan = await adapter._get_or_create_ev_energy_plan(
+            trip,
+            snapshot,
+            datetime.fromisoformat("2026-12-27T12:00:00+01:00"),
+            0.0,
+            connected=False,
+        )
+        assert plan["status"] == "ready"
+        assert plan["source"] == "battery_baseline"
+        assert plan["planning_soc_pct"] == 20.0
+        assert plan["minimum_target_soc_pct"] == 40.0
+        assert plan["charge_energy_shortfall_wh"] == 17112
+        assert adapter.history.ev_energy_plan == plan
+
+    asyncio.run(exercise())
+
+
+def test_new_trip_uses_frozen_soc_plus_fresh_goe_energy_without_live_soc() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            CONF_EV_CHARGING_EFFICIENCY_PCT: 90.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    adapter.history.ev_energy_plan = {
+        "status": "ready",
+        "trip_key": "battery_baseline|40.0|77.00",
+        "source": "battery_baseline",
+        "planning_soc_pct": 20.0,
+        "planning_soc_age_seconds": 600,
+        "planning_soc_updated_at": "2026-12-27T08:00:00+01:00",
+        "battery_capacity_kwh": 77.0,
+        "charging_efficiency_pct": 90.0,
+        "available_battery_energy_wh": 15400.0,
+        "goe_session_start_wh": 0.0,
+        "charge_energy_shortfall_wh": 17112,
+        "initial_charge_energy_shortfall_wh": 17112,
+    }
+    adapter._goe_energy_limit_entities = lambda: ("number.goe_dwo", "sensor.goe_wh")
+    adapter._goe_session_energy_wh = lambda entity_id, now: (3000.0, 3.0, None)
+    trip = {
+        "trip_key": "mobility_history|2026-12-28T07:00:00+01:00|18.0",
+        "source": "mobility_history",
+        "distance_km": 18.0,
+    }
+    snapshot = {
+        "ev_planning_soc_status": "unavailable",
+        "ev_planning_soc_pct": 10.0,
+        "ev_planning_soc_age_seconds": 90000,
+    }
+
+    async def exercise() -> None:
+        plan = await adapter._get_or_create_ev_energy_plan(
+            trip,
+            snapshot,
+            datetime.fromisoformat("2026-12-27T12:00:00+01:00"),
+            4200.0,
+            connected=True,
+            charging_power_w=-3200.0,
+        )
+        # The old 15.4 kWh snapshot plus 2.7 kWh battery-side session energy
+        # is used; the stale live VW reading is ignored.
+        assert plan["status"] == "ready"
+        assert plan["planning_soc_pct"] == 20.0
+        assert plan["available_battery_energy_wh"] == 18100
+        assert plan["minimum_target_soc_pct"] == 40.0
+        assert plan["goe_session_start_wh"] == 3000.0
+
+    asyncio.run(exercise())
+
+
+def test_baseline_session_counter_reset_blocks_additional_charging() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            CONF_EV_CHARGING_EFFICIENCY_PCT: 90.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    adapter.history.ev_energy_plan = {
+        "status": "ready",
+        "trip_key": "battery_baseline|40.0|77.00",
+        "source": "battery_baseline",
+        "minimum_target_soc_pct": 40.0,
+        "battery_capacity_kwh": 77.0,
+        "journey_ac_energy_wh": 0.0,
+        "goe_session_start_wh": 0.0,
+        "goe_session_energy_at_plan_wh": 500.0,
+        "goe_session_last_wh": 2500.0,
+        "initial_charge_energy_shortfall_wh": 17112,
+        "charge_energy_shortfall_wh": 15112,
+    }
+    adapter._goe_energy_limit_entities = lambda: ("number.goe_dwo", "sensor.goe_wh")
+    # A sudden reduction within the same connection must not re-authorize
+    # energy that could already have been delivered earlier in the session.
+    adapter._goe_session_energy_wh = lambda entity_id, now: (100.0, 3.0, None)
+    trip = {
+        "trip_key": "battery_baseline|40.0|77.00",
+        "source": "battery_baseline",
+    }
+
+    async def exercise() -> None:
+        plan = await adapter._get_or_create_ev_energy_plan(
+            trip,
+            {},
+            datetime.fromisoformat("2026-12-27T13:00:00+01:00"),
+            0.0,
+            connected=True,
+            charging_power_w=None,
+        )
+        assert plan["status"] == "waiting_for_energy_estimate"
+        assert "counter decreased" in plan["reason"]
+
+    asyncio.run(exercise())
+
+
+def test_active_baseline_plan_is_not_disarmed_by_a_later_id4_soc_update() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    adapter.history.ev_energy_plan = {
+        "status": "ready",
+        "source": "battery_baseline",
+        "trip_key": "battery_baseline|40.0|77.00",
+        "departure_at": None,
+        "planning_soc_pct": 20.0,
+        "minimum_target_soc_pct": 40.0,
+        "battery_capacity_kwh": 77.0,
+        "charge_energy_shortfall_wh": 17112,
+        "initial_charge_energy_shortfall_wh": 17112,
+        "goe_session_start_wh": 0.0,
+        "goe_session_energy_at_plan_wh": 0.0,
+    }
+    # This later VW snapshot looks above the floor, but the baseline plan has
+    # already frozen its original SoC and must wait for GO-E session accounting.
+    later_snapshot = {
+        "ev_planning_soc_pct": 75.0,
+        "ev_planning_soc_age_seconds": 30,
+        "ev_planning_soc_status": "ok",
+    }
+    now = datetime.fromisoformat("2026-12-27T13:00:00+01:00")
+    trip = adapter._baseline_recovery_trip(later_snapshot, now)
+    assert trip is not None
+    assert trip["source"] == "battery_baseline"
+    assert trip["departure_at"] is None
+    assert trip["trip_key"] == adapter.history.ev_energy_plan["trip_key"]
+
+
+
+
+def test_baseline_plan_blocks_stale_or_missing_goe_session_counter() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    adapter.history.ev_energy_plan = {
+        "status": "ready",
+        "source": "battery_baseline",
+        "trip_key": "battery_baseline|40.0|77.00",
+        "minimum_target_soc_pct": 40.0,
+        "battery_capacity_kwh": 77.0,
+        "journey_ac_energy_wh": 0.0,
+        "goe_session_start_wh": 0.0,
+        "goe_session_energy_at_plan_wh": 0.0,
+        "goe_session_last_wh": 500.0,
+        "initial_charge_energy_shortfall_wh": 5000,
+        "charge_energy_shortfall_wh": 4500,
+    }
+    adapter._goe_energy_limit_entities = lambda: ("number.goe_dwo", "sensor.goe_wh")
+    adapter._goe_session_energy_wh = (
+        lambda entity_id, now: (None, 180.0, "session energy stale")
+    )
+    trip = {
+        "trip_key": "battery_baseline|40.0|77.00",
+        "source": "battery_baseline",
+    }
+
+    async def exercise() -> None:
+        plan = await adapter._get_or_create_ev_energy_plan(
+            trip,
+            {},
+            datetime.fromisoformat("2026-12-27T13:00:00+01:00"),
+            0.0,
+            connected=True,
+            charging_power_w=None,
+        )
+        assert plan["status"] == "waiting_for_energy_estimate"
+        assert "fresh GO-E session-energy counter is unavailable" in plan["reason"]
+
+    asyncio.run(exercise())
+
+
+def test_baseline_session_progress_is_persisted_in_250_wh_steps() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.coordinator = SimpleNamespace(
+        options={
+            CONF_EV_BATTERY_CAPACITY_KWH: 77.0,
+            "ev_baseline_soc_pct": 40.0,
+        }
+    )
+    adapter.history = _History()
+    adapter.history.ev_energy_plan = {
+        "status": "ready",
+        "source": "battery_baseline",
+        "trip_key": "battery_baseline|40.0|77.00",
+        "minimum_target_soc_pct": 40.0,
+        "battery_capacity_kwh": 77.0,
+        "journey_ac_energy_wh": 0.0,
+        "goe_session_start_wh": 0.0,
+        "goe_session_energy_at_plan_wh": 0.0,
+        "goe_session_last_wh": 0.0,
+        "goe_session_persisted_wh": 0.0,
+        "initial_charge_energy_shortfall_wh": 5000,
+        "charge_energy_shortfall_wh": 5000,
+    }
+    adapter._goe_energy_limit_entities = lambda: ("number.goe_dwo", "sensor.goe_wh")
+    adapter._goe_session_energy_wh = lambda entity_id, now: (300.0, 3.0, None)
+    trip = {
+        "trip_key": "battery_baseline|40.0|77.00",
+        "source": "battery_baseline",
+    }
+
+    async def exercise() -> None:
+        plan = await adapter._get_or_create_ev_energy_plan(
+            trip,
+            {},
+            datetime.fromisoformat("2026-12-27T13:00:00+01:00"),
+            0.0,
+            connected=True,
+            charging_power_w=None,
+        )
+        assert plan["status"] == "ready"
+        assert plan["session_progress_ac_wh"] == 300
+        assert plan["goe_session_persisted_wh"] == 300
+        assert adapter.history.ev_energy_plan["goe_session_last_wh"] == 300
+        assert adapter.history.saved is True
+
+    asyncio.run(exercise())
+
+
+
+def test_trip_plus_baseline_energy_is_capped_at_usable_battery_capacity() -> None:
+    from custom_components.home_energy_manager.hem_core.mobility import (
+        required_ev_charge_shortfall_ac_wh,
+    )
+
+    # A 60 kWh wallbox-equivalent journey is about 54 kWh battery-side.
+    # Adding a 40% reserve (30.8 kWh) would exceed a 77 kWh usable pack;
+    # the planner targets at most 100% of that pack.
+    shortfall = required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=60_000,
+        available_battery_energy_wh=15_400,
+        charging_efficiency_pct=90,
+        minimum_battery_energy_wh=30_800,
+        battery_capacity_wh=77_000,
+    )
+    assert shortfall == 68_445
+
+
+def test_trip_energy_above_usable_capacity_never_creates_unbounded_energy() -> None:
+    from custom_components.home_energy_manager.hem_core.mobility import (
+        required_ev_charge_shortfall_ac_wh,
+    )
+
+    shortfall = required_ev_charge_shortfall_ac_wh(
+        journey_ac_energy_wh=100_000,
+        available_battery_energy_wh=10_000,
+        charging_efficiency_pct=90,
+        minimum_battery_energy_wh=30_800,
+        battery_capacity_wh=77_000,
+    )
+    assert shortfall == 74_445

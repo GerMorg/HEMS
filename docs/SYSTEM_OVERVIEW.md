@@ -1,9 +1,78 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.3  
+**Version:** 0.9.4  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.9.4 – Unabhängiges ID.4-Basisniveau
+
+Das konfigurierbare Basisniveau ist ein eigenständiges Energieziel und kein
+zweiter Ladecontroller. Standardmäßig liegt es bei 40 % und kann zwischen
+20 % und 80 % eingestellt werden. Sinkt der akzeptierte ID.4-Planungs-Snapshot
+mehr als einen Prozentpunkt unter das Ziel, erstellt HEMS einen flexiblen,
+nicht dringlichen Wiederherstellungsplan ohne künstliche Abfahrtszeit.
+
+Bei erwartbarem PV-Überschuss bleibt die Wallbox in ihrem nativen ECO-Modus.
+Nur wenn frische PV-Prognose, konservative Haushaltslast, gemessener Export,
+GO-E-Leistung und die aktuelle Viertelstunden-Netzprognose gemeinsam keinen
+PV-Überschuss erwarten lassen und ausreichend Netzspielraum bestätigen, kann
+HEMS eine Wartungsladung starten. Sie verwendet den kleinsten unterstützten
+Ladestrom und wird durch das native GO-E-DWO-Energielimit sowie den WH-Zähler
+seit dem Anstecken begrenzt. Für diese Basisladung schreibt HEMS weder Next
+Trip noch dessen Stop-Zeit att. Fehlen frische oder konsistente Messwerte,
+bleibt HEMS in ECO und wartet.
+
+Auch das gemeinsame Energieziel ist physikalisch begrenzt: Basisenergie
+plus Fahrtenergie kann nie mehr als die konfigurierte nutzbare Kapazität
+betragen. Wenn beides nicht gleichzeitig in den Akku passt, wird das Ziel
+höchstens auf 100 % gesetzt. Die Diagnose zeigt die dadurch reduzierte
+effektive Basisreserve und kennzeichnet Fahrten, deren Bedarf bereits allein
+die nutzbare Kapazität übersteigt; HEMS erzeugt keinen unerreichbaren
+Wallbox-Energiewert.
+
+Bei einem manuellen oder gelernten Fahrtplan addiert HEMS den
+Batterieenergiebedarf der Strecke auf das Basisniveau. Das gilt auch dann,
+wenn eine Basis-Erholung bereits begonnen hat: Bereits über GO-E gelieferte
+Energie wird dem gespeicherten SoC-Snapshot gutgeschrieben, bevor der neue
+kombinierte Fahrtplan gebildet wird. Der echte Fahrtplan behält seine
+tatsächliche Abfahrtszeit und darf Next Trip verwenden. Ein dringender
+Fahrt-Shortfall bleibt damit von der nicht dringlichen Basiswartung getrennt.
+
+Der einmalige ID.4-SoC-Snapshot wird je Energieplan eingefroren. Während einer
+aktiven Ladesitzung wird er nicht erneut als Live-Regelgröße gelesen. Nur der
+frische und monotone GO-E-Sitzungsenergiezähler bilanziert den Fortschritt.
+Ein fehlender, veralteter oder rückwärts springender Zähler beendet die
+Autorisierung weiterer Wartungsenergie, bis eine konsistente Sitzung vorliegt.
+
+```mermaid
+flowchart TD
+    A["ID.4 Planungs-Snapshot"] --> B{"SoC < Basisziel − 1 pp?"}
+    B -- "Nein" --> C["Kein Basis-Top-up"]
+    B -- "Ja" --> D["Basisenergie berechnen und Snapshot einfrieren"]
+    E["Manueller / gelernter Fahrtplan"] --> F["Fahrtenergie berechnen"]
+    D --> G["Basisenergie"]
+    F --> H["Basisenergie + Fahrtenergie"]
+    G --> I["Energieplan"]
+    H --> I
+    I --> J{"PV-Überschuss erwartet oder gemessen?"}
+    J -- "Ja" --> K["Native go-E ECO"]
+    J -- "Nein" --> L{"Frische Netz- und GO-E-Daten / Headroom OK?"}
+    L -- "Nein" --> K
+    L -- "Ja" --> M["DWO-begrenzte Wartung bei Mindeststrom"]
+    M --> N["GO-E WH-Zähler bilanziert Energie"]
+    K --> N
+    N --> O{"Basis- oder Fahrtziel erreicht?"}
+    O -- "Nein" --> J
+    O -- "Ja" --> P["ECO / Ende der Ladetranche"]
+    I --> Q["Echter Fahrtplan mit echter Abfahrt"]
+    Q --> R["Next Trip; nur echte Fahrt darf att verwenden"]
+```
+
+Der vorhandene Sensor **ID.4 trip plan status** zeigt Zielniveau, kombiniertes
+Energieziel, SoC-Snapshot und GO-E-basierten Wiederherstellungsfortschritt.
+Es wird kein zusätzlicher Sensor für dieselben Zwischenwerte angelegt.
+
 
 ## 0.9.3 – Verlässlicher Modellstatus
 

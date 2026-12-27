@@ -32,6 +32,7 @@ from .const import (
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_BATTERY_STANDBY_ENTITY,
     CONF_BATTERY_WEAR_COST,
+    CONF_EV_BASELINE_SOC_PCT,
     CONF_EV_BATTERY_CAPACITY_KWH,
     CONF_EV_CHARGING_EFFICIENCY_PCT,
     CONF_EV_CHARGING_PHASES,
@@ -164,6 +165,7 @@ def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
         CONF_BATTERY_ROUND_TRIP_EFFICIENCY: (60, 100, False),
         CONF_BATTERY_WEAR_COST: (0.001, 1, False),
         CONF_EV_BATTERY_CAPACITY_KWH: (0, 120, False),
+        CONF_EV_BASELINE_SOC_PCT: (20, 80, False),
         CONF_EV_CONSUMPTION_KWH_PER_100KM: (10, 40, False),
         CONF_EV_TARGET_SOC_BUFFER_PCT: (0, 20, False),
         CONF_EV_MAX_CHARGING_CURRENT_A: (6, 32, True),
@@ -996,6 +998,15 @@ class HEMSOptionsFlow(config_entries.OptionsFlowWithReload):
                     ),
                 ): selector.NumberSelector(
                     selector.NumberSelectorConfig(min=0, max=120, step=0.1, mode="box")
+                ),
+                probatio.Required(
+                    CONF_EV_BASELINE_SOC_PCT,
+                    default=self._options.get(
+                        CONF_EV_BASELINE_SOC_PCT,
+                        defaults[CONF_EV_BASELINE_SOC_PCT],
+                    ),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(min=20, max=80, step=1, mode="slider")
                 ),
                 probatio.Optional(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY): selector.EntitySelector(
                     selector.EntitySelectorConfig(domain="switch")

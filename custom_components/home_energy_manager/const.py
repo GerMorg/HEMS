@@ -10,7 +10,7 @@ EV_SOC_PLANNING_MAX_AGE_SECONDS = 24 * 60 * 60
 # ID.4 cloud telemetry is event-driven and may be delayed for hours. Keep the
 # last valid snapshot for planning, while bounding how long it may be reused.
 NAME = "Home Energy Manager"
-VERSION = "0.9.3"
+VERSION = "0.9.4"
 PLATFORMS = (
     Platform.SENSOR,
     Platform.SELECT,
@@ -74,6 +74,7 @@ CONF_EV_CONNECTED_ENTITY = "ev_connected_entity"
 CONF_EV_ODOMETER_ENTITY = "ev_odometer_entity"
 CONF_EV_PLANNING_SOC_ENTITY = "ev_planning_soc_entity"
 CONF_EV_BATTERY_CAPACITY_KWH = "ev_battery_capacity_kwh"
+CONF_EV_BASELINE_SOC_PCT = "ev_baseline_soc_pct"
 CONF_GOE_PV_SURPLUS_SWITCH_ENTITY = "goe_pv_surplus_switch_entity"
 CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY = "goe_charge_pause_switch_entity"
 CONF_GOE_LOGIC_MODE_ENTITY = "goe_logic_mode_entity"
@@ -238,6 +239,8 @@ DEFAULTS = {
     CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY: None,
     CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY: None,
     CONF_EV_BATTERY_CAPACITY_KWH: 0.0,
+    # Maintain a modest minimum ID.4 charge level independently of trip demand.
+    CONF_EV_BASELINE_SOC_PCT: 40.0,
     CONF_GOE_PHASE_MODE_ENTITY: None,
     CONF_EV_CONSUMPTION_KWH_PER_100KM: 20.0,
     CONF_EV_TARGET_SOC_BUFFER_PCT: 5.0,
