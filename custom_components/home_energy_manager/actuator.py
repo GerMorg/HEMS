@@ -2866,12 +2866,10 @@ class HEMSControlAdapter:
                 ),
             }
 
-        # A confirmed Next Trip stays armed through transient planner changes
-        # (e.g. ECO window recalculation or a temporary PV/battery-feed warning).
-        # Holding is permitted only while trip energy is still required and the
-        # connected state, live current limits, quarter-hour grid projection and
-        # GO-E power measurement remain fresh. If headroom falls below the EVSE
-        # minimum, the plan is not held.
+        # A confirmed Next Trip stays armed through planner-only changes (for
+        # example, an ECO-window recalculation). It never overrides hard
+        # telemetry/freshness, grid-headroom, connection or EV-completion gates.
+        # If any of those prerequisites is no longer valid, the plan is not held.
         previous_action_status = self._last_ev_action.get("status")
         previous_target = self._last_ev_action.get("goe_target_energy_wh")
         stabilization_target_wh = control_energy_wh
@@ -2898,6 +2896,7 @@ class HEMSControlAdapter:
             and ev_power is not None
             and ev_power_age is not None
             and ev_power_age <= 60
+            and pv_telemetry_issue is None
         )
         previous_phase = None
         try:
