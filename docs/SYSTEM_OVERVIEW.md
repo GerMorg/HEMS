@@ -1,9 +1,40 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.4  
+**Version:** 0.9.5  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.9.5 – Stabilität der Geräteaktoren und feste Ladepläne
+
+Die Steuerung sendet einen Sollwert nur noch dann, wenn sich der normalisierte
+native Entitätswert tatsächlich unterscheidet. Bei Zahlen werden die aktuellen
+min/max/step-Grenzen vor dem Vergleich berücksichtigt. Passende Number-, Select-
+und Switch-Zustände bleiben unangetastet.
+
+Ein bestätigter Next-Trip-Plan bleibt für dieselbe Fahrt samt eingefrorenem
+Energieziel aktiv, auch wenn eine spätere Neuberechnung zwischen ECO und
+Next Trip schwankt oder vorübergehend einen Default-Fallback vorschlägt.
+Voraussetzung sind weiterhin ein verbundenes Fahrzeug, gültige Stromgrenzen
+sowie frische Viertelstunden-Netz- und GO-E-Leistungsdaten. Die Stromgrenze
+darf im gehaltenen Plan nur sinken, wenn die aktuelle Netzreserve kleiner ist;
+HEMS erhöht sie nicht. Reicht die sichere Reserve nicht mehr für den kleinsten
+Wallbox-Strom, wird der Plan nicht blind gehalten.
+
+Automatische und gelernte Fahrten werden nicht mehr automatisch in Default/
+Basic hochgestuft, wenn eine späte Neuberechnung die Abfahrtszeit als nicht
+mehr erreichbar einstuft. Sie bleiben im sicher möglichen Next-Trip-Betrieb
+und erhalten die Diagnose `deadline_at_risk`. Default/Basic ist dem explizit
+priorisierten manuellen Notfall vorbehalten; die getrennte Basiswartung bleibt
+eine minimale, DWO-/WH-begrenzte Ladetranche ohne künstliche Abfahrtszeit.
+
+Der Fronius-Globaloptimierer vergleicht zuerst beide numerischen Grenzen. Sind
+sie bereits richtig, werden die Freigabeschalter nicht aus- und eingeschaltet.
+Nur bei einer echten Zahlenänderung werden aktive Schalter kurz deaktiviert,
+die Werte angepasst und die Schalter anschließend wieder aktiviert. Eine
+Ein-/Ausschalthysterese verhindert außerdem Aktionswechsel nahe den
+Optimiererschwellen. GO-E-Moduswechsel werden mit Quelle, Fahrt, Strom,
+Phase und Entscheidungsgrund protokolliert.
 
 ## 0.9.4 – Unabhängiges ID.4-Basisniveau
 
