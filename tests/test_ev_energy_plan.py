@@ -581,3 +581,182 @@ def test_trip_energy_above_usable_capacity_never_creates_unbounded_energy() -> N
         battery_capacity_wh=77_000,
     )
     assert shortfall == 74_445
+
+
+def test_confirmed_next_trip_is_not_disarmed_by_eco_or_late_default_recalculation() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter._last_ev_action = {
+        "status": "automatic_stop",
+        "trip_key": "manual_trip|2026-12-28T07:04:00+01:00|150.0",
+        "source": "manual_trip",
+        "goe_target_energy_wh": 9_480.0,
+        "scheduled_current_a": 13,
+        "charging_phases": 3,
+        "priority_override": True,
+        "grid_limit_overridden": False,
+    }
+    trip = {"trip_key": adapter._last_ev_action["trip_key"]}
+    departure = datetime.fromisoformat("2026-12-28T07:04:00+01:00")
+    now = datetime.fromisoformat("2026-12-28T06:01:00+01:00")
+    schedule = {
+        "mode": "default_charge",
+        "reason": "The recalculated remaining deadline is no longer feasible.",
+        "current_a": 16,
+        "phases": 3,
+        "deadline_feasible": False,
+    }
+
+    result = adapter._stabilize_trip_schedule(
+        schedule,
+        trip,
+        departure=departure,
+        target_energy_wh=9_480.0,
+        now=now,
+        current_limit_a=16,
+        phase_control_available=True,
+        timezone_name="Europe/Vienna",
+        allow_active_plan_hold=True,
+        safe_current_a=13,
+    )
+
+    assert result["mode"] == "automatic_stop"
+    assert result["current_a"] == 13
+    assert result["phases"] == 3
+    assert result["phase_mode"] == "2"
+    assert result["active_plan_held"] is True
+    assert result["deadline_at_risk"] is True
+
+
+def test_confirmed_next_trip_is_reduced_only_when_fresh_headroom_requires_it() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter._last_ev_action = {
+        "status": "automatic_stop",
+        "trip_key": "learned-trip",
+        "source": "mobility_history",
+        "goe_target_energy_wh": 8_000.0,
+        "scheduled_current_a": 16,
+        "charging_phases": 1,
+    }
+    trip = {"trip_key": "learned-trip"}
+    departure = datetime.fromisoformat("2026-12-28T07:04:00+01:00")
+    now = datetime.fromisoformat("2026-12-28T06:01:00+01:00")
+
+    result = adapter._stabilize_trip_schedule(
+        {"mode": "eco", "reason": "The top-up window has not started yet."},
+        trip,
+        departure=departure,
+        target_energy_wh=8_000.0,
+        now=now,
+        current_limit_a=16,
+        phase_control_available=True,
+        timezone_name="Europe/Vienna",
+        allow_active_plan_hold=True,
+        safe_current_a=11,
+    )
+
+    assert result["mode"] == "automatic_stop"
+    assert result["current_a"] == 11
+    assert result["phases"] == 1
+    assert result["active_plan_held"] is True
+
+
+def test_next_trip_is_not_held_when_fresh_grid_headroom_is_unsafe() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter._last_ev_action = {
+        "status": "automatic_stop",
+        "trip_key": "learned-trip",
+        "goe_target_energy_wh": 8_000.0,
+        "scheduled_current_a": 16,
+        "charging_phases": 3,
+    }
+    trip = {"trip_key": "learned-trip"}
+    departure = datetime.fromisoformat("2026-12-28T07:04:00+01:00")
+    now = datetime.fromisoformat("2026-12-28T06:01:00+01:00")
+    schedule = {"mode": "eco", "reason": "Grid headroom is below minimum."}
+
+    result = adapter._stabilize_trip_schedule(
+        schedule,
+        trip,
+        departure=departure,
+        target_energy_wh=8_000.0,
+        now=now,
+        current_limit_a=16,
+        phase_control_available=True,
+        timezone_name="Europe/Vienna",
+        allow_active_plan_hold=True,
+        safe_current_a=None,
+    )
+
+    assert result is schedule
+
+
+def test_fronius_optimizer_does_not_cycle_already_matching_setpoints_and_switches() -> None:
+    adapter = object.__new__(HEMSControlAdapter)
+    state_values = {
+        "number.fronius_charge": "100",
+        "number.fronius_discharge": "20",
+        "switch.fronius_charge": "on",
+        "switch.fronius_discharge": "on",
+    }
+
+    class _States:
+        def get(self, entity_id):
+            value = state_values.get(entity_id)
+            return SimpleNamespace(state=value) if value is not None else None
+
+    adapter.hass = SimpleNamespace(states=_States())
+    adapter._entity_value_matches = lambda entity_id, value: (
+        state_values.get(entity_id) == str(value).lower()
+        if entity_id.startswith("switch.")
+        else float(state_values[entity_id]) == float(value)
+    )
+    writes = []
+
+    async def _write(entity_id, value):
+        writes.append((entity_id, value))
+        state_values[entity_id] = (
+            ("on" if value else "off")
+            if entity_id.startswith("switch.")
+            else str(value)
+        )
+        return True
+
+    adapter._write_entity = _write
+
+    async def exercise() -> None:
+        assert await adapter._write_fronius_dispatch_setpoints(
+            setpoints=(
+                ("number.fronius_charge", 100),
+                ("number.fronius_discharge", 20),
+            ),
+            switches=("switch.fronius_charge", "switch.fronius_discharge"),
+        )
+        assert writes == []
+
+        state_values["switch.fronius_discharge"] = "off"
+        assert await adapter._write_fronius_dispatch_setpoints(
+            setpoints=(
+                ("number.fronius_charge", 100),
+                ("number.fronius_discharge", 20),
+            ),
+            switches=("switch.fronius_charge", "switch.fronius_discharge"),
+        )
+        assert writes == [("switch.fronius_discharge", True)]
+
+        writes.clear()
+        assert await adapter._write_fronius_dispatch_setpoints(
+            setpoints=(
+                ("number.fronius_charge", 80),
+                ("number.fronius_discharge", 20),
+            ),
+            switches=("switch.fronius_charge", "switch.fronius_discharge"),
+        )
+        assert writes == [
+            ("switch.fronius_charge", False),
+            ("switch.fronius_discharge", False),
+            ("number.fronius_charge", 80),
+            ("switch.fronius_charge", True),
+            ("switch.fronius_discharge", True),
+        ]
+
+    asyncio.run(exercise())
