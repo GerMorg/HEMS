@@ -888,6 +888,7 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
         "departure_at": departure.isoformat(),
         "scheduled_current_a": 8,
         "charging_phases": 3,
+        "goe_target_energy_wh": 8000.0,
     }
     schedule = adapter._stabilize_trip_schedule(
         {
@@ -904,12 +905,16 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
         current_limit_a=16,
         phase_control_available=True,
         timezone_name="UTC",
+        allow_active_plan_hold=True,
+        safe_current_a=7,
     )
     assert schedule["mode"] == "automatic_stop"
     assert schedule["phases"] == 3
     assert schedule["phase_mode"] == "2"
     assert schedule["current_a"] == 7
 
+    # A previous Default state is not latched by this helper: retaining it
+    # requires the separate, fresh DWO/WH supervision in the active writer.
     adapter._last_ev_action["status"] = "default_charge"
     fallback = adapter._stabilize_trip_schedule(
         {
@@ -927,11 +932,9 @@ def test_manual_trip_schedule_latches_next_trip_and_default_fallback_until_targe
         phase_control_available=True,
         timezone_name="UTC",
     )
-    assert fallback["mode"] == "default_charge"
-    assert fallback["current_a"] == 9
-    assert fallback["phases"] == 3
-    assert fallback["phase_mode"] == "2"
-    assert fallback["grid_limit_overridden"] is False
+    assert fallback["mode"] == "automatic_stop"
+    assert fallback["current_a"] == 6
+    assert fallback["phases"] == 1
 
 def test_active_control_pass_is_serialized() -> None:
     async def exercise() -> None:
@@ -2352,7 +2355,11 @@ def _global_dispatch_adapter(now: datetime):
             last_reported=now,
             last_updated=now,
             last_changed=now,
-        )
+        ),
+        "switch.fronius_charge_limit": SimpleNamespace(state="on"),
+        "switch.fronius_discharge_limit": SimpleNamespace(state="on"),
+        "number.fronius_charge_limit": SimpleNamespace(state="100", attributes={}),
+        "number.fronius_discharge_limit": SimpleNamespace(state="100", attributes={}),
     }
     hass = SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: states.get(entity_id)))
     coordinator = SimpleNamespace(
@@ -2446,8 +2453,11 @@ def test_stale_ev_connection_fails_closed_for_low_reserva() -> None:
             last_updated=stale,
             last_changed=stale,
         )
+        original_get = adapter.hass.states.get
         adapter.hass.states.get = lambda entity_id: (
-            state if entity_id == "binary_sensor.goe_connected" else None
+            state
+            if entity_id == "binary_sensor.goe_connected"
+            else original_get(entity_id)
         )
         adapter._write_entity = AsyncMock(return_value=True)
         captured = {}
