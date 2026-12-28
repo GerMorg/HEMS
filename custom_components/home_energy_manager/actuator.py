@@ -2475,35 +2475,47 @@ class HEMSControlAdapter:
             "default_charge_waiting_for_energy",
         } and schedule.get("mode") != "default_charge":
             # Default/Basic has a native DWO session ceiling. Keep it only while
-            # that ceiling is still confirmed by a fresh GO-E WH meter read.
-            if not allow_active_plan_hold or current_limit_a < 1:
+            # that ceiling and live grid headroom remain safely confirmed.
+            if (
+                not allow_active_plan_hold
+                or safe_current_a is None
+                or current_limit_a < 1
+            ):
                 return schedule
-            current_a = schedule.get("recommended_current_a") or previous.get("scheduled_current_a")
             try:
-                current_a = int(current_a)
+                previous_current = int(previous.get("scheduled_current_a"))
+                previous_phases = int(
+                    previous.get("charging_phases") or schedule.get("phases") or 3
+                )
             except (TypeError, ValueError, OverflowError):
-                current_a = int(current_limit_a)
-            if not 1 <= current_a <= current_limit_a:
-                current_a = int(current_limit_a)
+                return schedule
+            if (
+                previous_phases not in {1, 3}
+                or not 1 <= previous_current <= current_limit_a
+            ):
+                return schedule
+            retained_current = min(previous_current, int(safe_current_a))
             return {
                 **schedule,
                 "mode": "default_charge",
                 "reason": (
                     "The same trip is already in supervised GO-E Default/Basic. "
-                    "Keep its wallbox energy ceiling and phase choice; no live "
-                    "vehicle SoC is used."
+                    "Keep its DWO energy ceiling and phase choice; reduce current "
+                    "only when fresh grid headroom requires it."
                 ),
                 "energy_wh": target_energy_wh,
                 "target_energy_wh": target_energy_wh,
-                "current_a": current_a,
-                "recommended_current_a": current_a,
+                "current_a": retained_current,
+                "recommended_current_a": retained_current,
                 "stop_time_seconds": stop_time_seconds(departure, timezone_name),
-                "phases": int(previous.get("charging_phases") or schedule.get("phases") or 3),
+                "phases": previous_phases,
                 "phase_mode": (
-                    "1"
-                    if int(previous.get("charging_phases") or schedule.get("phases") or 3) == 1
-                    else "2"
-                ) if phase_control_available else None,
+                    ("1" if previous_phases == 1 else "2")
+                    if phase_control_available
+                    else None
+                ),
+                "active_plan_held": True,
+                "active_plan_previous_current_a": previous_current,
             }
 
         if previous_status == "automatic_stop":
@@ -2943,7 +2955,12 @@ class HEMSControlAdapter:
         )
         previous_phase = None
         try:
-            if previous_action_status == "automatic_stop":
+            if previous_action_status in {
+                "automatic_stop",
+                "default_charge",
+                "default_charge_target_reached",
+                "default_charge_waiting_for_energy",
+            }:
                 previous_phase = int(self._last_ev_action.get("charging_phases"))
         except (TypeError, ValueError, OverflowError):
             previous_phase = None
