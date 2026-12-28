@@ -2474,7 +2474,9 @@ class HEMSControlAdapter:
             "default_charge_target_reached",
             "default_charge_waiting_for_energy",
         } and schedule.get("mode") != "default_charge":
-            if current_limit_a < 1:
+            # Default/Basic has a native DWO session ceiling. Keep it only while
+            # that ceiling is still confirmed by a fresh GO-E WH meter read.
+            if not allow_active_plan_hold or current_limit_a < 1:
                 return schedule
             current_a = schedule.get("recommended_current_a") or previous.get("scheduled_current_a")
             try:
@@ -2912,13 +2914,26 @@ class HEMSControlAdapter:
         # connected state, live current limits, quarter-hour grid projection and
         # GO-E power measurement remain fresh. If headroom falls below the EVSE
         # minimum, the plan is not held.
-        active_hold_allowed = bool(
+        previous_action_status = self._last_ev_action.get("status")
+        previous_target = self._last_ev_action.get("goe_target_energy_wh")
+        stabilization_target_wh = control_energy_wh
+        if stabilization_target_wh is None:
+            try:
+                stabilization_target_wh = (
+                    float(previous_target) if previous_target is not None else None
+                )
+            except (TypeError, ValueError, OverflowError):
+                stabilization_target_wh = None
+        energy_completion_confirmed = bool(
+            energy_estimate_ready
+            and control_energy_wh is not None
+            and control_energy_wh <= 100
+        )
+        active_plan_telemetry_ready = bool(
             connected
             and departure is not None
             and departure > now
-            and energy_estimate_ready
-            and control_energy_wh is not None
-            and control_energy_wh > 100
+            and not energy_completion_confirmed
             and current_limits is not None
             and data.get("quarter_import_status") == "ready"
             and data.get("projected_quarter_net_import_kw") is not None
@@ -2928,7 +2943,7 @@ class HEMSControlAdapter:
         )
         previous_phase = None
         try:
-            if self._last_ev_action.get("status") == "automatic_stop":
+            if previous_action_status == "automatic_stop":
                 previous_phase = int(self._last_ev_action.get("charging_phases"))
         except (TypeError, ValueError, OverflowError):
             previous_phase = None
@@ -2946,14 +2961,34 @@ class HEMSControlAdapter:
                 current_cap_a=effective_current_cap_a,
                 allow_existing_manual_override=previous_manual_override,
             )
-            if active_hold_allowed and previous_phase in {1, 3}
+            if active_plan_telemetry_ready and previous_phase in {1, 3}
             else None
+        )
+        # An armed Next Trip already has a charger-side ATE limit, so a temporary
+        # stale WH session counter must not disarm it. Default/Basic is different:
+        # it is retained only when the DWO/WH supervision was freshly confirmed
+        # during this cycle.
+        active_hold_allowed = bool(
+            active_plan_telemetry_ready
+            and stabilization_target_wh is not None
+            and (
+                previous_action_status == "automatic_stop"
+                or (
+                    previous_action_status in {
+                        "default_charge",
+                        "default_charge_target_reached",
+                        "default_charge_waiting_for_energy",
+                    }
+                    and default_energy_control is not None
+                    and default_energy_control.get("ok")
+                )
+            )
         )
         schedule = self._stabilize_trip_schedule(
             schedule,
             trip,
             departure=departure,
-            target_energy_wh=control_energy_wh,
+            target_energy_wh=stabilization_target_wh,
             now=now,
             current_limit_a=effective_current_cap_a,
             phase_control_available=phase_control_available,
