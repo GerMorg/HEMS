@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
-from math import ceil, isfinite
+from math import ceil, floor, isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
