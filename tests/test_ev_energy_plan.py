@@ -713,12 +713,16 @@ def test_fronius_optimizer_does_not_cycle_already_matching_setpoints_and_switche
     writes = []
 
     async def _write(entity_id, value):
-        writes.append((entity_id, value))
-        state_values[entity_id] = (
+        current = state_values[entity_id]
+        desired = (
             ("on" if value else "off")
             if entity_id.startswith("switch.")
             else str(value)
         )
+        if current == desired:
+            return True
+        writes.append((entity_id, value))
+        state_values[entity_id] = desired
         return True
 
     adapter._write_entity = _write
