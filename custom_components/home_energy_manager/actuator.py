@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
-from math import ceil, isfinite
+from math import ceil, floor, isfinite
 from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -707,6 +707,71 @@ class HEMSControlAdapter:
             await self.history.async_save(force=True)
             return True
 
+    def _normalized_number_for_write(
+        self,
+        entity_id: str,
+        requested: float,
+        minimum: float,
+        maximum: float,
+        step: float,
+    ) -> float | None:
+        """Normalize a number exactly as _write_entity will before comparing it."""
+        is_current = entity_id == self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
+        round_down = (
+            is_current
+            or entity_id == self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
+            or entity_id == self._option(CONF_GOE_STOP_TIME_ENTITY)
+        )
+        round_up = (
+            entity_id == self._option(CONF_GOE_ENERGY_TARGET_ENTITY)
+            or self._is_goe_energy_limit_entity(entity_id)
+        )
+        return normalize_number_setpoint(
+            requested,
+            minimum,
+            maximum,
+            step,
+            round_down=round_down,
+            round_up=round_up,
+        )
+
+    def _entity_value_matches(self, entity_id: str, value: object) -> bool:
+        """Check the value after native number min/max/step normalization."""
+        domain = entity_id.split(".", 1)[0]
+        state = self.hass.states.get(entity_id)
+        if domain != "number":
+            return self._entity_state_matches(state, domain, value, entity_id)
+        if (
+            self._is_goe_energy_limit_entity(entity_id)
+            and state is not None
+            and state.state == "unknown"
+        ):
+            try:
+                return abs(float(value)) <= 0.01
+            except (TypeError, ValueError, OverflowError):
+                return False
+        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            return False
+        try:
+            current = float(state.state)
+            requested = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        limits = self._number_limits(entity_id)
+        if limits is not None:
+            normalized = self._normalized_number_for_write(
+                entity_id, requested, *limits
+            )
+            if normalized is None:
+                return False
+        else:
+            normalized = requested
+        return (
+            isfinite(current)
+            and isfinite(normalized)
+            and abs(current - normalized) <= 0.01
+        )
+
     def _entity_state_matches(
         self,
         state,
@@ -777,6 +842,13 @@ class HEMSControlAdapter:
             )
 
         try:
+            _LOGGER.debug(
+                "HEMS actuator write: %s via %s.%s value=%s",
+                entity_id,
+                service_domain,
+                service,
+                value,
+            )
             await self.hass.services.async_call(
                 service_domain,
                 service,
@@ -855,19 +927,8 @@ class HEMSControlAdapter:
                     entity_id, requested, minimum, maximum,
                 )
                 return False
-            is_current = entity_id == self._option(CONF_GOE_CURRENT_LIMIT_ENTITY)
-            round_down = (
-                is_current
-                or entity_id == self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
-                or entity_id == self._option(CONF_GOE_STOP_TIME_ENTITY)
-            )
-            round_up = (
-                entity_id == self._option(CONF_GOE_ENERGY_TARGET_ENTITY)
-                or is_energy_limit
-            )
-            normalized = normalize_number_setpoint(
-                requested, minimum, maximum, step,
-                round_down=round_down, round_up=round_up,
+            normalized = self._normalized_number_for_write(
+                entity_id, requested, minimum, maximum, step
             )
             if normalized is None:
                 return False
@@ -1106,6 +1167,46 @@ class HEMSControlAdapter:
                 return None
             total_load = max(0.0, total_load - ev_power)
         return total_load
+
+    async def _write_fronius_dispatch_setpoints(
+        self,
+        *,
+        setpoints: tuple[tuple[str, object], ...],
+        switches: tuple[str, str],
+    ) -> bool:
+        """Apply paired Fronius limits without cycling already-correct switches.
+
+        The native limit switches are disabled only when at least one numeric
+        limit really needs changing. Already-correct setpoints and enables are
+        left untouched; missing enables are only turned on once.
+        """
+        pending = tuple(
+            (entity_id, value)
+            for entity_id, value in setpoints
+            if not self._entity_value_matches(entity_id, value)
+        )
+        if pending:
+            # Fronius requires the limit pair to be edited while its limit
+            # functions are disabled. Disable only switches that are currently
+            # on; do not generate an off/on cycle on every optimizer refresh.
+            for switch_id in switches:
+                state = self.hass.states.get(switch_id)
+                if state is None or state.state not in {"on", "off"}:
+                    return False
+                if state.state == "on" and not await self._write_entity(
+                    switch_id, False
+                ):
+                    return False
+            for entity_id, value in setpoints:
+                if not await self._write_entity(entity_id, value):
+                    return False
+
+        # Ensure both protections are enabled. _write_entity is idempotent, so
+        # an already-enabled switch does not receive another service call.
+        for switch_id in switches:
+            if not await self._write_entity(switch_id, True):
+                return False
+        return True
 
     async def _apply_global_battery_dispatch(
         self,
@@ -1470,18 +1571,10 @@ class HEMSControlAdapter:
             "fronius_discharge_limit",
             "fronius_discharge_limit_switch",
         }
-        if self._global_dispatch_action != action:
-            restore = await self.async_restore_originals(roles=roles)
-            self._global_dispatch_action = None
-            if restore.get("failures"):
-                self._baseline_recovery_blocked = True
-                return {
-                    **decision,
-                    "status": "baseline_restore_failed",
-                    "reason": "A previous Fronius battery dispatch could not be restored safely.",
-                    "restore": restore,
-                }
-
+        # A change between managed optimizer actions is not a release of
+        # HEMS ownership. Keep the originally captured native baselines and
+        # transition directly through the paired-switch helper below. Restore
+        # native values only when the optimizer actually releases control.
         capture = (
             await self._capture_baseline("fronius_charge_limit", charge_number)
             and await self._capture_baseline(
@@ -1501,13 +1594,8 @@ class HEMSControlAdapter:
                 "reason": "Could not capture every native Fronius charge/discharge baseline.",
             }
 
-        # Make the pair valid before enabling either limit. Disable both,
-        # write a positive ceiling first, then the negative minimum, clamp the
-        # positive ceiling to the configured kW cap, and finally enable both.
-        switch_off = (
-            (charge_switch, False),
-            (discharge_switch, False),
-        )
+        # Keep the Fronius pair valid, but do not switch off/on controls when
+        # the requested numeric limits and both enables already match.
         if action == "protect_battery":
             # Keep discharge headroom for the non-EV house load only.
             setpoints = (
@@ -1528,24 +1616,21 @@ class HEMSControlAdapter:
                 (discharge_number, max_allowed_pct),
                 (charge_number, -requested_pct),
             )
-        switch_on = (
-            (charge_switch, True),
-            (discharge_switch, True),
-        )
-        writes = (*switch_off, *setpoints, *switch_on)
-        for entity_id, value in writes:
-            if not await self._write_entity(entity_id, value):
-                restore = await self.async_restore_originals(roles=roles)
-                self._global_dispatch_action = None
-                return {
-                    **decision,
-                    "status": "write_failed",
-                    "reason": (
-                        "Fronius rejected or did not confirm a global battery-dispatch "
-                        "setpoint."
-                    ),
-                    "restore": restore,
-                }
+        if not await self._write_fronius_dispatch_setpoints(
+            setpoints=setpoints,
+            switches=(charge_switch, discharge_switch),
+        ):
+            restore = await self.async_restore_originals(roles=roles)
+            self._global_dispatch_action = None
+            return {
+                **decision,
+                "status": "write_failed",
+                "reason": (
+                    "Fronius rejected or did not confirm a global battery-dispatch "
+                    "setpoint."
+                ),
+                "restore": restore,
+            }
 
         self._global_dispatch_action = action
         return {
@@ -2296,6 +2381,61 @@ class HEMSControlAdapter:
             return False
         return self._last_ev_action.get("trip_key") == trip_key
 
+    def _safe_active_trip_current(
+        self,
+        data: dict,
+        *,
+        current_ev_power_w: float | None,
+        phases: int,
+        current_limits: tuple[int, int, int] | None,
+        current_cap_a: int,
+        allow_existing_manual_override: bool,
+    ) -> int | None:
+        """Return a live, step-aligned current cap for an already armed trip."""
+        if current_limits is None or phases not in {1, 3}:
+            return None
+        try:
+            minimum, maximum, step = current_limits
+            cap = min(int(current_cap_a), int(maximum))
+            if allow_existing_manual_override:
+                available = cap
+            else:
+                projected = float(data.get("projected_quarter_net_import_kw"))
+                ev_power = float(current_ev_power_w)
+                limit_kw = float(
+                    self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
+                )
+                margin_pct = float(
+                    self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
+                )
+                if not all(
+                    isfinite(value)
+                    for value in (projected, ev_power, limit_kw, margin_pct)
+                ):
+                    return None
+                safe_import_w = limit_kw * 1000.0 * (
+                    1.0 - max(0.0, min(50.0, margin_pct)) / 100.0
+                )
+                non_ev_import_w = projected * 1000.0 - max(0.0, ev_power)
+                available = min(
+                    cap,
+                    floor(max(0.0, safe_import_w - non_ev_import_w) / (230.0 * phases)),
+                )
+            if available < minimum:
+                return None
+            normalized = normalize_number_setpoint(
+                available,
+                minimum,
+                maximum,
+                step,
+                round_down=True,
+            )
+            if normalized is None or normalized < minimum:
+                return None
+            return int(round(normalized))
+        except (TypeError, ValueError, OverflowError):
+            return None
+
     def _stabilize_trip_schedule(
         self,
         schedule: dict,
@@ -2307,8 +2447,10 @@ class HEMSControlAdapter:
         current_limit_a: int,
         phase_control_available: bool,
         timezone_name: str,
+        allow_active_plan_hold: bool = False,
+        safe_current_a: int | None = None,
     ) -> dict:
-        """Prevent mode/phase chatter without consulting delayed vehicle telemetry."""
+        """Keep a confirmed Next Trip plan stable for the same unchanged trip."""
         previous = self._last_ev_action
         if (
             not self._same_trip(trip, departure, target_energy_wh)
@@ -2317,71 +2459,54 @@ class HEMSControlAdapter:
             or departure <= now
         ):
             return schedule
-        previous_status = previous.get("status")
-        previous_phases = previous.get("charging_phases")
-        try:
-            previous_phases = int(previous_phases)
-        except (TypeError, ValueError, OverflowError):
-            previous_phases = None
-        if previous_phases not in {1, 3}:
-            previous_phases = int(schedule.get("phases") or 3)
 
-        if previous_status in {
-            "default_charge",
-            "default_charge_target_reached",
-            "default_charge_waiting_for_energy",
-        } and schedule.get("mode") != "default_charge":
-            if current_limit_a < 1:
-                return schedule
-            current_a = schedule.get("recommended_current_a") or previous.get("scheduled_current_a")
+        previous_status = previous.get("status")
+        if previous_status == "automatic_stop":
+            # The frozen EV energy target is part of the trip identity. A changed
+            # target (e.g. edited trip/configuration) must be planned afresh.
+            previous_target = previous.get("goe_target_energy_wh")
             try:
-                current_a = int(current_a)
+                target_changed = (
+                    previous_target is not None
+                    and abs(float(previous_target) - float(target_energy_wh)) > 1.0
+                )
             except (TypeError, ValueError, OverflowError):
-                current_a = int(current_limit_a)
-            if not 1 <= current_a <= current_limit_a:
-                current_a = int(current_limit_a)
-            return {
-                **schedule,
-                "mode": "default_charge",
-                "reason": (
-                    "The same trip is already in supervised GO-e Default/Basic. "
-                    "Keep its wallbox energy ceiling and phase choice; no live "
-                    "vehicle SoC is used."
-                ),
-                "energy_wh": target_energy_wh,
-                "target_energy_wh": target_energy_wh,
-                "current_a": current_a,
-                "recommended_current_a": current_a,
-                "stop_time_seconds": stop_time_seconds(departure, timezone_name),
-                "phases": previous_phases,
-                "phase_mode": (
-                    ("1" if previous_phases == 1 else "2")
-                    if phase_control_available
-                    else None
-                ),
-            }
-        if (
-            previous_status == "automatic_stop"
-            and schedule.get("mode") == "eco"
-            and schedule.get("priority_override")
-        ):
-            current_a = schedule.get("recommended_current_a") or previous.get("scheduled_current_a")
+                target_changed = True
+            if target_changed or not allow_active_plan_hold or safe_current_a is None:
+                return schedule
+
             try:
-                current_a = int(current_a)
+                previous_phases = int(
+                    previous.get("charging_phases") or schedule.get("phases") or 3
+                )
+                previous_current = int(previous.get("scheduled_current_a"))
             except (TypeError, ValueError, OverflowError):
                 return schedule
-            if not 1 <= current_a <= current_limit_a:
+            if previous_phases not in {1, 3} or not 1 <= previous_current <= current_limit_a:
                 return schedule
+
+            # Never raise current during an already armed session. Reduce it only
+            # when fresh quarter-hour/grid telemetry proves the old value is no
+            # longer safe for the same phase configuration.
+            retained_current = min(previous_current, int(safe_current_a))
+            if retained_current < 1:
+                return schedule
+            held_from_mode = schedule.get("mode")
+            held_reason = str(schedule.get("reason") or "")
             return {
                 **schedule,
                 "mode": "automatic_stop",
                 "reason": (
-                    "Keep the already armed GO-e Next Trip plan for this journey. "
-                    "A changing cloud snapshot cannot disarm or re-arm charging."
+                    "The previously confirmed GO-E Next Trip plan is retained for "
+                    "the same trip. A transient ECO/Default recalculation does not "
+                    "disarm it; the current limit is only reduced when fresh grid "
+                    "telemetry requires it. "
+                    f"Latest calculation: {held_from_mode} — {held_reason}"
                 ),
                 "energy_wh": target_energy_wh,
                 "target_energy_wh": target_energy_wh,
-                "current_a": current_a,
+                "current_a": retained_current,
+                "recommended_current_a": retained_current,
                 "stop_time_seconds": stop_time_seconds(departure, timezone_name),
                 "phases": previous_phases,
                 "phase_mode": (
@@ -2389,7 +2514,12 @@ class HEMSControlAdapter:
                     if phase_control_available
                     else None
                 ),
+                "deadline_at_risk": schedule.get("deadline_feasible") is False,
+                "active_plan_held": True,
+                "active_plan_previous_current_a": previous_current,
+                "active_plan_hold_reason": held_from_mode,
             }
+
         return schedule
 
     def _should_restore_goe_schedule_baseline(self, next_mode: str) -> bool:
@@ -2670,16 +2800,6 @@ class HEMSControlAdapter:
                     )
                 ),
             )
-            schedule = self._stabilize_trip_schedule(
-                schedule,
-                trip,
-                departure=departure,
-                target_energy_wh=control_energy_wh,
-                now=now,
-                current_limit_a=effective_current_cap_a,
-                phase_control_available=phase_control_available,
-                timezone_name=self.hass.config.time_zone or "UTC",
-            )
         if target_energy_wh is not None and not energy_estimate_ready:
             schedule = {
                 **schedule,
@@ -2737,6 +2857,82 @@ class HEMSControlAdapter:
                     "be verified; scheduled grid charging is blocked."
                 ),
             }
+
+        # A confirmed Next Trip stays armed through planner-only changes (for
+        # example, an ECO-window recalculation). It never overrides hard
+        # telemetry/freshness, grid-headroom, connection or EV-completion gates.
+        # If any of those prerequisites is no longer valid, the plan is not held.
+        previous_action_status = self._last_ev_action.get("status")
+        previous_target = self._last_ev_action.get("goe_target_energy_wh")
+        stabilization_target_wh = control_energy_wh
+        if stabilization_target_wh is None:
+            try:
+                stabilization_target_wh = (
+                    float(previous_target) if previous_target is not None else None
+                )
+            except (TypeError, ValueError, OverflowError):
+                stabilization_target_wh = None
+        energy_completion_confirmed = bool(
+            energy_estimate_ready
+            and control_energy_wh is not None
+            and control_energy_wh <= 100
+        )
+        active_plan_telemetry_ready = bool(
+            connected
+            and departure is not None
+            and departure > now
+            and not energy_completion_confirmed
+            and current_limits is not None
+            and data.get("quarter_import_status") == "ready"
+            and data.get("projected_quarter_net_import_kw") is not None
+            and ev_power is not None
+            and ev_power_age is not None
+            and ev_power_age <= 60
+            and pv_telemetry_issue is None
+        )
+        previous_phase = None
+        try:
+            if previous_action_status == "automatic_stop":
+                previous_phase = int(self._last_ev_action.get("charging_phases"))
+        except (TypeError, ValueError, OverflowError):
+            previous_phase = None
+        previous_manual_override = bool(
+            self._last_ev_action.get("source") == "manual_trip"
+            and self._last_ev_action.get("priority_override")
+            and self._last_ev_action.get("grid_limit_overridden")
+        )
+        safe_hold_current = (
+            self._safe_active_trip_current(
+                data,
+                current_ev_power_w=ev_power,
+                phases=previous_phase,
+                current_limits=current_limits,
+                current_cap_a=effective_current_cap_a,
+                allow_existing_manual_override=previous_manual_override,
+            )
+            if active_plan_telemetry_ready and previous_phase in {1, 3}
+            else None
+        )
+        # An armed Next Trip already has a charger-side ATE limit, so a temporary
+        # stale WH session counter must not disarm it. Default/Basic is handled by
+        # its separate fresh-WH/DWO guard below and is never held without that proof.
+        active_hold_allowed = bool(
+            active_plan_telemetry_ready
+            and stabilization_target_wh is not None
+            and previous_action_status == "automatic_stop"
+        )
+        schedule = self._stabilize_trip_schedule(
+            schedule,
+            trip,
+            departure=departure,
+            target_energy_wh=stabilization_target_wh,
+            now=now,
+            current_limit_a=effective_current_cap_a,
+            phase_control_available=phase_control_available,
+            timezone_name=self.hass.config.time_zone or "UTC",
+            allow_active_plan_hold=active_hold_allowed,
+            safe_current_a=safe_hold_current,
+        )
 
         lmo_id = self._option(CONF_GOE_LOGIC_MODE_ENTITY)
         fup_id = self._option(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY)
@@ -3113,6 +3309,9 @@ class HEMSControlAdapter:
             "charging_phases": schedule.get("phases"),
             "phase_mode": schedule.get("phase_mode"),
             "deadline_feasible": schedule.get("deadline_feasible"),
+            "deadline_at_risk": bool(schedule.get("deadline_at_risk")),
+            "active_plan_held": bool(schedule.get("active_plan_held")),
+            "active_plan_hold_reason": schedule.get("active_plan_hold_reason"),
             "estimated_charge_hours": schedule.get("estimated_charge_hours"),
             "grid_top_up_window_hours": schedule.get("grid_top_up_window_hours"),
             "available_headroom_w": schedule.get("headroom_w"),
@@ -3395,6 +3594,7 @@ class HEMSControlAdapter:
 
     async def _async_apply_locked(self, data: dict, now: datetime) -> dict:
         """Apply the two coordinated control loops when explicitly enabled."""
+        previous_ev_action = dict(self._last_ev_action)
         if not self._control_active():
             await self.async_stop()
             restore = {"restored": [], "failures": []}
@@ -3471,6 +3671,21 @@ class HEMSControlAdapter:
         }:
             self._goe_applied_mode = ev_result["status"]
             self._goe_baseline_restore_pending = False
+        previous_mode = previous_ev_action.get("status") or "unconfirmed"
+        next_mode = ev_result.get("status") or "unknown"
+        if next_mode != previous_mode:
+            _LOGGER.info(
+                "HEMS GO-E control transition %s -> %s (source=%s, trip=%s, "
+                "current=%s A, phases=%s, held=%s): %s",
+                previous_mode,
+                next_mode,
+                ev_result.get("source"),
+                ev_result.get("trip_key"),
+                ev_result.get("scheduled_current_a"),
+                ev_result.get("charging_phases"),
+                ev_result.get("active_plan_held", False),
+                ev_result.get("reason"),
+            )
         self._last_ev_action = ev_result
         self._last_fronius_action = fronius_result
         return {

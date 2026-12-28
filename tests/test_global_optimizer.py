@@ -405,3 +405,49 @@ def test_dispatch_schedule_exposes_current_discharge_and_grid_targets() -> None:
     assert result["optimizer_scheduled_discharge_kw"] == 0.75
     assert result["optimizer_scheduled_grid_import_kw"] == 1.8
     assert result["optimizer_scheduled_stress_grid_import_kw"] == 2.4
+
+
+def test_active_peak_dispatch_has_release_hysteresis() -> None:
+    held = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_import_kw=9.15,
+        previous_action="force_discharge",
+    )
+    released = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_import_kw=9.05,
+        previous_action="force_discharge",
+    )
+    fresh = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_import_kw=9.15,
+    )
+
+    assert held["action"] == "force_discharge"
+    assert released["action"] == "native_self_consumption"
+    assert fresh["action"] == "native_self_consumption"
+
+
+def test_pv_charge_action_has_separate_entry_and_release_thresholds() -> None:
+    pv, load = _profiles()
+    for point in pv:
+        point["watts"] = 1_200.0
+        point["p10"] = 1_080.0
+    for point in load:
+        point["watts"] = 900.0
+        point["p90_w"] = 1_000.0
+
+    fresh = _recommend(
+        battery_soc_pct=53.0,
+        pv_profile=pv,
+        load_profile=load,
+    )
+    held = _recommend(
+        battery_soc_pct=55.5,
+        previous_action="force_pv_charge",
+        pv_profile=pv,
+        load_profile=load,
+    )
+
+    assert fresh["action"] == "protect_battery"
+    assert held["action"] == "force_pv_charge"

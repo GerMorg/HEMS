@@ -455,11 +455,15 @@ def recommend_global_dispatch(
         if base_grid_without_battery_kw is not None
         else 0.0
     )
+    # Add hysteresis around the peak trigger. Once the inverter is already
+    # supporting a peak, keep the action through small 0.10–0.25 kW projection
+    # fluctuations instead of releasing and re-applying the Fronius limits.
+    peak_release_threshold_kw = 0.10 if previous_action == "force_discharge" else 0.25
     if (
         quarter_import_status == "ready"
         and battery_power_fresh
         and projected is not None
-        and required_discharge_kw > 0.25
+        and required_discharge_kw > peak_release_threshold_kw
         and soc > max(reserve, target + 2.0)
     ):
         desired_kw = min(discharge_limit, required_discharge_kw)
@@ -498,7 +502,10 @@ def recommend_global_dispatch(
             if pv_low is not None and load_high is not None
             else 0.0
         )
-        if solar_surplus_kwh >= 0.20 and not ev_needs_energy:
+        solar_surplus_release_threshold = (
+            0.10 if previous_action == "force_pv_charge" else 0.20
+        )
+        if solar_surplus_kwh >= solar_surplus_release_threshold and not ev_needs_energy:
             average_surplus_kw = solar_surplus_kwh / 2.0
             # A ready, time-matched DP result is authoritative, including 0 kW.
             # Without a usable schedule, conservative PV surplus remains the fallback.

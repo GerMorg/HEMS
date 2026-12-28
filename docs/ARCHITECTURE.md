@@ -8,6 +8,44 @@ The integration distinguishes **model enabled**, **model running** and **model r
 
 The `HEMS model runtime` diagnostic sensor reports each model's effective state and the reason for any wait/block. It is an observability surface, not a second control path: it cannot grant device permissions, weaken freshness limits or override baseline recovery. Vehicle SoC remains planning-only; GO-E and HEMS-owned telemetry remain the live EV control evidence.
 
+## v0.9.5 actuator stability and idempotent writes
+
+The actuator layer treats setpoints as desired states, not as commands to resend
+on every coordinator refresh. Number values are normalized through the live
+entity minimum, maximum and step before comparison. A matching number, select
+option or switch state is a no-op; only an actual mismatch creates a Home
+Assistant service call.
+
+A confirmed GO-E Next Trip plan is latched to its persisted trip identity and
+frozen energy target. Temporary ECO/Default recalculations do not disarm that
+same trip while the car remains connected and fresh quarter-hour grid and
+GO-E-power data confirm that the selected phase/current is safe. The held
+current can only stay the same or decrease; it is never raised by the latch.
+If the available headroom falls below the wallbox minimum, the latch releases
+and the planner fails closed. A completed energy target or a changed trip
+identity also ends the hold. ID.4 cloud SoC is not used as live feedback.
+
+Automatic and learned trips stay in native Next Trip at the highest safe
+supported current when the deadline becomes infeasible; the diagnostic marks
+the target at risk instead of silently escalating to Default/Basic. The
+supervised Default/Basic fallback remains available for an explicitly
+prioritised manual emergency and standalone baseline maintenance, each with
+its own DWO/WH supervision and no synthetic baseline stop time.
+
+The Fronius Global Optimizer compares the complete numeric limit pair before
+touching its paired enable switches. If the values already match, the switches
+are not cycled. If a number really needs changing, only currently enabled
+switches are disabled around that change and then restored to ON. Transitions
+between two managed optimizer actions keep the original native baseline and
+change the pair directly; native values are restored only when HEMS releases
+optimizer control. Peak discharge and PV charge thresholds have release
+hysteresis, preventing small quarter-hour/forecast fluctuations from repeatedly
+entering and leaving the same optimizer action.
+
+A GO-E mode transition is logged with its old/new mode, trip identity, source,
+current, phase, held-plan state and decision reason. This provides a direct
+control-decision trace alongside Home Assistant's entity activity log.
+
 - **Home Assistant integrations remain the device-protocol adapters.** HEMS consumes their states and, only when explicitly enabled, writes a small set of existing go-e and official Fronius entities through Home Assistant services. It does not implement its own Fronius Modbus or go-e API client.
 - **HEMS coordinator** resolves mappings, reads the latest state snapshot, feeds local history and updates the forecast provider.
 - **Pure core (`custom_components/home_energy_manager/hem_core/`)** contains unit normalization, calendar classification, demand forecasting, solar geometry, PV conversion, forecast verification and the 24-hour battery dispatch solver. It remains importable independently of Home Assistant.

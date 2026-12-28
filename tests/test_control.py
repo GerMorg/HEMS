@@ -454,3 +454,73 @@ def test_baseline_recovery_fails_closed_on_stale_pv_or_grid_export() -> None:
     assert stale_export["mode"] == "eco"
     assert stale_forecast["planning_status"] == "baseline_recovery_invalid_telemetry"
     assert stale_export["planning_status"] == "baseline_recovery_invalid_telemetry"
+
+
+def test_automatic_trip_never_falls_back_to_default_when_deadline_is_infeasible() -> None:
+    now = datetime(2026, 12, 21, 22, 0, tzinfo=UTC)
+    plan = plan_ev_charge_with_phase_control(
+        phase_control_available=False,
+        **_phase_plan_args(
+            now,
+            0.1,
+            required_energy_wh=25_667.0,
+            phases=3,
+            priority_override=False,
+            projected_quarter_net_import_kw=4.0,
+        ),
+    )
+    assert plan["mode"] == "automatic_stop"
+    assert plan["deadline_feasible"] is False
+    assert plan["deadline_at_risk"] is True
+
+
+def test_automatic_trip_with_phase_control_never_uses_default_fallback() -> None:
+    now = datetime(2026, 12, 21, 22, 0, tzinfo=UTC)
+    plan = plan_ev_charge_with_phase_control(
+        phase_control_available=True,
+        **_phase_plan_args(
+            now,
+            0.1,
+            required_energy_wh=25_667.0,
+            priority_override=False,
+            projected_quarter_net_import_kw=4.0,
+        ),
+    )
+    assert plan["mode"] == "automatic_stop"
+    assert plan["deadline_feasible"] is False
+    assert plan["deadline_at_risk"] is True
+
+
+def test_phase_planner_retains_previously_selected_feasible_phase() -> None:
+    now = datetime(2026, 12, 21, 22, 0, tzinfo=UTC)
+    plan = plan_ev_charge_with_phase_control(
+        phase_control_available=True,
+        preferred_phases=3,
+        **_phase_plan_args(
+            now,
+            6.0,
+            required_energy_wh=12_000.0,
+            projected_quarter_net_import_kw=3.0,
+        ),
+    )
+    assert plan["mode"] == "automatic_stop"
+    assert plan["deadline_feasible"] is True
+    assert plan["phases"] == 3
+    assert plan["phase_mode"] == "2"
+
+
+def test_manual_trip_keeps_explicit_default_fallback_for_true_emergency() -> None:
+    now = datetime(2026, 12, 21, 22, 0, tzinfo=UTC)
+    plan = plan_ev_charge_with_phase_control(
+        phase_control_available=False,
+        **_phase_plan_args(
+            now,
+            0.1,
+            required_energy_wh=25_667.0,
+            phases=3,
+            priority_override=True,
+            projected_quarter_net_import_kw=4.0,
+        ),
+    )
+    assert plan["mode"] == "default_charge"
+    assert plan["deadline_feasible"] is False

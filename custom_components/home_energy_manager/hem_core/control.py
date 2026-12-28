@@ -660,99 +660,141 @@ def plan_ev_charge_with_phase_control(
     preferred_phases: int | None = None,
     **plan_kwargs: Any,
 ) -> dict[str, Any]:
-    """Plan a departure charge using native EVSE phase selection where mapped.
+    """Plan a departure charge without oscillating phases or escalating auto trips.
 
-    PV charging remains under the go-e firmware's automatic phase logic (psm=0).
-    Manual trips select the lowest phase count and current that can meet the
-    departure deadline. A previously selected phase count is retained where
-    it remains feasible to prevent control oscillation.
+    A confirmed phase choice is preferred for the same trip. Automatic/learned
+    trips always remain in the native Next Trip mode when a safe setpoint exists;
+    Default/Basic is reserved for an explicitly prioritised manual departure.
     """
     configured_phases = int(plan_kwargs.get("phases", 3))
-    if plan_kwargs.get("priority_override"):
-        if not phase_control_available:
-            plan = plan_ev_charge(**{**plan_kwargs, "phases": configured_phases})
-            return {**plan, "phases": configured_phases, "phase_mode": None}
-
-        # Keep the already selected phase count for this same trip where possible.
-        # Otherwise prefer one phase and add three phases only when one phase
-        # cannot achieve the departure deadline within the live current ceiling.
-        candidates = []
-        if preferred_phases in {1, 3}:
-            candidates.append(int(preferred_phases))
-        candidates.extend(phase for phase in (1, 3) if phase not in candidates)
-
-        last_plan = None
-        for phase_count in candidates:
-            plan = plan_ev_charge(**{**plan_kwargs, "phases": phase_count})
-            last_plan = plan
-            if plan.get("deadline_feasible") is not False:
-                return {
-                    **plan,
-                    "phases": phase_count,
-                    "phase_mode": (
-                        "0"
-                        if plan.get("mode") == "eco"
-                        else "1"
-                        if phase_count == 1
-                        else "2"
-                    ),
-                }
-
-        # Neither phase configuration can meet the deadline. The supervised
-        # fallback uses three phases (or the configured fixed phase count
-        # where phase switching is unavailable).
-        fallback_phases = 3
-        fallback_plan = (
-            last_plan
-            if last_plan is not None and last_plan.get("phases") == fallback_phases
-            else plan_ev_charge(**{**plan_kwargs, "phases": fallback_phases})
-        )
-        return {
-            **fallback_plan,
-            "mode": "default_charge",
-            "phases": fallback_phases,
-            "phase_mode": "2",
-        }
+    priority_override = bool(plan_kwargs.get("priority_override"))
 
     if not phase_control_available:
-        plan = _use_default_charge_when_deadline_is_infeasible(
-            plan_ev_charge(**plan_kwargs)
-        )
+        plan = plan_ev_charge(**plan_kwargs)
+        if priority_override:
+            plan = _use_default_charge_when_deadline_is_infeasible(plan)
+        elif plan.get("mode") == "automatic_stop" and plan.get("deadline_feasible") is False:
+            plan = {
+                **plan,
+                "deadline_at_risk": True,
+                "reason": (
+                    f"{plan.get('reason', '')} The automatic/learned trip remains in "
+                    "Next Trip at the highest safe supported current; HEMS will not "
+                    "escalate it to Default/Basic."
+                ).strip(),
+            }
         return {
             **plan,
             "phases": configured_phases,
             "phase_mode": None,
         }
 
-    single_phase = plan_ev_charge(**{**plan_kwargs, "phases": 1})
-    if single_phase.get("mode") != "automatic_stop":
-        return {**single_phase, "phases": 1, "phase_mode": "0"}
+    # Keep a confirmed phase for this trip. For a new trip, begin with one phase
+    # and add three phases only when that is required to meet the deadline or
+    # when one-phase charging cannot start but three-phase safely can.
+    candidates: list[int] = []
+    if preferred_phases in {1, 3}:
+        candidates.append(int(preferred_phases))
+    candidates.extend(phase for phase in (1, 3) if phase not in candidates)
 
-    if single_phase.get("deadline_feasible"):
-        return {**single_phase, "phases": 1, "phase_mode": "1"}
+    plans: dict[int, dict[str, Any]] = {
+        phase: plan_ev_charge(**{**plan_kwargs, "phases": phase})
+        for phase in candidates
+    }
 
-    three_phase = plan_ev_charge(**{**plan_kwargs, "phases": 3})
-    if three_phase.get("mode") == "automatic_stop":
+    def with_phase(plan: dict[str, Any], phase_count: int) -> dict[str, Any]:
+        phase_mode = (
+            "0"
+            if plan.get("mode") == "eco"
+            else "1"
+            if phase_count == 1
+            else "2"
+        )
         return {
-            **_use_default_charge_when_deadline_is_infeasible(three_phase),
-            "phases": 3,
-            "phase_mode": "2",
+            **plan,
+            "phases": phase_count,
+            "phase_mode": phase_mode,
         }
 
-    # If three phases have enough time to defer grid top-up, keep native PV
-    # charging active and let the wallbox choose phases automatically.
-    if (
-        three_phase.get("estimated_charge_hours") is not None
-        and "enough time" in str(three_phase.get("reason", "")).lower()
-    ):
-        return {**three_phase, "phases": 3, "phase_mode": "0"}
+    if priority_override:
+        # Manual user-entered trips may use the explicit emergency fallback,
+        # but only after checking both phase configurations.
+        for phase_count in candidates:
+            plan = plans[phase_count]
+            if plan.get("deadline_feasible") is not False:
+                return with_phase(plan, phase_count)
 
-    # Three-phase charging is not currently supported by the verified grid
-    # headroom (for example, below its 6 A minimum). Retain the safe one-phase
-    # best-effort current; when even that cannot meet the deadline, use the
-    # supervised Default/Basic fallback instead of a non-starting Next Trip.
-    return {
-        **_use_default_charge_when_deadline_is_infeasible(single_phase),
-        "phases": 1,
-        "phase_mode": "1",
-    }
+        fallback = plans.get(3) or plan_ev_charge(
+            **{**plan_kwargs, "phases": 3}
+        )
+        return {
+            **fallback,
+            "mode": "default_charge",
+            "phases": 3,
+            "phase_mode": "2",
+            "deadline_at_risk": True,
+            "reason": (
+                "Manual trip: neither supported phase configuration can meet the "
+                "deadline with the required reserve. Use supervised Default/Basic "
+                "as a best-effort emergency fallback, bounded by the native GO-E "
+                "DWO energy ceiling."
+            ),
+        }
+
+    # Prefer a phase that can actually meet the departure requirement. If the
+    # previously selected phase remains feasible, keep it even if the other
+    # phase is marginally faster; changing a working phase has no benefit.
+    feasible = [
+        phase for phase in candidates
+        if plans[phase].get("mode") == "automatic_stop"
+        and plans[phase].get("deadline_feasible") is True
+    ]
+    if preferred_phases in feasible:
+        chosen_phase = int(preferred_phases)
+        return with_phase(plans[chosen_phase], chosen_phase)
+    if feasible:
+        chosen_phase = feasible[0]
+        return with_phase(plans[chosen_phase], chosen_phase)
+
+    # If the deadline is already at risk, choose the best safe native Next Trip
+    # plan. A prior phase wins to avoid switching an ongoing session; otherwise
+    # choose the phase with the shortest estimated charge duration.
+    active = [
+        phase for phase in candidates
+        if plans[phase].get("mode") == "automatic_stop"
+    ]
+    if active:
+        if preferred_phases in active:
+            chosen_phase = int(preferred_phases)
+        else:
+            chosen_phase = min(
+                active,
+                key=lambda phase: float(
+                    plans[phase].get("estimated_charge_hours") or float("inf")
+                ),
+            )
+        plan = with_phase(plans[chosen_phase], chosen_phase)
+        if plan.get("deadline_feasible") is False:
+            plan = {
+                **plan,
+                "deadline_at_risk": True,
+                "reason": (
+                    f"{plan.get('reason', '')} The automatic/learned trip remains "
+                    "in Next Trip at the highest safe supported current; HEMS will "
+                    "not escalate it to Default/Basic."
+                ).strip(),
+            }
+        return plan
+
+    # No safe grid top-up window or no minimum-current headroom yet. Keep the
+    # previously selected phase; for a new plan, the native automatic phase mode
+    # stays responsible for opportunistic PV charging.
+    chosen_phase = (
+        int(preferred_phases)
+        if preferred_phases in plans
+        else candidates[0]
+    )
+    plan = with_phase(plans[chosen_phase], chosen_phase)
+    if plan.get("mode") == "eco":
+        plan["phase_mode"] = "0"
+    return plan

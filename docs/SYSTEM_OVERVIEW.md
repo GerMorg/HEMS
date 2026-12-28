@@ -1,9 +1,40 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.4  
+**Version:** 0.9.5  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+## 0.9.5 – Stabilität der Geräteaktoren und feste Ladepläne
+
+Die Steuerung sendet einen Sollwert nur noch dann, wenn sich der normalisierte
+native Entitätswert tatsächlich unterscheidet. Bei Zahlen werden die aktuellen
+min/max/step-Grenzen vor dem Vergleich berücksichtigt. Passende Number-, Select-
+und Switch-Zustände bleiben unangetastet.
+
+Ein bestätigter Next-Trip-Plan bleibt für dieselbe Fahrt samt eingefrorenem
+Energieziel aktiv, auch wenn eine spätere Neuberechnung zwischen ECO und
+Next Trip schwankt oder vorübergehend einen Default-Fallback vorschlägt.
+Voraussetzung sind weiterhin ein verbundenes Fahrzeug, gültige Stromgrenzen
+sowie frische Viertelstunden-Netz- und GO-E-Leistungsdaten. Die Stromgrenze
+darf im gehaltenen Plan nur sinken, wenn die aktuelle Netzreserve kleiner ist;
+HEMS erhöht sie nicht. Reicht die sichere Reserve nicht mehr für den kleinsten
+Wallbox-Strom, wird der Plan nicht blind gehalten.
+
+Automatische und gelernte Fahrten werden nicht mehr automatisch in Default/
+Basic hochgestuft, wenn eine späte Neuberechnung die Abfahrtszeit als nicht
+mehr erreichbar einstuft. Sie bleiben im sicher möglichen Next-Trip-Betrieb
+und erhalten die Diagnose `deadline_at_risk`. Default/Basic ist dem explizit
+priorisierten manuellen Notfall vorbehalten; die getrennte Basiswartung bleibt
+eine minimale, DWO-/WH-begrenzte Ladetranche ohne künstliche Abfahrtszeit.
+
+Der Fronius-Globaloptimierer vergleicht zuerst beide numerischen Grenzen. Sind
+sie bereits richtig, werden die Freigabeschalter nicht aus- und eingeschaltet.
+Nur bei einer echten Zahlenänderung werden aktive Schalter kurz deaktiviert,
+die Werte angepasst und die Schalter anschließend wieder aktiviert. Eine
+Ein-/Ausschalthysterese verhindert außerdem Aktionswechsel nahe den
+Optimiererschwellen. GO-E-Moduswechsel werden mit Quelle, Fahrt, Strom,
+Phase und Entscheidungsgrund protokolliert.
 
 ## 0.9.4 – Unabhängiges ID.4-Basisniveau
 
@@ -398,10 +429,15 @@ flowchart TD
     K -->|"Ja"| L["Niedrigste passende Stromstärke<br/>1 Phase bevorzugt"]
     L --> M{"Next Trip kann Kurzbedarf<br/>rechtzeitig erreichen?"}
     M -->|"Ja"| N["Next Trip / Automatic Stop"]
-    M -->|"Nein"| O["Default/Basic<br/>nur als Notfall-Fallback"]
-    I --> P["go-e ECO / PV-only"]
+    M -->|"Nein"| P{"Explizit priorisierte<br/>manuelle Notfahrt?"}
+    P -->|"Ja"| O["Default/Basic<br/>nur manuelle Notfall-Ausnahme"]
+    P -->|"Nein"| N2["Next Trip mit höchstem<br/>sicheren Strom; Ziel gefährdet"]
+    I --> ECO["go-e ECO / PV-only"]
     O --> Q["DWO + GO-E WH Sitzungszähler"]
     N --> U["Live-Regelung nur GO-E + HEMS<br/>kein ID.4-Live-SoC"]
+    N2 --> U
+    N --> LATCH["Gleiche Fahrt: Next Trip halten;<br/>nur Strom bei Bedarf reduzieren"]
+    LATCH --> U
 ```
 
 ### 8.1 Prioritätsreihenfolge
@@ -417,7 +453,9 @@ flowchart TD
 - Ein manueller Priority Override kann nach Erstellung des persistenten SoC-basierten Fahrtplans nur den eingefrorenen Kurzbedarf laden. Der ID.4-SoC wird während der Ladung nicht erneut gelesen. Der konfigurierte HEMS-Netzbezugs-Zielwert wird nur insoweit überschritten, wie der benötigte Mindeststrom die verifizierte Netzreserve rechnerisch übersteigt.
 - Maximalstrom wird aus dynamischen go-e NumberEntity-Grenzen gelesen; ein erkannter 16-A-Adapter begrenzt auf 16 A.
 - Bei einem freigegebenen Kurzbedarf wird einphasig begonnen; drei Phasen werden nur gewählt, wenn einphasiges Laden die Abfahrt mit Zeitreserve nicht mehr absichern kann. Die Stromstärke wird aus Kurzbedarf und verbleibender Zeit berechnet.
-- Default/Basic wird nur verwendet, wenn Next Trip das Ziel selbst mit maximalem verifiziertem Strom nicht mehr rechtzeitig erreichen kann. Default/Basic wird ausschließlich durch den frischen GO-e-WH-Sitzungszähler und die native DWO-Energiekappe begrenzt. Es gibt keine Freigabe weiterer Energietranchen anhand eines VW-SoC-Reports.
+- **Automatische und gelernte Fahrten** bleiben bei einer nicht mehr erreichbaren Abfahrtszeit im nativen Next Trip am höchsten sicheren Strom; HEMS markiert `deadline_at_risk`, statt selbstständig auf Default/Basic umzuschalten. Eine bereits bestätigte Next-Trip-Konfiguration bleibt für dieselbe Fahrt und dasselbe eingefrorene Energieziel erhalten, solange Verbindung, GO-E-Leistung, Viertelstunden-Netzprognose, PV-/Batterietelemetrie und Mindeststrom-Headroom frisch und sicher sind. Die Stromgrenze kann dabei nur reduziert, nie erhöht werden. Harte Datenqualitäts- und Sicherheits-Sperren haben Vorrang und lösen den Latch.
+- **Default/Basic** ist als Notfall-Fallback nur einer ausdrücklich priorisierten manuellen Fahrt vorbehalten, wenn keine unterstützte Phasen-/Stromkombination das Ziel mit Zeitreserve erreicht. Der Modus wird ausschließlich durch den frischen GO-e-WH-Sitzungszähler und die native DWO-Energiekappe begrenzt. Es gibt keine Freigabe weiterer Energietranchen anhand eines VW-SoC-Reports.
+- Ein separater, niedrigstromiger Default/DWO-Wartungsschritt kann für das ID.4-Basisniveau genutzt werden, sofern PV-/Netz-/GO-E-Daten frisch sind und ausreichender Netzspielraum besteht; dieser Schritt erhält keine künstliche Abfahrtszeit und schreibt kein ATT.
 - DWO ist eine absolute Sitzungskappe gegen den GO-e-WH-Zähler seit dem Anstecken. GO-e-WH muss aktuell sein (maximal 120 Sekunden). Ohne DWO oder WH wird Default/Basic-Fallback blockiert.
 - Ohne gültigen SoC-Planungssnapshot oder bestätigte nutzbare ID.4-Batteriekapazität bleibt Grid-Top-up blockiert. Der SoC wird nur beim Anlegen des Fahrtplans verwendet; nachfolgende Änderungen beeinflussen weder Zielenergie noch Live-Regelung. GO-e-WH ist die Sitzungsenergie, kein direkter Messwert des Fahrzeug-Batterieinhalts.
 
