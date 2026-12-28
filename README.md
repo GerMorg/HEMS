@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.9.4 alpha / ID.4 baseline recovery and coordinated EV/battery planning (hardware validation pending)**
+> **Current status — v0.9.5 alpha / stable EV and Fronius actuation (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -56,19 +56,23 @@ restart. Later ID.4 SoC/range/cloud-power updates are ignored while charging.
 During a connected session, HEMS uses only the fresh GO-E session-energy
 counter, current/connection telemetry and its own grid/PV/battery calculations.
 Automatic and manual trips retain their real departure deadline and use the
-existing lowest-feasible-current/phase planner, preferring native Next Trip.
-Default/Basic remains a supervised trip fallback only when a genuine urgent
-departure cannot otherwise be met. For standalone baseline maintenance,
-Default/Basic is used only as a separate lowest-current DWO-bounded tranche;
-it does not use Next Trip's time stop. A stale, missing or decreasing GO-E
-session counter blocks further baseline authorization rather than reusing a
-saved deficit as a live command.
+lowest safe supported current/phase. A confirmed Next Trip plan is held for
+the same trip across temporary ECO/Default recalculations; current is never
+raised during the held plan and is reduced only when fresh grid headroom
+requires it. Automatic/learned trips are never escalated to Default/Basic:
+if the deadline becomes infeasible, the plan stays best-effort Next Trip and
+is explicitly marked at risk. Default/Basic remains available only for an
+explicitly prioritised manual emergency fallback, with fresh GO-E WH/DWO
+supervision. For standalone baseline maintenance, Default/Basic remains a
+separate lowest-current DWO-bounded tranche without a synthetic Next Trip
+stop time. A stale, missing or decreasing GO-E session counter blocks further
+baseline authorization rather than reusing a saved deficit as a live command.
 
 **Fronius battery support:** HEMS may lower the battery discharge power limit when the conservative 24-hour PV outlook is below household demand and the battery SoC is below its protection target. It releases the limit for an imminent 15-minute grid peak. It never writes the inverter AC power limit, battery grid-charging mode, native minimum reserve or backup reserve. Active Fronius setpoints require the official integration's automatic-revert option; that integration already resends active limits on its 15-minute heartbeat.
 
 **Battery-to-EV solar-overflow shifting:** this feature is temporarily not dispatched by v0.6.15. It needs a separately validated energy-transfer plan that accounts for the frozen trip target, GO-E session Wh and battery reserve. The ordinary EV live-control loop does not read ID.4 SoC and this feature will not reintroduce live vehicle-cloud feedback.
 
-The original mapped device values are persisted before the first write and restored when the operating mode leaves Active or the integration unloads. Next Trip energy/time/current baselines are restored only when HEMS actually leaves Next Trip; Default/Basic's DWO ceiling is kept active until the charger has first switched back to ECO or Next Trip. Steady ECO evaluations no longer reapply manual values every 15 seconds. GO-e setpoint writes are confirmed against the corresponding Home Assistant entity state (up to three seconds); a missing readback is reported as a failed write and triggers rollback/recovery. The GO-e entity readback and WH session counter are device-reported API values, not a physical meter validation of energy delivered to the battery. Separately, the HEMS data-quality sensor exposes go-e PV telemetry status, latest payload, last send attempt, last acknowledgement and errors as attributes. The `set_pv_data` API acknowledgement confirms receipt of PV/grid/battery telemetry, not physical energy flow; compare the reported values with go-e diagnostics and live meter readings. The go-e service sends PV telemetry only while the vehicle is connected in WAN mode. Hardware-in-the-loop validation against the physical GEN24/Reserva/go-e installation remains outstanding.
+The original mapped device values are persisted before the first write and restored when the operating mode leaves Active or the integration unloads. Number, select and switch writes are normalized and idempotent: a value already matching the native entity is not re-sent. Next Trip energy/time/current baselines are restored only when HEMS actually leaves Next Trip; Default/Basic's DWO ceiling is kept active until the charger has first switched back to ECO or Next Trip. The Fronius global optimizer changes its numeric pair only when needed and disables the paired limit switches only around a real numeric change; it no longer cycles already-correct switches on every optimizer refresh. HEMS logs each confirmed GO-E mode transition with trip key, current, phase and decision reason. GO-e setpoint writes are confirmed against the corresponding Home Assistant entity state (up to three seconds); a missing readback is reported as a failed write and triggers rollback/recovery. The GO-e entity readback and WH session counter are device-reported API values, not a physical meter validation of energy delivered to the battery. Separately, the HEMS data-quality sensor exposes go-e PV telemetry status, latest payload, last send attempt, last acknowledgement and errors as attributes. The `set_pv_data` API acknowledgement confirms receipt of PV/grid/battery telemetry, not physical energy flow; compare the reported values with go-e diagnostics and live meter readings. The go-e service sends PV telemetry only while the vehicle is connected in WAN mode. Hardware-in-the-loop validation against the physical GEN24/Reserva/go-e installation remains outstanding.
 
 HEMS now time-integrates grid-import power between samples using trapezoidal interpolation. It publishes the measured mean-to-date and, separately, a projected quarter-hour mean that assumes the latest fresh reading continues until the interval ends. Both are withheld when data are stale or a material gap is detected. Completed quarter-hours are stored only when the interval is sufficiently covered by fresh samples (no sample or edge gap exceeds 120 seconds); legacy sample-count averages remain in storage but are excluded from the new monthly peak. These are HEMS estimates, not official DSO billing values: the monthly maximum may have occurred before HEMS was installed, and legally relevant settlement values must come from the network operator's smart-meter data.
 
