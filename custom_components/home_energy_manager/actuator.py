@@ -1571,18 +1571,10 @@ class HEMSControlAdapter:
             "fronius_discharge_limit",
             "fronius_discharge_limit_switch",
         }
-        if self._global_dispatch_action != action:
-            restore = await self.async_restore_originals(roles=roles)
-            self._global_dispatch_action = None
-            if restore.get("failures"):
-                self._baseline_recovery_blocked = True
-                return {
-                    **decision,
-                    "status": "baseline_restore_failed",
-                    "reason": "A previous Fronius battery dispatch could not be restored safely.",
-                    "restore": restore,
-                }
-
+        # A change between managed optimizer actions is not a release of
+        # HEMS ownership. Keep the originally captured native baselines and
+        # transition directly through the paired-switch helper below. Restore
+        # native values only when the optimizer actually releases control.
         capture = (
             await self._capture_baseline("fronius_charge_limit", charge_number)
             and await self._capture_baseline(
