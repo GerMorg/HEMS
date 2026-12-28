@@ -1,6 +1,6 @@
 # HEMS development roadmap
 
-**Current baseline: v0.9.4.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.9.5.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 ## Model lifecycle and activation
 
@@ -16,6 +16,15 @@
 | EV trip planner | Always calculates planning information when a plan or mobility evidence exists | Vehicle planning SoC is a snapshot only; it is never live charging feedback |
 
 The `HEMS model runtime` diagnostic sensor is the single overview of enabled state, runtime status, current action, source, confidence and blocking reason. A model marked enabled is not necessarily ready: `warming_up`, `stale`, `unavailable`, `waiting_*` and `baseline_recovery_blocked` remain meaningful states and must not be presented as successful operation.
+
+## Delivered in v0.9.5 — stable, idempotent device control
+
+- Keep a confirmed GO-E Next Trip schedule latched to the same persisted trip and frozen energy target across temporary planner recalculations. Fresh quarter-hour grid and GO-E power measurements remain mandatory; current may only be reduced when needed for headroom.
+- Do not escalate automatic or learned trips into Default/Basic when a recalculated deadline becomes infeasible. Keep the highest safe supported Next Trip setpoint and expose `deadline_at_risk`; retain Default/Basic only for an explicitly prioritised manual emergency or a separately bounded baseline-maintenance tranche.
+- Compare normalized number values (including live min/max/step), select options and switches before writing. Matching native values are no-op writes.
+- Avoid Fronius limit-switch off/on cycles when the numeric pair has not changed. Disable the paired switches only around a real numeric setpoint change, then ensure both are enabled.
+- Add threshold hysteresis to Global Optimizer battery actions and transition-level GO-E logs for traceable control decisions.
+- Add regression tests for plan retention, safe current reduction, manual emergency fallback, Fronius switch no-chatter and optimizer hysteresis; add no redundant entities or settings.
 
 ## Delivered in v0.9.4 — independent ID.4 battery baseline
 
