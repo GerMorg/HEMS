@@ -35,10 +35,12 @@ its own DWO/WH supervision and no synthetic baseline stop time.
 The Fronius Global Optimizer compares the complete numeric limit pair before
 touching its paired enable switches. If the values already match, the switches
 are not cycled. If a number really needs changing, only currently enabled
-switches are disabled around that change and then restored to ON. Peak
-discharge and PV charge thresholds have release hysteresis, preventing
-small quarter-hour/forecast fluctuations from repeatedly entering and
-leaving the same optimizer action.
+switches are disabled around that change and then restored to ON. Transitions
+between two managed optimizer actions keep the original native baseline and
+change the pair directly; native values are restored only when HEMS releases
+optimizer control. Peak discharge and PV charge thresholds have release
+hysteresis, preventing small quarter-hour/forecast fluctuations from repeatedly
+entering and leaving the same optimizer action.
 
 A GO-E mode transition is logged with its old/new mode, trip identity, source,
 current, phase, held-plan state and decision reason. This provides a direct
