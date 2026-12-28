@@ -2955,12 +2955,7 @@ class HEMSControlAdapter:
         )
         previous_phase = None
         try:
-            if previous_action_status in {
-                "automatic_stop",
-                "default_charge",
-                "default_charge_target_reached",
-                "default_charge_waiting_for_energy",
-            }:
+            if previous_action_status == "automatic_stop":
                 previous_phase = int(self._last_ev_action.get("charging_phases"))
         except (TypeError, ValueError, OverflowError):
             previous_phase = None
@@ -2982,24 +2977,12 @@ class HEMSControlAdapter:
             else None
         )
         # An armed Next Trip already has a charger-side ATE limit, so a temporary
-        # stale WH session counter must not disarm it. Default/Basic is different:
-        # it is retained only when the DWO/WH supervision was freshly confirmed
-        # during this cycle.
+        # stale WH session counter must not disarm it. Default/Basic is handled by
+        # its separate fresh-WH/DWO guard below and is never held without that proof.
         active_hold_allowed = bool(
             active_plan_telemetry_ready
             and stabilization_target_wh is not None
-            and (
-                previous_action_status == "automatic_stop"
-                or (
-                    previous_action_status in {
-                        "default_charge",
-                        "default_charge_target_reached",
-                        "default_charge_waiting_for_energy",
-                    }
-                    and default_energy_control is not None
-                    and default_energy_control.get("ok")
-                )
-            )
+            and previous_action_status == "automatic_stop"
         )
         schedule = self._stabilize_trip_schedule(
             schedule,
