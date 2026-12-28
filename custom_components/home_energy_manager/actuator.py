@@ -2469,55 +2469,6 @@ class HEMSControlAdapter:
             return schedule
 
         previous_status = previous.get("status")
-        if previous_status in {
-            "default_charge",
-            "default_charge_target_reached",
-            "default_charge_waiting_for_energy",
-        } and schedule.get("mode") != "default_charge":
-            # Default/Basic has a native DWO session ceiling. Keep it only while
-            # that ceiling and live grid headroom remain safely confirmed.
-            if (
-                not allow_active_plan_hold
-                or safe_current_a is None
-                or current_limit_a < 1
-            ):
-                return schedule
-            try:
-                previous_current = int(previous.get("scheduled_current_a"))
-                previous_phases = int(
-                    previous.get("charging_phases") or schedule.get("phases") or 3
-                )
-            except (TypeError, ValueError, OverflowError):
-                return schedule
-            if (
-                previous_phases not in {1, 3}
-                or not 1 <= previous_current <= current_limit_a
-            ):
-                return schedule
-            retained_current = min(previous_current, int(safe_current_a))
-            return {
-                **schedule,
-                "mode": "default_charge",
-                "reason": (
-                    "The same trip is already in supervised GO-E Default/Basic. "
-                    "Keep its DWO energy ceiling and phase choice; reduce current "
-                    "only when fresh grid headroom requires it."
-                ),
-                "energy_wh": target_energy_wh,
-                "target_energy_wh": target_energy_wh,
-                "current_a": retained_current,
-                "recommended_current_a": retained_current,
-                "stop_time_seconds": stop_time_seconds(departure, timezone_name),
-                "phases": previous_phases,
-                "phase_mode": (
-                    ("1" if previous_phases == 1 else "2")
-                    if phase_control_available
-                    else None
-                ),
-                "active_plan_held": True,
-                "active_plan_previous_current_a": previous_current,
-            }
-
         if previous_status == "automatic_stop":
             # The frozen EV energy target is part of the trip identity. A changed
             # target (e.g. edited trip/configuration) must be planned afresh.
@@ -2577,11 +2528,6 @@ class HEMSControlAdapter:
                 "active_plan_hold_reason": held_from_mode,
             }
 
-        if (
-            previous_status == "automatic_stop"
-            and schedule.get("mode") == "automatic_stop"
-        ):
-            return schedule
         return schedule
 
     def _should_restore_goe_schedule_baseline(self, next_mode: str) -> bool:
