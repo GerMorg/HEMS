@@ -76,8 +76,8 @@ The `HEMS model runtime` diagnostic sensor is the single overview of enabled sta
 
 - Derive a dynamic Reserva target from the maximum cumulative energy deficit in aligned PV P10 / house-load P90 forecasts, with at least 24 hours and up to 72 hours of valid coverage, battery charge-power limits and round-trip efficiency.
 - Keep the configured battery target when the storage forecast is stale, incomplete, low-confidence or misaligned; cap the derived target at 95%.
-- When the EV trip shortfall is known to be zero or a fresh planning-only vehicle snapshot confirms the baseline, allocate PV to the Reserva before the GO-E ECO load whenever the conservative two-hour storable surplus cannot cover the target gap plus hysteresis margin.
-- Use the native GO-E APIv2 Force State select with a persisted neutral baseline. Take ownership only from Neutral on the same charger, respect pre-existing or later manual values, and restore on trip demand, strong surplus, target recovery, disconnect or Active-control release.
+- When trip and baseline shortfall are both zero, pause GO-E ECO while measured Reserva SoC is below the forecast-derived target minus one percentage point; keep the pause until measured SoC rises above target plus one percentage point.
+- Use the native GO-E APIv2 Force State select with a persisted neutral baseline. A strong PV forecast alone does not release the pause; restore only on trip demand, measured target recovery, disconnect or Active-control release, while respecting pre-existing or later manual values.
 - Keep ID.4 SoC out of live regulation. Expose reserve-target and EV/PV allocation diagnostics without adding entities or duplicate configuration.
 
 The new logic has automated unit coverage. Target-installation hardware validation remains an explicit rollout gate.
