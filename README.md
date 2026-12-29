@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.9.5 alpha / stable EV and Fronius actuation (hardware validation pending)**
+> **Current status — v0.9.6 alpha / forecast-based coordinated Reserva and EV allocation (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -156,6 +156,39 @@ PV priority still requires fresh PV forecasts and an established learned-load
 confidence of at least 40%. Fronius automatic power-limit fallback must be
 enabled. Active dispatch is still an alpha feature and must be observed against
 the physical installation before unattended operation.
+
+
+### Forecast-based Reserva-first EV allocation (v0.9.6)
+
+When the ID.4 trip plan shows no energy shortfall, or a fresh planning-only
+vehicle snapshot confirms that the configured ID.4 baseline is already met,
+the Global Optimizer may temporarily give the Reserva first access to PV.
+The battery target is the greater of the configured Battery protection target
+and the configured battery reserve plus the maximum cumulative forecast energy
+deficit. It uses aligned conservative PV P10 and house-load P90 quarter-hour
+profiles, requires at least 24 hours of coverage and uses up to 72 hours when
+available. Charging power and round-trip efficiency are included; the derived
+target is capped at 95%. Insufficient or misaligned storage forecasts retain the
+configured target rather than inventing a larger requirement.
+
+The two-hour PV allocation compares the energy that the battery can actually
+store (limited by Fronius charge power and efficiency) with the remaining
+battery-target gap. If that forecast cannot cover the gap plus a safety margin,
+HEMS selects the GO-E APIv2 native **Force State = Off** while ECO remains the
+selected charging mode. HEMS takes ownership only from a confirmed **Neutral**
+state on the same physical charger, persists the original value and restores it
+when a trip needs energy, the battery target is satisfied, a sufficiently strong
+surplus is forecast, the car disconnects or Active control is released. Existing
+manual Force Off/On states and later user changes are not overwritten. The
+time-limited five-minute stop service is not used.
+
+A real journey shortfall remains ahead of battery-first allocation; the GO-E is
+not held off for a planned journey that still needs energy. Unknown or stale
+vehicle snapshots do not authorize a pause. ID.4 SoC remains planning-only and
+is never used as live charging feedback. No new configuration option or sensor
+entity is added; the existing HEMS model-runtime / EV-plan diagnostics expose
+the calculated reserve target, forecast horizon, allocation decision and GO-E
+Force State outcome. Battery-to-EV discharge shifting remains disabled.
 
 ## Current limitations
 

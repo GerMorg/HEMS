@@ -1236,10 +1236,19 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         dispatch_load_forecasts = reanchor_load_dispatch_profile(
             total_load_forecast,
             now=now,
-            slots=120,
+            slots=288,
+        )
+        # The economic optimiser still acts on the next 24 hours, while the
+        # reserve allocator uses the same aligned sources out to three days.
+        # House-only load is intentional: future EV demand is handled by the
+        # mobility planner and must not inflate the home's storage requirement.
+        storage_house_load_forecasts = reanchor_load_dispatch_profile(
+            load_forecast,
+            now=now,
+            slots=288,
         )
         dispatch_pv_profile = self.forecast_provider.dispatch_profile(
-            now=now, slots=120
+            now=now, slots=288
         )
 
         grid_limit = float(
@@ -1539,6 +1548,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
             "pv_forecast_age_seconds": pv_forecast_age_seconds,
             "load_forecast_sample_age_seconds": latest_total_load_age_seconds,
             "pv_forecast_profile_24h": pv_forecast.get("pv_forecast_profile_24h", []),
+            "pv_forecast_storage_profile_72h": dispatch_pv_profile,
+            "learning_house_load_storage_profile_72h": storage_house_load_forecasts,
             "pv_forecast_evaluated_at": now.isoformat(),
             "pv_forecast_verified_count": verified_forecast_count,
             "pv_forecast_newly_verified_count": newly_verified_forecasts,

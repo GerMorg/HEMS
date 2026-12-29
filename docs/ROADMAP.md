@@ -1,6 +1,6 @@
 # HEMS development roadmap
 
-**Current baseline: v0.9.5.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.9.6.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 ## Model lifecycle and activation
 
@@ -16,6 +16,17 @@
 | EV trip planner | Always calculates planning information when a plan or mobility evidence exists | Vehicle planning SoC is a snapshot only; it is never live charging feedback |
 
 The `HEMS model runtime` diagnostic sensor is the single overview of enabled state, runtime status, current action, source, confidence and blocking reason. A model marked enabled is not necessarily ready: `warming_up`, `stale`, `unavailable`, `waiting_*` and `baseline_recovery_blocked` remain meaningful states and must not be presented as successful operation.
+
+
+## Delivered in v0.9.6 — forecast-based Reserva-first PV allocation
+
+- Derive a dynamic Reserva target from the maximum cumulative energy deficit in aligned PV P10 / house-load P90 forecasts, with at least 24 hours and up to 72 hours of valid coverage, battery charge-power limits and round-trip efficiency.
+- Keep the configured battery target when the storage forecast is stale, incomplete, low-confidence or misaligned; cap the derived target at 95%.
+- When the EV trip shortfall is known to be zero or a fresh planning-only vehicle snapshot confirms the baseline, allocate PV to the Reserva before the GO-E ECO load whenever the conservative two-hour storable surplus cannot cover the target gap plus hysteresis margin.
+- Use the native GO-E APIv2 Force State select with a persisted neutral baseline. Take ownership only from Neutral on the same charger, respect pre-existing or later manual values, and restore on trip demand, strong surplus, target recovery, disconnect or Active-control release.
+- Keep ID.4 SoC out of live regulation. Expose reserve-target and EV/PV allocation diagnostics without adding entities or duplicate configuration.
+
+The new logic has automated unit coverage. Target-installation hardware validation remains an explicit rollout gate.
 
 ## Delivered in v0.9.5 — stable, idempotent device control
 

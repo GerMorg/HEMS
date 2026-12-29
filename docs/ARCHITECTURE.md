@@ -53,6 +53,46 @@ control-decision trace alongside Home Assistant's entity activity log.
 - **Platforms** publish the lean measurement/status sensors, one operating-mode selector and a safe rediscovery button. HEMSControlAdapter is a separate opt-in actuator layer; it creates no additional sensor entities.
 
 
+
+## v0.9.6 forecast-based Reserva-first EV allocation
+
+The Global Optimizer now shares one forecast-derived battery target with its
+Fronius and GO-E decision paths. The target is the greater of the configured
+Battery protection target and the battery reserve floor plus the maximum
+cumulative energy deficit across the aligned conservative PV P10 / house-load
+P90 profile. The profile must cover at least 24 hours; up to 72 hours are used
+when both forecasts support it. The calculation respects quarter-hour energy,
+configured Fronius charge-power limits and one-way storage efficiency. The
+target is capped at 95%. Missing, low-confidence, stale or misaligned profile
+coverage leaves the configured target unchanged.
+
+When the EV planner has a known zero shortfall, or a fresh planning-only ID.4
+snapshot confirms that the independent baseline is already met and no trip
+top-up is due, the allocator checks whether the two-hour conservative surplus
+can cover the remaining *storable* battery energy. The storable amount is
+limited by Fronius maximum charge power and round-trip efficiency. Entry and
+release margins (0.75 / 1.25 kWh) provide separate thresholds against cloud
+flicker. The margin is measured after accounting for the battery target gap.
+
+If Reserva-first is active, HEMS retains GO-E ECO as the operating mode but
+selects native GO-E APIv2 Force State Off. This stops the EVSE from consuming
+the available surplus while Fronius charges the battery or preserves native
+self-consumption. HEMS only captures a same-device, enabled Force State select
+when its current value is Neutral (0). The saved neutral baseline is persisted
+and restored on trip-energy demand, target satisfaction, strong PV surplus,
+vehicle disconnect or release of Active control. A pre-existing Force Off/On or
+a state changed externally is treated as a user override, not overwritten.
+The short-lived stop-charging service is deliberately not used.
+
+Trip energy remains ahead of Reserva-first allocation; a known shortfall over
+100 Wh releases the EVSE. A missing/stale ID.4 snapshot never counts as proof
+that the vehicle is sufficiently charged. Vehicle SoC remains planning-only.
+The model-runtime diagnostic reports the forecast target/source, coverage,
+maximum deficit, short-term storable PV surplus, reserve-first decision and
+GO-E Force State outcome. No new entities or duplicate settings are introduced.
+This software logic is unit-tested; physical GO-E / GEN24 / Reserva validation
+remains outstanding.
+
 ## v0.9.1 complete dispatch schedule integrity
 
 Before the Global Optimizer accepts a current quarter-hour target, it validates

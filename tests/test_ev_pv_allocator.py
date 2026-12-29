@@ -1,0 +1,153 @@
+"""Tests for guarded GO-E force-state ownership in reserve-first PV allocation."""
+
+import asyncio
+from types import SimpleNamespace
+
+from custom_components.home_energy_manager import actuator as actuator_module
+from custom_components.home_energy_manager.actuator import (
+    GOE_EV_PV_FORCE_STATE_ROLE,
+    HEMSControlAdapter,
+)
+
+
+class _History:
+    def __init__(self):
+        self.control_baselines = {}
+        self.saved = 0
+
+    def remove_control_baselines(self, roles):
+        for role in roles:
+            self.control_baselines.pop(role, None)
+
+    async def async_save(self, *, force=False):
+        self.saved += 1
+
+
+class _States:
+    def __init__(self, state):
+        self.values = {"select.test_frc": state}
+
+    def get(self, entity_id):
+        return self.values.get(entity_id)
+
+
+def _adapter(monkeypatch, *, force_state="0", baseline=False):
+    state = SimpleNamespace(
+        state=force_state,
+        attributes={"options": ["0", "1", "2"]},
+    )
+    states = _States(state)
+    hass = SimpleNamespace(states=states)
+    history = _History()
+    if baseline:
+        history.control_baselines[GOE_EV_PV_FORCE_STATE_ROLE] = {
+            "entity_id": "select.test_frc",
+            "domain": "select",
+            "value": "0",
+        }
+    entry = SimpleNamespace(
+        platform="goecharger_api2",
+        device_id="charger_1",
+        config_entry_id="config_1",
+        disabled_by=None,
+    )
+    registry = SimpleNamespace(
+        async_get=lambda entity_id: (
+            entry if entity_id == "select.test_frc" else None
+        )
+    )
+    monkeypatch.setattr(actuator_module.er, "async_get", lambda _hass: registry)
+
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter.hass = hass
+    adapter.history = history
+    adapter._goe_sibling_entity = lambda domain, suffix: (
+        "select.test_frc" if (domain, suffix) == ("select", "frc") else None
+    )
+
+    async def capture(role, entity_id):
+        history.control_baselines[role] = {
+            "entity_id": entity_id,
+            "domain": "select",
+            "value": "0",
+        }
+        return True
+
+    async def write(entity_id, value):
+        states.values[entity_id].state = str(value)
+        return True
+
+    async def restore(*, roles):
+        history.remove_control_baselines(roles)
+        states.values["select.test_frc"].state = "0"
+        return {"restored": list(roles), "failures": []}
+
+    adapter._capture_baseline = capture
+    adapter._write_entity = write
+    adapter.async_restore_originals = restore
+    return adapter, history, states
+
+
+def test_reserve_first_captures_neutral_baseline_and_forces_goe_off(monkeypatch):
+    adapter, history, states = _adapter(monkeypatch)
+
+    result = asyncio.run(
+        adapter._apply_goe_ev_pv_priority(
+            reserve_first=True,
+            schedule_mode="eco",
+        )
+    )
+
+    assert result["status"] == "held"
+    assert states.get("select.test_frc").state == "1"
+    assert history.control_baselines[GOE_EV_PV_FORCE_STATE_ROLE]["value"] == "0"
+
+
+def test_existing_user_force_state_is_never_taken_over(monkeypatch):
+    adapter, history, states = _adapter(monkeypatch, force_state="2")
+
+    result = asyncio.run(
+        adapter._apply_goe_ev_pv_priority(
+            reserve_first=True,
+            schedule_mode="eco",
+        )
+    )
+
+    assert result["status"] == "manual_override"
+    assert states.get("select.test_frc").state == "2"
+    assert GOE_EV_PV_FORCE_STATE_ROLE not in history.control_baselines
+
+
+def test_leaving_reserve_first_restores_saved_neutral_state(monkeypatch):
+    adapter, history, states = _adapter(
+        monkeypatch, force_state="1", baseline=True
+    )
+
+    result = asyncio.run(
+        adapter._apply_goe_ev_pv_priority(
+            reserve_first=False,
+            schedule_mode="automatic_stop",
+        )
+    )
+
+    assert result["status"] == "released"
+    assert states.get("select.test_frc").state == "0"
+    assert GOE_EV_PV_FORCE_STATE_ROLE not in history.control_baselines
+
+
+def test_external_force_state_change_is_respected_on_release(monkeypatch):
+    adapter, history, states = _adapter(
+        monkeypatch, force_state="2", baseline=True
+    )
+
+    result = asyncio.run(
+        adapter._apply_goe_ev_pv_priority(
+            reserve_first=False,
+            schedule_mode="eco",
+        )
+    )
+
+    assert result["status"] == "manual_override"
+    assert states.get("select.test_frc").state == "2"
+    assert GOE_EV_PV_FORCE_STATE_ROLE not in history.control_baselines
+    assert history.saved == 1
