@@ -309,8 +309,8 @@ def _read_numeric_state(
                 age_seconds,
                 "stale",
                 {
-                "raw_state": raw_state,
-                "friendly_name": state.attributes.get("friendly_name"),
+                    "raw_state": raw_state,
+                    "friendly_name": state.attributes.get("friendly_name"),
                     "reported_at": reported_at,
                 },
             )
