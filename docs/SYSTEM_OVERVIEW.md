@@ -17,6 +17,11 @@ führen zu einem ungültigen Messwert statt zu einem scheinbaren Alter von
 0 Sekunden. Die Prüfung umfasst numerische Sensoren, Verbindungsstatus,
 GO-E-Sitzungsenergie, Fronius WChaMax und den Fronius-Netzladungs-Interlock.
 Eine kleine Abweichung bis 60 Sekunden wird als Uhrtoleranz akzeptiert.
+Auch ein vermeintlich bereits korrekter Aktorwert wird nur dann als No-op
+anerkannt, wenn der native HA-Zustand höchstens fünf Minuten alt ist. Das
+gilt ebenso für dynamische GO-E-Strom-/DWO-Grenzen und den 16-A-Adapterstatus.
+Nach einem Fronius-Serviceaufruf muss der offizielle Modbus-Refresh den
+angeforderten Wert zurückmelden, bevor HEMS den Schreibvorgang bestätigt.
 
 Die Mobilitätslernlogik speichert den tatsächlichen `last_changed`-Zeitpunkt
 des GO-E-Verbindungsstatus getrennt vom Zeitpunkt, zu dem HEMS den Zustand
