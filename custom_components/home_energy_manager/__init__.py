@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime as DateTime
+import logging
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
@@ -18,6 +19,8 @@ from .const import (
     SERVICE_PLAN_TRIP,
 )
 from .coordinator import HEMSCoordinator
+
+_LOGGER = logging.getLogger(__name__)
 
 _PLAN_TRIP_SCHEMA = vol.Schema(
     {
@@ -69,11 +72,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: HEMSConfigEntry) -> bool
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HEMSConfigEntry) -> bool:
-    """Unload HEMS and persist its local history."""
+    """Restore all device baselines before unloading HEMS entity platforms."""
     coordinator: HEMSCoordinator = hass.data[DOMAIN][entry.entry_id]
+    shutdown = await coordinator.async_shutdown()
+    restore = shutdown.get("restore", {}) if isinstance(shutdown, dict) else {}
+    failures = restore.get("failures", []) if isinstance(restore, dict) else []
+    if failures:
+        _LOGGER.error(
+            "HEMS unload refused because device baselines could not be restored: %s",
+            failures,
+        )
+        return False
+
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        await coordinator.async_shutdown()
         await coordinator.history.async_save(force=True)
         hass.data[DOMAIN].pop(entry.entry_id)
         hass.services.async_remove(DOMAIN, SERVICE_PLAN_TRIP)
