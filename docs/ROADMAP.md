@@ -8,6 +8,8 @@
 Implemented:
 - Reject future-dated sensor telemetry beyond the 60-second clock-skew allowance across coordinator and live actuator freshness gates.
 - Apply the same gate to Fronius WChaMax and the grid-charge interlock, not only mapped sensor roles.
+- Require fresh native state for actuator no-op/readback comparisons, GO-E dynamic number capabilities and adapter-current limits.
+- Treat Fronius setpoints as applied only after the native Modbus refresh reports the requested value.
 - Preserve the GO-E binary sensor's actual `last_changed` time separately from HEMS observation time so delayed polling/restarts do not shift trip boundaries.
 - Preserve a pending completed journey when its return odometer arrives at the next unplug boundary.
 
