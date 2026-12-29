@@ -444,7 +444,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
-        self._last_mobility_signature: tuple[bool, float | None, str | None] | None = None
+        self._last_mobility_signature: tuple[bool, float | None, str | None, str | None] | None = None
         self._mobility_learning_cache: dict | None = None
         self._last_mobility_learning_calculation = 0.0
         self._load_forecast_cache: list[dict] | None = None
@@ -864,11 +864,23 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         ev_charging_w = positive_power_w(normalized.get(ROLE_EV_CHARGING_POWER), ev_sign)
         # Historical learning retains the last on/off value; live control uses
         # actuator._boolean_state with its separate strict 120-second limit.
+        ev_connected_entity_id = self.options.get("ev_connected_entity")
+        ev_connected_state = (
+            self.hass.states.get(ev_connected_entity_id)
+            if ev_connected_entity_id
+            else None
+        )
         ev_connected, ev_connected_age_seconds = _read_binary_state(
             self.hass,
-            self.options.get("ev_connected_entity"),
+            ev_connected_entity_id,
             now,
             max_age_seconds=None,
+        )
+        ev_connected_updated_at = (
+            ev_connected_state.last_changed.isoformat()
+            if ev_connected_state is not None
+            and ev_connected_state.last_changed is not None
+            else None
         )
         (
             ev_odometer_km,
@@ -897,12 +909,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         mobility_sample_added = False
         if ev_connected is not None:
             mobility_signature = (
-                ev_connected, ev_odometer_km, ev_odometer_updated_at
+                ev_connected,
+                ev_connected_updated_at,
+                ev_odometer_km,
+                ev_odometer_updated_at,
             )
             if mobility_signature != self._last_mobility_signature:
                 mobility_sample_added = self.history.add_mobility_sample(
                     now,
                     ev_connected=ev_connected,
+                    ev_connected_updated_at=ev_connected_updated_at,
                     ev_odometer_km=ev_odometer_km,
                     ev_odometer_updated_at=ev_odometer_updated_at,
                 )
@@ -1519,6 +1535,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 max(0.0, -battery_power_w) if battery_power_w is not None else None
             ),
             "ev_connected_state_age_seconds": ev_connected_age_seconds,
+            "ev_connected_updated_at": ev_connected_updated_at,
             "ev_odometer_km": ev_odometer_km,
             "ev_odometer_updated_at": ev_odometer_updated_at,
             "ev_odometer_age_seconds": ev_odometer_age_seconds,
