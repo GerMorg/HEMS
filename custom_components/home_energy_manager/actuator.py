@@ -4744,18 +4744,22 @@ class HEMSControlAdapter:
         return {"restored": restored, "failures": failures}
 
     async def async_shutdown(self) -> dict[str, Any]:
-        """Disable new control ownership and restore device setpoints before unload."""
+        """Drain in-flight control before restoring device setpoints for unload."""
+        # Set the gate before waiting for the lock so no subsequent coordinator
+        # refresh can enter a new actuation cycle. A cycle already holding the
+        # lock is allowed to finish; restoration then runs strictly afterwards.
         self._shutdown_requested = True
-        await self.async_stop()
-        if self._pv_task is not None and not self._pv_task.done():
-            self._pv_task.cancel()
-            try:
-                await self._pv_task
-            except asyncio.CancelledError:
-                pass
-        restore = await self.async_restore_originals()
-        if not restore["failures"]:
-            self._goe_applied_mode = None
-            self._goe_baseline_restore_pending = False
-            self._global_dispatch_action = None
-        return restore
+        async with self._apply_lock:
+            await self.async_stop()
+            if self._pv_task is not None and not self._pv_task.done():
+                self._pv_task.cancel()
+                try:
+                    await self._pv_task
+                except asyncio.CancelledError:
+                    pass
+            restore = await self.async_restore_originals()
+            if not restore["failures"]:
+                self._goe_applied_mode = None
+                self._goe_baseline_restore_pending = False
+                self._global_dispatch_action = None
+            return restore
