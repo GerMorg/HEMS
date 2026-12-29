@@ -1,6 +1,8 @@
 """Regression tests for coordinated actuator rollback state."""
 
 import asyncio
+from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
 from custom_components.home_energy_manager.actuator import (
     HEMSControlAdapter,
@@ -81,3 +83,40 @@ def test_fronius_restore_error_helper_returns_none_after_successful_restore():
 
     assert result is None
     assert adapter._global_dispatch_action is None
+
+
+def test_shutdown_blocks_new_device_writes_and_retries_failed_restore():
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter._apply_lock = asyncio.Lock()
+    adapter._shutdown_requested = True
+    adapter.async_stop = AsyncMock()
+    adapter.async_restore_originals = AsyncMock(
+        return_value={
+            "restored": [],
+            "failures": [{"entity_id": "select.goe_frc"}],
+        }
+    )
+    adapter._async_apply_locked = AsyncMock()
+
+    result = asyncio.run(adapter.async_apply({}, datetime.now(UTC)))
+
+    assert result["status"] == "baseline_recovery_blocked"
+    adapter.async_stop.assert_awaited_once()
+    adapter.async_restore_originals.assert_awaited_once_with()
+    adapter._async_apply_locked.assert_not_awaited()
+
+
+def test_shutdown_stays_non_actuating_after_successful_baseline_restore():
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter._apply_lock = asyncio.Lock()
+    adapter._shutdown_requested = True
+    adapter.async_stop = AsyncMock()
+    adapter.async_restore_originals = AsyncMock(
+        return_value={"restored": ["select.goe_frc"], "failures": []}
+    )
+    adapter._async_apply_locked = AsyncMock()
+
+    result = asyncio.run(adapter.async_apply({}, datetime.now(UTC)))
+
+    assert result["status"] == "shutdown_pending"
+    adapter._async_apply_locked.assert_not_awaited()
