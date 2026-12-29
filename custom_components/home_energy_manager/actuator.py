@@ -4427,7 +4427,42 @@ class HEMSControlAdapter:
                 "HEMS Fronius controller failed",
                 exc_info=(type(err), err, err.__traceback__),
             )
-            fronius_result = {"status": "error", "reason": str(err)[:250]}
+            try:
+                fronius_restore = await self._release_fronius_control()
+            except Exception as restore_err:  # noqa: BLE001 - report the failed safety rollback
+                self._baseline_recovery_blocked = True
+                _LOGGER.error(
+                    "HEMS Fronius rollback raised an exception",
+                    exc_info=(
+                        type(restore_err),
+                        restore_err,
+                        restore_err.__traceback__,
+                    ),
+                )
+                fronius_result = {
+                    "status": "baseline_restore_failed",
+                    "reason": (
+                        "The Fronius controller raised an error and its native "
+                        "baseline restoration also raised an error."
+                    ),
+                    "error": str(err)[:250],
+                    "restore_error": str(restore_err)[:250],
+                }
+            else:
+                fronius_result = {
+                    "status": (
+                        "baseline_restore_failed"
+                        if fronius_restore.get("failures")
+                        else "error"
+                    ),
+                    "reason": (
+                        "The Fronius controller raised an error; its previous "
+                        "native setpoints could not be fully restored."
+                        if fronius_restore.get("failures")
+                        else str(err)[:250]
+                    ),
+                    "restore": fronius_restore,
+                }
         if self._baseline_recovery_blocked:
             fronius_result = {
                 "status": "baseline_recovery_blocked",
