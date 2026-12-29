@@ -1173,6 +1173,35 @@ def test_goe_energy_limit_discovers_sibling_entities_from_the_same_charger(monke
     assert adapter._is_goe_energy_limit_entity("number.custom_energy_cap")
 
 
+def test_goe_number_limits_reject_stale_native_capability_metadata() -> None:
+    now = datetime.now(UTC)
+    stale = now - timedelta(minutes=6)
+    dwo_state = SimpleNamespace(
+        state="unknown",
+        attributes={
+            "unit_of_measurement": "kWh",
+            "min": 0.0,
+            "max": 1000.0,
+            "step": 10.0,
+        },
+        last_reported=stale,
+        last_updated=stale,
+        last_changed=stale,
+    )
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(
+            states=SimpleNamespace(
+                get=lambda entity_id: (
+                    dwo_state if entity_id == "number.custom_dwo" else None
+                )
+            )
+        ),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+    adapter._goe_energy_limit_entity_id = "number.custom_dwo"
+    assert adapter._number_limits("number.custom_dwo") is None
+
+
 def test_goe_dwo_number_limits_normalise_kwh_step_and_wh_target() -> None:
     now = datetime.now(UTC)
     dwo_state = SimpleNamespace(
