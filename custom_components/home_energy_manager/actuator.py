@@ -4722,8 +4722,8 @@ class HEMSControlAdapter:
         await self.history.async_save(force=True)
         return {"restored": restored, "failures": failures}
 
-    async def async_shutdown(self) -> None:
-        """Cancel timers and restore mapped device setpoints to their baselines."""
+    async def async_shutdown(self) -> dict[str, Any]:
+        """Cancel timers and restore mapped device setpoints before integration unload."""
         await self.async_stop()
         if self._pv_task is not None and not self._pv_task.done():
             self._pv_task.cancel()
@@ -4736,3 +4736,4 @@ class HEMSControlAdapter:
             self._goe_applied_mode = None
             self._goe_baseline_restore_pending = False
             self._global_dispatch_action = None
+        return restore
