@@ -158,6 +158,19 @@ def _state_age_seconds(stamp: datetime | None, now: datetime) -> float | None:
     return max(0.0, age)
 
 
+def _native_state_is_fresh(state, *, maximum_age_seconds: int = 300) -> bool:
+    """Require a timestamped native state before treating it as a live capability or readback."""
+    if state is None:
+        return False
+    stamp = (
+        getattr(state, "last_reported", None)
+        or getattr(state, "last_updated", None)
+        or getattr(state, "last_changed", None)
+    )
+    age = _state_age_seconds(stamp, datetime.now(UTC))
+    return age is not None and age <= maximum_age_seconds
+
+
 def _boolean_state(
     hass: HomeAssistant, entity_id: str | None, now: datetime
 ) -> tuple[bool | None, float | None]:
@@ -911,7 +924,10 @@ class HEMSControlAdapter:
         if not entity_id or entity_id.split(".", 1)[0] != "number":
             return None
         state = self.hass.states.get(entity_id)
-        if state is None or state.state in {"unavailable", "none", ""}:
+        if (
+            not _native_state_is_fresh(state)
+            or state.state in {"unavailable", "none", ""}
+        ):
             return None
         if (
             state.state == "unknown"
@@ -983,7 +999,10 @@ class HEMSControlAdapter:
             )
             return None
         adapter_state = self.hass.states.get(adapter_entry.entity_id)
-        if adapter_state is None or adapter_state.state not in {"on", "off"}:
+        if (
+            not _native_state_is_fresh(adapter_state)
+            or adapter_state.state not in {"on", "off"}
+        ):
             _LOGGER.warning(
                 "HEMS cannot verify the go-e 16 A adapter state; "
                 "scheduled charging is blocked."
@@ -1170,7 +1189,9 @@ class HEMSControlAdapter:
         value: object,
         entity_id: str | None = None,
     ) -> bool:
-        """Compare a reported HA state with a normalized actuator setpoint."""
+        """Compare a fresh reported HA state with a normalized actuator setpoint."""
+        if not _native_state_is_fresh(state):
+            return False
         if (
             self._is_goe_energy_limit_entity(entity_id)
             and domain == "number"
@@ -1283,7 +1304,10 @@ class HEMSControlAdapter:
         is_energy_limit = (
             domain == "number" and self._is_goe_energy_limit_entity(entity_id)
         )
-        if state is None or state.state in {"unavailable", "none", ""}:
+        if (
+            not _native_state_is_fresh(state)
+            or state.state in {"unavailable", "none", ""}
+        ):
             return False
         if state.state == "unknown" and not is_energy_limit:
             return False
