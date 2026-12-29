@@ -103,6 +103,17 @@ BASELINE_RESTORE_PRIORITY = {
 }
 
 
+def _goe_reserve_first_confirmed(
+    requested: bool, allocation: dict[str, Any] | None
+) -> bool:
+    """Require a confirmed native GO-E Force State hold for reserve-first."""
+    return bool(
+        requested
+        and isinstance(allocation, dict)
+        and allocation.get("status") == "held"
+    )
+
+
 def _boolean_state(
     hass: HomeAssistant, entity_id: str | None, now: datetime
 ) -> tuple[bool | None, float | None]:
@@ -3646,8 +3657,8 @@ class HEMSControlAdapter:
         # prevented from consuming PV while the Reserva has priority. Manual
         # overrides and unavailable/failed controls are respected, but must
         # never be reported to the optimizer as a successful reserve-first hold.
-        reserve_first_confirmed = bool(
-            reserve_first and ev_pv_allocation.get("status") == "held"
+        reserve_first_confirmed = _goe_reserve_first_confirmed(
+            reserve_first, ev_pv_allocation
         )
         if reserve_first and not reserve_first_confirmed:
             allocation_preview_control["ev_pv_reserve_first"] = False
