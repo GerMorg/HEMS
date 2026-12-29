@@ -126,7 +126,13 @@ def _read_binary_state(
     stamp = getattr(state, "last_reported", None) or state.last_updated or state.last_changed
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=UTC)
-    age = max(0.0, (now - stamp).total_seconds())
+    age = (now - stamp).total_seconds()
+    # Do not let a sensor clock in the future masquerade as fresh telemetry.
+    # HA timestamps may differ by a few seconds; tolerate at most 60 seconds
+    # and report that small skew as age zero.
+    if age < -60:
+        return None, age
+    age = max(0.0, age)
     if max_age_seconds is not None and age > max_age_seconds:
         return None, age
     return state.state == "on", age
@@ -281,8 +287,15 @@ def _read_numeric_state(
     if stamp is not None:
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=UTC)
-        age_seconds = max(0.0, (now - stamp).total_seconds())
+        age_seconds = (now - stamp).total_seconds()
         reported_at = stamp.isoformat()
+        if age_seconds < -60:
+            return value, state.attributes.get("unit_of_measurement"), age_seconds, "future_timestamp", {
+                "raw_state": raw_state,
+                "friendly_name": state.attributes.get("friendly_name"),
+                "reported_at": reported_at,
+            }
+        age_seconds = max(0.0, age_seconds)
         if age_seconds > max_age_seconds:
             return value, state.attributes.get("unit_of_measurement"), age_seconds, "stale", {
                 "raw_state": raw_state,
