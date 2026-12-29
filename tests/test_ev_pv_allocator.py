@@ -295,6 +295,6 @@ def test_goe_session_energy_rejects_future_timestamp() -> None:
         "sensor.test_wh", now
     )
     assert value is None
-    assert age == -300
+    assert age is None
     assert error is not None
     assert "future timestamp" in error
