@@ -2899,6 +2899,7 @@ class HEMSControlAdapter:
             "release_waiting_for_entity",
             "baseline_recovery_blocked",
         }:
+            self._baseline_recovery_blocked = True
             return {
                 "status": "force_state_restore_failed",
                 "reason": (
