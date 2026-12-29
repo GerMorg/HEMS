@@ -1,12 +1,11 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
+**Version:** 0.9.10  
+**Geltungsbereich:** `custom_components/home_energy_manager`
+
 ## 0.9.10 – Frische GO-E-Force-State-Rückmeldung
 
 Eine bestehende Reserva-first-Sperre gilt nur mit frischer nativer GO-E-Rückmeldung als bestätigt. Ist die Force-State-Entität veraltet oder nicht verfügbar, bleibt der gespeicherte Neutral-Ausgangswert erhalten. HEMS verwirft ihn nicht als vermeintliche manuelle Übersteuerung und führt keine weitere GO-E-Planumschaltung aus, bis der Zustand wieder verlässlich gelesen werden kann.
-
-
-**Version:** 0.9.10  
-**Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
 
