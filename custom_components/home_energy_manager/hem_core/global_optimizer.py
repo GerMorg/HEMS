@@ -454,6 +454,7 @@ def recommend_global_dispatch(
     reserve_house_load_profile: list[dict[str, Any]] | None = None,
     battery_round_trip_efficiency_pct: float = 90.0,
     previous_ev_pv_reserve_first: bool = False,
+    ev_control_confirmed: bool = True,
 ) -> dict[str, Any]:
     """Choose one conservative, explainable battery/EV dispatch action.
 
@@ -565,6 +566,7 @@ def recommend_global_dispatch(
     base_grid_without_battery_kw = (
         projected - battery_power_kw if projected is not None else None
     )
+    ev_priority = bool(ev_priority and ev_control_confirmed)
     ev_shortfall = _finite(ev_charge_shortfall_wh)
     ev_has_known_shortfall = ev_shortfall is not None
     ev_needs_energy = ev_has_known_shortfall and ev_shortfall > 100.0
@@ -616,6 +618,7 @@ def recommend_global_dispatch(
     )
     ev_pv_reserve_first = bool(
         not ev_priority
+        and ev_control_confirmed
         and ev_connected is True
         and ev_has_known_shortfall
         and not ev_needs_energy
@@ -651,6 +654,7 @@ def recommend_global_dispatch(
         "solar_surplus_storable_next_2h_kwh": round(
             solar_surplus_storable_kwh, 3
         ),
+        "ev_control_confirmed": bool(ev_control_confirmed),
         "ev_pv_reserve_first": ev_pv_reserve_first,
         "ev_pv_allocation_action": ev_pv_allocation_action,
         "ev_pv_surplus_margin_after_reserve_kwh": round(
@@ -658,7 +662,30 @@ def recommend_global_dispatch(
         ),
     }
 
-    if ev_priority:
+    if not ev_control_confirmed and ev_connected is not False:
+        # A failed or manually overridden GO-E command means the EV may still
+        # draw from the Reserva. Do not force PV charging or peak discharge.
+        # Keep only enough battery discharge for verified non-EV house load;
+        # unknown connection/load state therefore produces a zero-kW cap.
+        return {
+            "status": "control_unconfirmed",
+            "action": "protect_battery",
+            "protected_house_load_kw": house_load_discharge_cap_kw(
+                house_base_load_power_w, discharge_limit
+            ),
+            "battery_soc_pct": round(soc, 1),
+            "target_soc_pct": round(target, 1),
+            **allocation_diagnostics,
+            **schedule_diagnostics,
+            "reason": (
+                "GO-E control or the requested EV/Reserva allocation is not "
+                "confirmed. Battery discharge is limited to the independently "
+                "measured household base load; forced PV charging and peak "
+                "discharge are suppressed until EV control is confirmed."
+            ),
+        }
+
+    if ev_priority and ev_control_confirmed:
         return {
             "status": "ev_priority",
             "action": "native_ev_priority",

@@ -114,6 +114,38 @@ def _goe_reserve_first_confirmed(
     )
 
 
+def _goe_control_result_is_confirmed(result: dict[str, Any]) -> bool:
+    """Accept only a complete GO-E control result with no unmet priority request."""
+    confirmed_statuses = {
+        "eco",
+        "automatic_stop",
+        "default_charge",
+        "default_charge_target_reached",
+        "default_charge_waiting_for_energy",
+    }
+    if result.get("status") not in confirmed_statuses:
+        return False
+    if result.get("ev_pv_reserve_first_requested") and not result.get(
+        "ev_pv_reserve_first"
+    ):
+        return False
+    return True
+
+
+def _goe_force_state_failure_requires_abort(
+    allocation: dict[str, Any] | None,
+) -> bool:
+    """Abort when Force State restoration is pending or ownership is uncertain."""
+    if not isinstance(allocation, dict):
+        return True
+    status = allocation.get("status")
+    return status in {
+        "restore_failed",
+        "release_waiting_for_entity",
+        "baseline_recovery_blocked",
+    } or (status == "write_failed" and bool(allocation.get("managed")))
+
+
 def _boolean_state(
     hass: HomeAssistant, entity_id: str | None, now: datetime
 ) -> tuple[bool | None, float | None]:
@@ -347,8 +379,13 @@ class HEMSControlAdapter:
                 )
             except (TypeError, ValueError, OverflowError):
                 ev_shortfall = None
+        ev_control_confirmed = not (
+            isinstance(ev_control, dict)
+            and ev_control.get("ev_control_confirmed") is False
+        )
         ev_priority = bool(
-            ev_control
+            ev_control_confirmed
+            and ev_control
             and ev_control.get("source") == "manual_trip"
             and ev_control.get("priority_override")
             and ev_shortfall is not None
@@ -420,6 +457,11 @@ class HEMSControlAdapter:
                 )
             ),
             previous_ev_pv_reserve_first=previous_ev_reserve_first,
+            ev_control_confirmed=(
+                bool(ev_control.get("ev_control_confirmed", True))
+                if isinstance(ev_control, dict)
+                else True
+            ),
         )
 
     async def _apply_goe_ev_pv_priority(
@@ -1324,9 +1366,9 @@ class HEMSControlAdapter:
             return None
         return round(sum(values) * 0.25 / 1000, 3)
 
-    async def _release_fronius_control(self) -> None:
-        """Return every HEMS-owned Fronius battery setpoint to its native baseline."""
-        await self.async_restore_originals(
+    async def _release_fronius_control(self) -> dict[str, Any]:
+        """Restore Fronius baselines and retain ownership until every write is verified."""
+        restore = await self.async_restore_originals(
             roles={
                 "fronius_charge_limit",
                 "fronius_charge_limit_switch",
@@ -1334,7 +1376,9 @@ class HEMSControlAdapter:
                 "fronius_discharge_limit_switch",
             }
         )
-        self._global_dispatch_action = None
+        if not restore.get("failures"):
+            self._global_dispatch_action = None
+        return restore
 
     def _fronius_global_entities_ready(
         self, now: datetime
@@ -1540,7 +1584,16 @@ class HEMSControlAdapter:
             DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],
         ):
             if self._global_dispatch_action is not None:
-                await self._release_fronius_control()
+                restore = await self._release_fronius_control()
+                if restore.get("failures"):
+                    return {
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "The optimizer was disabled, but previous Fronius "
+                            "setpoints could not be restored."
+                        ),
+                        "restore": restore,
+                    }
             return None
 
         ages = data.get("sensor_age_seconds", {})
@@ -1651,7 +1704,6 @@ class HEMSControlAdapter:
                         "fronius_discharge_limit_switch",
                     }
                 )
-                self._global_dispatch_action = None
                 if restore.get("failures"):
                     return {
                         **decision,
@@ -1662,6 +1714,7 @@ class HEMSControlAdapter:
                         ),
                         "restore": restore,
                     }
+                self._global_dispatch_action = None
             return None
 
         # A forced charge must never become an unnoticed grid charge. The
@@ -1721,7 +1774,6 @@ class HEMSControlAdapter:
                         "fronius_discharge_limit_switch",
                     }
                 )
-                self._global_dispatch_action = None
                 if restore.get("failures"):
                     return {
                         **decision,
@@ -1732,6 +1784,7 @@ class HEMSControlAdapter:
                         ),
                         "restore": restore,
                     }
+                self._global_dispatch_action = None
             return {
                 **decision,
                 "status": "not_ready",
@@ -1785,7 +1838,6 @@ class HEMSControlAdapter:
                         "fronius_discharge_limit_switch",
                     }
                 )
-                self._global_dispatch_action = None
                 if restore.get("failures"):
                     return {
                         **decision,
@@ -1793,6 +1845,7 @@ class HEMSControlAdapter:
                         "reason": "A previous forced Fronius action could not be restored.",
                         "restore": restore,
                     }
+                self._global_dispatch_action = None
             return {
                 **decision,
                 "status": "not_ready",
@@ -1895,10 +1948,13 @@ class HEMSControlAdapter:
             switches=(charge_switch, discharge_switch),
         ):
             restore = await self.async_restore_originals(roles=roles)
-            self._global_dispatch_action = None
+            if not restore.get("failures"):
+                self._global_dispatch_action = None
             return {
                 **decision,
-                "status": "write_failed",
+                "status": (
+                    "baseline_restore_failed" if restore.get("failures") else "write_failed"
+                ),
                 "reason": (
                     "Fronius rejected or did not confirm a global battery-dispatch "
                     "setpoint."
@@ -1948,6 +2004,47 @@ class HEMSControlAdapter:
                 "reason": "Battery SoC must be fresh within 15 minutes.",
             }
 
+        ev_connection, _connection_age = _boolean_state(
+            self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
+        )
+        if (
+            isinstance(ev_control, dict)
+            and ev_control.get("ev_control_confirmed") is False
+            and ev_connection is not False
+        ):
+            # A failed GO-E transition or an unconfirmed manual Force State
+            # hand-off must not be followed by the legacy Fronius policy, which
+            # has no trustworthy EV allocation. The global optimizer can still
+            # apply its conservative household-only discharge cap.
+            global_dispatch = await self._apply_global_battery_dispatch(
+                data, now, ev_control=ev_control
+            )
+            if global_dispatch is not None and (
+                global_dispatch.get("managed")
+                or global_dispatch.get("status")
+                in {"write_failed", "baseline_restore_failed"}
+            ):
+                return global_dispatch
+            restore = await self._release_fronius_control()
+            if restore.get("failures"):
+                return {
+                    "status": "baseline_restore_failed",
+                    "reason": (
+                        "GO-E control is unconfirmed and previous Fronius "
+                        "setpoints could not be restored."
+                    ),
+                    "restore": restore,
+                }
+            return {
+                "status": "ev_control_unconfirmed",
+                "reason": (
+                    "Fronius forced dispatch is suppressed because the GO-E "
+                    "schedule or requested EV/Reserva allocation was not confirmed. "
+                    "Native Fronius self-consumption remains in control."
+                ),
+                "ev_control_recovery": ev_control.get("control_recovery"),
+            }
+
         manual_trip_priority = bool(
             ev_control
             and ev_control.get("source") == "manual_trip"
@@ -1959,7 +2056,16 @@ class HEMSControlAdapter:
         if manual_trip_priority and self._global_dispatch_action is not None:
             # Remove any previous forced charge/discharge direction before
             # releasing the battery for an explicitly urgent manual trip.
-            await self._release_fronius_control()
+            restore = await self._release_fronius_control()
+            if restore.get("failures"):
+                return {
+                    "status": "baseline_restore_failed",
+                    "reason": (
+                        "The previous Global Optimizer action could not be fully "
+                        "restored before granting manual trip battery priority."
+                    ),
+                    "restore": restore,
+                }
         protect_soc = max(
             float(self._option(
                 CONF_BATTERY_RESERVE_SOC,
@@ -2832,6 +2938,7 @@ class HEMSControlAdapter:
             "release_waiting_for_entity",
             "baseline_recovery_blocked",
         }:
+            self._baseline_recovery_blocked = True
             return {
                 "status": "force_state_restore_failed",
                 "reason": (
@@ -3325,11 +3432,7 @@ class HEMSControlAdapter:
             reserve_first=reserve_first,
             schedule_mode=str(schedule.get("mode") or "unknown"),
         )
-        if ev_pv_allocation.get("status") in {
-            "restore_failed",
-            "release_waiting_for_entity",
-            "baseline_recovery_blocked",
-        }:
+        if _goe_force_state_failure_requires_abort(ev_pv_allocation):
             return {
                 "status": "force_state_restore_failed",
                 "reason": (
@@ -3662,6 +3765,7 @@ class HEMSControlAdapter:
         )
         if reserve_first and not reserve_first_confirmed:
             allocation_preview_control["ev_pv_reserve_first"] = False
+            allocation_preview_control["ev_control_confirmed"] = False
             allocation_preview = self._recommend_global_dispatch(
                 data, now, ev_control=allocation_preview_control
             )
@@ -3891,6 +3995,7 @@ class HEMSControlAdapter:
             "eco",
             "automatic_stop",
             "default_charge",
+            "default_charge_target_reached",
             "default_charge_waiting_for_energy",
         }:
             self._set_pv_data_status(
@@ -4139,9 +4244,74 @@ class HEMSControlAdapter:
                 exc_info=(type(err), err, err.__traceback__),
             )
             ev_result = {"status": "error", "reason": str(err)[:250]}
+        ev_control_confirmed = _goe_control_result_is_confirmed(ev_result)
+        ev_result = {
+            **ev_result,
+            "ev_control_confirmed": ev_control_confirmed,
+        }
+        if not ev_control_confirmed:
+            if ev_result.get("status") in {
+                "eco",
+                "automatic_stop",
+                "default_charge",
+                "default_charge_target_reached",
+                "default_charge_waiting_for_energy",
+            }:
+                # The schedule itself succeeded, but the requested EV/Reserva
+                # hand-off did not. Release only a HEMS-owned Force State; manual
+                # Force On/Off remains untouched.
+                recovery = await self._release_goe_reserve_hold()
+            else:
+                # A partially-applied or failed GO-E transition is rolled back
+                # as one unit, including mode, current, phase, timer and Force State.
+                recovery = await self.async_restore_originals(
+                    roles={
+                        "goe_energy_target",
+                        GOE_CHARGE_ENERGY_LIMIT_ROLE,
+                        "goe_stop_time",
+                        "goe_current_limit",
+                        "goe_phase_mode",
+                        "goe_pv_surplus",
+                        "goe_allow_pause",
+                        "goe_logic_mode",
+                        GOE_EV_PV_FORCE_STATE_ROLE,
+                    }
+                )
+            ev_result["control_recovery"] = recovery
+        if ev_control_confirmed and ev_result.get("status") in {
+            "eco",
+            "automatic_stop",
+            "default_charge",
+            "default_charge_target_reached",
+            "default_charge_waiting_for_energy",
+        }:
+            self._goe_applied_mode = ev_result["status"]
+            self._goe_baseline_restore_pending = False
+        if self._baseline_recovery_blocked:
+            reason = (
+                "A GO-E setpoint could not be safely restored after a partial "
+                "control transition. New device writes are blocked until all "
+                "saved baselines have been recovered."
+            )
+            fronius_restore = await self._release_fronius_control()
+            fronius_result = {
+                "status": "baseline_recovery_blocked",
+                "reason": reason,
+                "baseline_restore": fronius_restore,
+            }
+            self._last_ev_action = ev_result
+            self._last_fronius_action = fronius_result
+            return {
+                "status": "baseline_recovery_blocked",
+                "reason": reason,
+                "ev": ev_result,
+                "fronius": fronius_result,
+                "goe_pv_telemetry": dict(self._pv_data_diagnostics),
+            }
+
         try:
-            # Fronius receives the confirmed EV decision so a manual trip can
-            # release battery support in the same control cycle.
+            # Fronius receives the confirmed or explicitly unconfirmed EV state
+            # from this same control cycle; it never infers EV success itself.
             fronius_result = await self._apply_fronius(
                 data, now, ev_control=ev_result
             )
@@ -4151,14 +4321,15 @@ class HEMSControlAdapter:
                 exc_info=(type(err), err, err.__traceback__),
             )
             fronius_result = {"status": "error", "reason": str(err)[:250]}
-        if ev_result.get("status") in {
-            "eco",
-            "automatic_stop",
-            "default_charge",
-            "default_charge_waiting_for_energy",
-        }:
-            self._goe_applied_mode = ev_result["status"]
-            self._goe_baseline_restore_pending = False
+        if self._baseline_recovery_blocked:
+            fronius_result = {
+                "status": "baseline_recovery_blocked",
+                "reason": (
+                    "Fronius setpoints could not be fully restored. Device writes "
+                    "remain blocked while the persisted baselines are retried."
+                ),
+                "detail": fronius_result,
+            }
         previous_mode = previous_ev_action.get("status") or "unconfirmed"
         next_mode = ev_result.get("status") or "unknown"
         if next_mode != previous_mode:
@@ -4177,7 +4348,11 @@ class HEMSControlAdapter:
         self._last_ev_action = ev_result
         self._last_fronius_action = fronius_result
         return {
-            "status": "active",
+            "status": (
+                "baseline_recovery_blocked"
+                if self._baseline_recovery_blocked
+                else "active"
+            ),
             "ev": ev_result,
             "fronius": fronius_result,
             "goe_pv_telemetry": dict(self._pv_data_diagnostics),

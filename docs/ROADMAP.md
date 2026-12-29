@@ -1,6 +1,28 @@
 # HEMS development roadmap
 
-**Current baseline: v0.9.7.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.9.8.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+
+## v0.9.8 actuator coordination and recovery
+
+Implemented in software:
+- GO-E reserve-first is only considered effective when its native Force State
+  hold is confirmed by readback.
+- Manual/unavailable/failed GO-E states are propagated to Fronius in the same
+  coordinator cycle.
+- Partial GO-E transitions trigger grouped baseline recovery; a failed
+  recovery blocks new actuator writes.
+- Unconfirmed EVSE state suppresses forced PV charging and battery peak
+  discharge. With valid sensors, the optimizer permits only non-EV household
+  base-load discharge; otherwise the limit is 0 kW.
+- Fronius dispatch state is retained until its native baselines are fully
+  restored; rollback failures remain visible and block further control.
+
+Still requires real hardware-in-the-loop validation of GEN24/Reserva/GO-E
+transitions, readback timing, restart recovery and manual Force State changes.
+The economic DP still uses constant configured prices; time-varying Austrian
+tariffs, variable network charges and monthly capacity charges remain a
+separate feature because no hourly tariff source/schema is configured yet.
+
 
 ## Model lifecycle and activation
 

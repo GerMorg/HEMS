@@ -214,3 +214,57 @@ def test_reserve_first_is_not_confirmed_for_manual_or_failed_controls():
 def test_reserve_first_is_not_confirmed_when_not_requested():
     assert _goe_reserve_first_confirmed(False, {"status": "held"}) is False
     assert _goe_reserve_first_confirmed(False, None) is False
+
+
+def test_goe_control_result_requires_confirmed_reserve_first_request():
+    from custom_components.home_energy_manager.actuator import (
+        _goe_control_result_is_confirmed,
+    )
+
+    assert _goe_control_result_is_confirmed({
+        "status": "eco",
+        "ev_pv_reserve_first_requested": True,
+        "ev_pv_reserve_first": True,
+    })
+    assert not _goe_control_result_is_confirmed({
+        "status": "eco",
+        "ev_pv_reserve_first_requested": True,
+        "ev_pv_reserve_first": False,
+    })
+    assert not _goe_control_result_is_confirmed({
+        "status": "write_failed",
+    })
+
+
+def test_force_state_partial_restore_failure_aborts_goe_schedule():
+    from custom_components.home_energy_manager.actuator import (
+        _goe_force_state_failure_requires_abort,
+    )
+
+    assert _goe_force_state_failure_requires_abort({
+        "status": "write_failed",
+        "managed": True,
+    })
+    assert _goe_force_state_failure_requires_abort({
+        "status": "restore_failed",
+        "managed": True,
+    })
+
+
+def test_force_state_failure_with_completed_rollback_can_use_safe_fallback():
+    from custom_components.home_energy_manager.actuator import (
+        _goe_force_state_failure_requires_abort,
+    )
+
+    assert not _goe_force_state_failure_requires_abort({
+        "status": "write_failed",
+        "managed": False,
+    })
+    assert not _goe_force_state_failure_requires_abort({
+        "status": "unavailable",
+        "managed": False,
+    })
+    assert not _goe_force_state_failure_requires_abort({
+        "status": "manual_override",
+        "managed": False,
+    })
