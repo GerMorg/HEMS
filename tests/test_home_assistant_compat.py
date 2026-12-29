@@ -995,7 +995,14 @@ def test_goe_baseline_is_restored_only_when_leaving_next_trip() -> None:
 
 def test_goe_number_write_normalizes_before_treating_equal_state_as_noop() -> None:
     async def exercise() -> None:
-        state = SimpleNamespace(state="6.2", attributes={})
+        now = datetime.now(UTC)
+        state = SimpleNamespace(
+            state="6.2",
+            attributes={},
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
         service = AsyncMock(return_value=True)
         adapter = HEMSControlAdapter(
             SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: state)),
@@ -1167,6 +1174,7 @@ def test_goe_energy_limit_discovers_sibling_entities_from_the_same_charger(monke
 
 
 def test_goe_dwo_number_limits_normalise_kwh_step_and_wh_target() -> None:
+    now = datetime.now(UTC)
     dwo_state = SimpleNamespace(
         state="unknown",
         attributes={
@@ -1175,6 +1183,9 @@ def test_goe_dwo_number_limits_normalise_kwh_step_and_wh_target() -> None:
             "max": 1000.0,
             "step": 10.0,
         },
+        last_reported=now,
+        last_updated=now,
+        last_changed=now,
     )
     adapter = HEMSControlAdapter(
         SimpleNamespace(
@@ -1563,22 +1574,55 @@ def test_default_charge_waiting_statuses_are_recognised_as_owned_modes() -> None
     assert adapter._should_restore_goe_schedule_baseline("eco")
 
 
-def test_goe_entity_state_matching_accepts_native_readback() -> None:
-    """The verifier compares number, select and switch values to native HA states."""
+def test_goe_entity_state_matching_accepts_only_fresh_native_readback() -> None:
+    """The verifier compares supported values only when the HA state is fresh."""
+    now = datetime.now(UTC)
+    fresh = {
+        "last_reported": now,
+        "last_updated": now,
+        "last_changed": now,
+    }
     adapter = HEMSControlAdapter(
         SimpleNamespace(),
         SimpleNamespace(options={}, history=SimpleNamespace()),
     )
-    assert adapter._entity_state_matches(SimpleNamespace(state="12"), "number", 12)
-    assert adapter._entity_state_matches(SimpleNamespace(state="5"), "select", "5")
-    assert adapter._entity_state_matches(SimpleNamespace(state="on"), "switch", True)
-    assert not adapter._entity_state_matches(SimpleNamespace(state="off"), "switch", True)
-    assert not adapter._entity_state_matches(SimpleNamespace(state="unknown"), "number", 12)
+    assert adapter._entity_state_matches(
+        SimpleNamespace(state="12", **fresh), "number", 12
+    )
+    assert adapter._entity_state_matches(
+        SimpleNamespace(state="5", **fresh), "select", "5"
+    )
+    assert adapter._entity_state_matches(
+        SimpleNamespace(state="on", **fresh), "switch", True
+    )
+    assert not adapter._entity_state_matches(
+        SimpleNamespace(state="off", **fresh), "switch", True
+    )
+    stale = now - timedelta(minutes=6)
+    assert not adapter._entity_state_matches(
+        SimpleNamespace(
+            state="12",
+            last_reported=stale,
+            last_updated=stale,
+            last_changed=stale,
+        ),
+        "number",
+        12,
+    )
+    assert not adapter._entity_state_matches(
+        SimpleNamespace(state="unknown", **fresh), "number", 12
+    )
 
 
 def test_goe_write_waits_for_entity_readback_and_unsubscribes(monkeypatch) -> None:
     async def exercise() -> None:
-        state = SimpleNamespace(state="6")
+        now = datetime.now(UTC)
+        state = SimpleNamespace(
+            state="6",
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
         tracking = {}
         unsubscribed = []
 
@@ -1593,6 +1637,9 @@ def test_goe_write_waits_for_entity_readback_and_unsubscribes(monkeypatch) -> No
         async def service_call(*args, **kwargs):
             def report_state() -> None:
                 state.state = "12"
+                state.last_reported = datetime.now(UTC)
+                state.last_updated = state.last_reported
+                state.last_changed = state.last_reported
                 tracking["listener"](
                     SimpleNamespace(data={"new_state": state})
                 )
@@ -1628,7 +1675,13 @@ def test_goe_write_waits_for_entity_readback_and_unsubscribes(monkeypatch) -> No
 
 def test_goe_write_returns_false_without_entity_readback(monkeypatch) -> None:
     async def exercise() -> None:
-        state = SimpleNamespace(state="6")
+        now = datetime.now(UTC)
+        state = SimpleNamespace(
+            state="6",
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
         unsubscribed = []
 
         class FakeRegistry:
@@ -3184,7 +3237,13 @@ def test_sensor_readers_reject_future_timestamps_but_allow_small_clock_skew() ->
 
 def test_fronius_write_requires_modbus_refresh_readback(monkeypatch) -> None:
     async def exercise(*, reports_requested_value: bool) -> bool:
-        state = SimpleNamespace(state="10")
+        now = datetime.now(UTC)
+        state = SimpleNamespace(
+            state="10",
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
         class FakeRegistry:
             def async_get(self, entity_id):
                 return SimpleNamespace(platform="fronius")
@@ -3192,6 +3251,9 @@ def test_fronius_write_requires_modbus_refresh_readback(monkeypatch) -> None:
         async def service_call(*args, **kwargs):
             if reports_requested_value:
                 state.state = "20"
+                state.last_reported = datetime.now(UTC)
+                state.last_updated = state.last_reported
+                state.last_changed = state.last_reported
 
         hass = SimpleNamespace(
             states=SimpleNamespace(get=lambda entity_id: state),
