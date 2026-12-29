@@ -9,6 +9,43 @@ The integration distinguishes **model enabled**, **model running** and **model r
 The `HEMS model runtime` diagnostic sensor reports each model's effective state and the reason for any wait/block. It is an observability surface, not a second control path: it cannot grant device permissions, weaken freshness limits or override baseline recovery. Vehicle SoC remains planning-only; GO-E and HEMS-owned telemetry remain the live EV control evidence.
 
 
+
+## v0.9.8 coordinated GO-E / Fronius fail-safe
+
+The actuator now distinguishes a requested EV/Reserva allocation from a
+confirmed one. Reserva-first is effective only while the native GO-E Force
+State reports the HEMS-owned hold. A manual Force State override, unavailable
+selector, failed write or incomplete GO-E mode transition is never reported as
+a successful allocation.
+
+The coordinator classifies the GO-E result before calling Fronius and passes
+the same-cycle confirmation explicitly. On a partial GO-E failure, the
+actuator restores the persisted GO-E baselines as one recovery group,
+including Force State, DWO, mode, current, phase and Next Trip setpoints.
+When the mode itself succeeded but the requested Force State hand-off did
+not, only the HEMS-owned hold is released; a manual Force On/Off is left
+untouched.
+
+If the EVSE state remains unconfirmed while the vehicle is connected or its
+connection is uncertain, the Global Optimizer suppresses forced PV charging
+and peak discharge. With valid measurements it limits battery discharge to
+the separately measured non-EV household base load; stale or incomplete
+connection/load telemetry produces a 0 kW allowance. If the Global Optimizer
+is disabled or cannot safely manage the battery, the legacy Fronius policy is
+not allowed to make an unsupported EV allocation assumption.
+
+Fronius rollback retains its active-dispatch marker until every saved native
+setpoint is verified restored. A failed restore is surfaced as
+`baseline_recovery_blocked`; no new device writes are started until the
+persisted baselines have been recovered. This is software-level failure
+handling, not proof of correct physical device behavior.
+
+The economic DP remains a read-only 24-hour schedule using the configured
+flat import/export prices. A real time-variable Austrian tariff, network-fee
+and capacity-charge model still requires a defined price data source and
+chronological backtesting; it is deliberately not simulated from flat prices.
+
+
 ## v0.9.7 GO-E reserve-hold lifecycle recovery
 
 The EV/PV allocation decision is now evaluated and its Force State ownership
