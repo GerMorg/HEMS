@@ -28,6 +28,33 @@ def _profiles(*, surplus: bool = False):
     return pv, load
 
 
+
+def _reserve_profiles(
+    *,
+    slots: int = 96,
+    pv_w: float = 0.0,
+    pv_p10_w: float | None = None,
+    load_w: float = 200.0,
+    load_p90_w: float | None = None,
+):
+    start = datetime.fromisoformat("2026-12-25T00:00:00+01:00")
+    pv = []
+    load = []
+    for index in range(slots):
+        timestamp = (start + timedelta(minutes=15 * index)).isoformat()
+        pv.append({
+            "datetime": timestamp,
+            "watts": pv_w,
+            "p10": pv_w * 0.85 if pv_p10_w is None else pv_p10_w,
+        })
+        load.append({
+            "datetime": timestamp,
+            "watts": load_w,
+            "p90_w": load_w * 1.10 if load_p90_w is None else load_p90_w,
+            "confidence_pct": 90.0,
+        })
+    return pv, load
+
 def _recommend(**overrides):
     pv, load = _profiles(surplus=overrides.pop("surplus", False))
     args = {
@@ -453,3 +480,159 @@ def test_pv_charge_action_has_separate_entry_and_release_thresholds() -> None:
 
     assert fresh["action"] == "protect_battery"
     assert held["action"] == "force_pv_charge"
+
+def test_forecast_based_reserve_target_pauses_ev_when_vehicle_energy_is_sufficient():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=96, pv_w=0.0, pv_p10_w=0.0, load_w=200.0, load_p90_w=220.0
+    )
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=0.0,
+    )
+
+    assert result["reserve_forecast_status"] == "ready"
+    assert result["battery_target_source"] == "forecast"
+    assert result["battery_target_soc_pct"] > 55.0
+    assert result["ev_pv_reserve_first"] is True
+    assert result["ev_pv_allocation_action"] == "reserve_first"
+
+
+def test_dynamic_reserve_target_uses_up_to_72_hours_of_aligned_forecast():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=288, pv_w=0.0, pv_p10_w=0.0, load_w=200.0, load_p90_w=220.0
+    )
+    for index in range(96, 192):
+        reserve_pv[index]["watts"] = 3500.0
+        reserve_pv[index]["p10"] = 3000.0
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=0.0,
+    )
+
+    assert result["reserve_forecast_status"] == "ready"
+    assert result["reserve_forecast_horizon_hours"] == 72.0
+    assert result["battery_target_source"] == "forecast"
+    assert result["battery_target_soc_pct"] < 95.0
+
+
+def test_incomplete_storage_forecast_falls_back_to_configured_target():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=48, pv_w=0.0, pv_p10_w=0.0
+    )
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=0.0,
+    )
+
+    assert result["reserve_forecast_status"] == "insufficient_coverage"
+    assert result["battery_target_soc_pct"] == 55.0
+
+
+def test_ev_charge_shortfall_keeps_vehicle_priority_over_reserve_first():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=96, pv_w=0.0, pv_p10_w=0.0
+    )
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=500.0,
+    )
+
+    assert result["ev_pv_reserve_first"] is False
+    assert result["ev_pv_allocation_action"] == "vehicle_needs_energy"
+
+
+def test_unknown_vehicle_energy_does_not_trigger_a_wallbox_pause():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=96, pv_w=0.0, pv_p10_w=0.0
+    )
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=None,
+    )
+
+    assert result["ev_pv_reserve_first"] is False
+    assert result["ev_pv_allocation_action"] == "vehicle_energy_unknown"
+
+
+def test_strong_pv_surplus_releases_wallbox_after_reserve_gap_is_covered():
+    pv, load = _profiles(surplus=True)
+    for point in pv[:8]:
+        point["watts"] = 3500.0
+        point["p10"] = 2975.0
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=96, pv_w=3500.0, pv_p10_w=2975.0
+    )
+    result = _recommend(
+        pv_profile=pv,
+        load_profile=load,
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=0.0,
+    )
+
+    assert result["solar_surplus_next_2h_kwh"] > 2.75
+    assert result["ev_pv_reserve_first"] is False
+    assert result["ev_pv_allocation_action"] == "shared_pv_surplus"
+
+
+def test_reserve_first_wallbox_pause_has_entry_and_release_hysteresis():
+    pv, load = _profiles()
+    for point in pv[:8]:
+        point["watts"] = 3200.0
+        point["p10"] = 2600.0
+    for point in load[:8]:
+        point["watts"] = 1000.0
+        point["p90_w"] = 1100.0
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=96, pv_w=3200.0, pv_p10_w=2600.0
+    )
+    fresh = _recommend(
+        pv_profile=pv,
+        load_profile=load,
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=0.0,
+    )
+    held = _recommend(
+        pv_profile=pv,
+        load_profile=load,
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=0.0,
+        previous_ev_pv_reserve_first=True,
+    )
+
+    assert fresh["solar_surplus_next_2h_kwh"] > 2.75
+    assert fresh["ev_pv_reserve_first"] is False
+    assert held["ev_pv_reserve_first"] is True
+
+
+def test_manual_trip_priority_never_sets_ev_pv_reserve_first():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=96, pv_w=0.0, pv_p10_w=0.0
+    )
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=1000.0,
+        ev_priority=True,
+    )
+
+    assert result["action"] == "native_ev_priority"
+    assert result["ev_pv_reserve_first"] is False
+    assert result["ev_pv_allocation_action"] == "manual_trip_priority"
+

@@ -51,7 +51,11 @@ def _adapter(monkeypatch, *, force_state="0", baseline=False):
         config_entry_id="config_1",
         disabled_by=None,
     )
-    registry = SimpleNamespace(async_get=lambda entity_id: entry if entity_id == "select.test_frc" else None)
+    registry = SimpleNamespace(
+        async_get=lambda entity_id: (
+            entry if entity_id == "select.test_frc" else None
+        )
+    )
     monkeypatch.setattr(actuator_module.er, "async_get", lambda _hass: registry)
 
     adapter = object.__new__(HEMSControlAdapter)

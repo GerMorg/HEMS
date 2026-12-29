@@ -436,7 +436,10 @@ class HEMSControlAdapter:
                     "status": "release_waiting_for_entity",
                     "managed": True,
                     "entity_id": entity_id,
-                    "reason": "The GO-E force-state entity is unavailable; its saved native state is retained.",
+                    "reason": (
+                        "The GO-E force-state entity is unavailable; "
+                        "its saved native state is retained."
+                    ),
                 }
             if str(state.state) != "1":
                 self.history.remove_control_baselines({role})
@@ -446,7 +449,10 @@ class HEMSControlAdapter:
                     "managed": False,
                     "entity_id": entity_id,
                     "current_force_state": str(state.state),
-                    "reason": "GO-E Force State changed outside HEMS; the current value is respected.",
+                    "reason": (
+                        "GO-E Force State changed outside HEMS; "
+                        "the current value is respected."
+                    ),
                 }
             restore = await self.async_restore_originals(roles={role})
             if restore.get("failures"):
@@ -477,7 +483,10 @@ class HEMSControlAdapter:
             return {
                 "status": "unavailable",
                 "managed": False,
-                "reason": "A unique, enabled native GO-E Force State select is required for reserve-first control.",
+                "reason": (
+                    "A unique, enabled native GO-E Force State select is required "
+                    "for reserve-first control."
+                ),
             }
         state = self.hass.states.get(entity_id)
         options = state.attributes.get("options") if state is not None else None
@@ -502,7 +511,10 @@ class HEMSControlAdapter:
                     "managed": False,
                     "entity_id": entity_id,
                     "current_force_state": str(state.state),
-                    "reason": "GO-E Force State is not Neutral; HEMS will not override a manual setting.",
+                    "reason": (
+                        "GO-E Force State is not Neutral; "
+                        "HEMS will not override a manual setting."
+                    ),
                 }
             if not await self._capture_baseline(role, entity_id):
                 return {
@@ -522,7 +534,10 @@ class HEMSControlAdapter:
                     "status": "baseline_unavailable",
                     "managed": False,
                     "entity_id": entity_id,
-                    "reason": "The saved GO-E Force State baseline is not the expected Neutral value.",
+                    "reason": (
+                        "The saved GO-E Force State baseline is not "
+                        "the expected Neutral value."
+                    ),
                 }
         else:
             if baseline.get("entity_id") != entity_id:
@@ -530,14 +545,20 @@ class HEMSControlAdapter:
                     "status": "baseline_recovery_blocked",
                     "managed": True,
                     "entity_id": entity_id,
-                    "reason": "A saved Force State baseline belongs to a different GO-E entity; automatic control is blocked.",
+                    "reason": (
+                        "A saved Force State baseline belongs to a different GO-E "
+                        "entity; automatic control is blocked."
+                    ),
                 }
             if baseline.get("domain") != "select" or str(baseline.get("value")) != "0":
                 return {
                     "status": "baseline_recovery_blocked",
                     "managed": True,
                     "entity_id": entity_id,
-                    "reason": "The saved GO-E Force State baseline is invalid; automatic control is blocked.",
+                    "reason": (
+                        "The saved GO-E Force State baseline is invalid; "
+                        "automatic control is blocked."
+                    ),
                 }
             if str(state.state) == "1":
                 return {
@@ -553,7 +574,10 @@ class HEMSControlAdapter:
                 "managed": False,
                 "entity_id": entity_id,
                 "current_force_state": str(state.state),
-                "reason": "GO-E Force State changed outside HEMS; the current value is respected.",
+                "reason": (
+                        "GO-E Force State changed outside HEMS; "
+                        "the current value is respected."
+                    ),
             }
 
         state = self.hass.states.get(entity_id)
