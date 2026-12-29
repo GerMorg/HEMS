@@ -564,7 +564,7 @@ def test_unknown_vehicle_energy_does_not_trigger_a_wallbox_pause():
     assert result["ev_pv_allocation_action"] == "vehicle_energy_unknown"
 
 
-def test_strong_pv_surplus_releases_wallbox_after_reserve_gap_is_covered():
+def test_strong_pv_surplus_does_not_release_wallbox_before_reserva_target():
     pv, load = _profiles(surplus=True)
     for point in pv[:8]:
         point["watts"] = 3500.0
@@ -582,8 +582,24 @@ def test_strong_pv_surplus_releases_wallbox_after_reserve_gap_is_covered():
     )
 
     assert result["solar_surplus_next_2h_kwh"] > 2.75
+    assert result["ev_pv_reserve_first"] is True
+    assert result["ev_pv_allocation_action"] == "reserve_first"
+
+
+def test_reserve_first_releases_only_after_measured_soc_clears_target_hysteresis():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=96, pv_w=3500.0, pv_p10_w=2975.0
+    )
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=99.0,
+        ev_charge_shortfall_wh=0.0,
+        previous_ev_pv_reserve_first=True,
+    )
+
     assert result["ev_pv_reserve_first"] is False
-    assert result["ev_pv_allocation_action"] == "shared_pv_surplus"
+    assert result["ev_pv_allocation_action"] == "reserve_target_satisfied"
 
 
 def test_reserve_first_wallbox_pause_has_entry_and_release_hysteresis():
@@ -616,7 +632,7 @@ def test_reserve_first_wallbox_pause_has_entry_and_release_hysteresis():
     )
 
     assert fresh["solar_surplus_next_2h_kwh"] > 2.75
-    assert fresh["ev_pv_reserve_first"] is False
+    assert fresh["ev_pv_reserve_first"] is True
     assert held["ev_pv_reserve_first"] is True
 
 
