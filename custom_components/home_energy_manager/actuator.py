@@ -1990,9 +1990,13 @@ class HEMSControlAdapter:
                 "reason": "Battery SoC must be fresh within 15 minutes.",
             }
 
+        ev_connection, _connection_age = _boolean_state(
+            self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
+        )
         if (
             isinstance(ev_control, dict)
             and ev_control.get("ev_control_confirmed") is False
+            and ev_connection is not False
         ):
             # A failed GO-E transition or an unconfirmed manual Force State
             # hand-off must not be followed by the legacy Fronius policy, which
@@ -4269,9 +4273,11 @@ class HEMSControlAdapter:
                 "control transition. New device writes are blocked until all "
                 "saved baselines have been recovered."
             )
+            fronius_restore = await self._release_fronius_control()
             fronius_result = {
                 "status": "baseline_recovery_blocked",
                 "reason": reason,
+                "baseline_restore": fronius_restore,
             }
             self._last_ev_action = ev_result
             self._last_fronius_action = fronius_result
