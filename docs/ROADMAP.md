@@ -1,6 +1,14 @@
+## v0.9.10 GO-E Force State freshness and ownership
+
+Implemented:
+- Only a fresh native GO-E Force State readback may confirm an existing HEMS-owned Reserva-first hold.
+- A stale/unavailable Force State with a persisted baseline retains that baseline and blocks the next GO-E schedule transition until recovery can be verified.
+- A stale value can no longer be mistaken for a manual override and used to discard the original Neutral baseline.
+
+
 # HEMS development roadmap
 
-**Current baseline: v0.9.9.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.9.10.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 
 ## v0.9.9 timestamp and mobility-history integrity
