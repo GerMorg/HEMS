@@ -636,3 +636,38 @@ def test_manual_trip_priority_never_sets_ev_pv_reserve_first():
     assert result["ev_pv_reserve_first"] is False
     assert result["ev_pv_allocation_action"] == "manual_trip_priority"
 
+
+
+def test_unconfirmed_ev_control_blocks_battery_pv_priority_even_with_surplus():
+    result = _recommend(
+        surplus=True,
+        ev_control_confirmed=False,
+        house_base_load_power_w=800.0,
+    )
+    assert result["status"] == "control_unconfirmed"
+    assert result["action"] == "protect_battery"
+    assert result["protected_house_load_kw"] == 1.0
+    assert result["ev_control_confirmed"] is False
+    assert result["ev_pv_reserve_first"] is False
+
+
+def test_unconfirmed_ev_control_blocks_peak_discharge_and_fails_closed():
+    result = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_import_kw=9.8,
+        ev_control_confirmed=False,
+        house_base_load_power_w=None,
+    )
+    assert result["status"] == "control_unconfirmed"
+    assert result["action"] == "protect_battery"
+    assert result["protected_house_load_kw"] == 0.0
+
+
+def test_unconfirmed_ev_control_cannot_claim_manual_trip_priority():
+    result = _recommend(
+        ev_priority=True,
+        ev_control_confirmed=False,
+        projected_quarter_import_kw=12.0,
+    )
+    assert result["status"] == "control_unconfirmed"
+    assert result["action"] == "protect_battery"
