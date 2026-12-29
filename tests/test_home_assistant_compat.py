@@ -3338,3 +3338,28 @@ def test_capture_baseline_rejects_stale_device_state() -> None:
         history.async_save.assert_not_awaited()
 
     asyncio.run(exercise())
+
+
+
+def test_numeric_actuator_noop_comparison_rejects_stale_native_state() -> None:
+    """A stale Fronius number may not be accepted as an already-applied setpoint."""
+    now = datetime.now(UTC)
+    stale = SimpleNamespace(
+        state="20",
+        attributes={},
+        last_reported=now - timedelta(minutes=6),
+        last_updated=now - timedelta(minutes=6),
+        last_changed=now - timedelta(minutes=6),
+    )
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(
+            states=SimpleNamespace(get=Mock(return_value=stale)),
+        ),
+        SimpleNamespace(
+            history=SimpleNamespace(control_baselines={}),
+            options={},
+        ),
+    )
+    adapter._option = Mock(return_value=None)
+
+    assert adapter._entity_value_matches("number.fronius_limit", 20) is False
