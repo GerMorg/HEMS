@@ -42,3 +42,42 @@ def test_fronius_release_retains_dispatch_state_when_restore_fails():
 
     assert result["failures"]
     assert adapter._global_dispatch_action == "force_pv_charge"
+
+
+def test_fronius_restore_failure_is_returned_as_a_blocking_error():
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter._global_dispatch_action = "force_pv_charge"
+
+    async def restore(*, roles):
+        return {
+            "restored": [],
+            "failures": [{"role": "fronius_discharge_limit"}],
+        }
+
+    adapter.async_restore_originals = restore
+    result = asyncio.run(
+        adapter._restore_fronius_or_error(
+            "Stale telemetry prevented Fronius control."
+        )
+    )
+
+    assert result is not None
+    assert result["status"] == "baseline_restore_failed"
+    assert result["restore"]["failures"]
+    assert adapter._global_dispatch_action == "force_pv_charge"
+
+
+def test_fronius_restore_error_helper_returns_none_after_successful_restore():
+    adapter = object.__new__(HEMSControlAdapter)
+    adapter._global_dispatch_action = "force_pv_charge"
+
+    async def restore(*, roles):
+        return {"restored": sorted(roles), "failures": []}
+
+    adapter.async_restore_originals = restore
+    result = asyncio.run(
+        adapter._restore_fronius_or_error("No failure expected.")
+    )
+
+    assert result is None
+    assert adapter._global_dispatch_action is None
