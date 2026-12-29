@@ -3165,7 +3165,11 @@ def test_sensor_readers_reject_future_timestamps_but_allow_small_clock_skew() ->
     ) == (None, -300)
     assert actuator_module._boolean_state(
         hass, "binary_sensor.future_connected", now
-    ) == (None, -300)
+    ) == (None, None)
+    assert actuator_module._state_age_seconds(future, now) is None
+    assert actuator_module._state_age_seconds(
+        now + timedelta(seconds=30), now
+    ) == 0.0
 
     small_skew = now + timedelta(seconds=30)
     state.last_reported = small_skew
