@@ -7,6 +7,7 @@ from custom_components.home_energy_manager import actuator as actuator_module
 from custom_components.home_energy_manager.actuator import (
     GOE_EV_PV_FORCE_STATE_ROLE,
     HEMSControlAdapter,
+    _goe_reserve_first_confirmed,
 )
 
 
@@ -190,3 +191,26 @@ def test_release_helper_preserves_successful_manual_override_status():
     assert result["status"] == "manual_override"
     assert result["current_force_state"] == "2"
 
+
+
+def test_reserve_first_requires_confirmed_native_force_state_hold():
+    assert _goe_reserve_first_confirmed(True, {"status": "held"}) is True
+
+
+def test_reserve_first_is_not_confirmed_for_manual_or_failed_controls():
+    for status in (
+        "manual_override",
+        "unavailable",
+        "baseline_unavailable",
+        "write_failed",
+        "not_required",
+        "restore_failed",
+    ):
+        assert _goe_reserve_first_confirmed(
+            True, {"status": status}
+        ) is False
+
+
+def test_reserve_first_is_not_confirmed_when_not_requested():
+    assert _goe_reserve_first_confirmed(False, {"status": "held"}) is False
+    assert _goe_reserve_first_confirmed(False, None) is False

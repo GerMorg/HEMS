@@ -103,6 +103,17 @@ BASELINE_RESTORE_PRIORITY = {
 }
 
 
+def _goe_reserve_first_confirmed(
+    requested: bool, allocation: dict[str, Any] | None
+) -> bool:
+    """Require a confirmed native GO-E Force State hold for reserve-first."""
+    return bool(
+        requested
+        and isinstance(allocation, dict)
+        and allocation.get("status") == "held"
+    )
+
+
 def _boolean_state(
     hass: HomeAssistant, entity_id: str | None, now: datetime
 ) -> tuple[bool | None, float | None]:
@@ -3641,23 +3652,19 @@ class HEMSControlAdapter:
                         "reason": "A go-e ECO setpoint could not be applied.",
                     }
 
-        if reserve_first and ev_pv_allocation.get("status") not in {
-            "held",
-            "manual_override",
-            "unavailable",
-            "baseline_unavailable",
-            "write_failed",
-        }:
-            return {
-                "status": "force_state_apply_failed",
-                "reason": (
-                    "The GO-E Force State returned an unexpected status; "
-                    "Reserva-first allocation was not confirmed."
-                ),
-                "ev_pv_allocation": ev_pv_allocation,
-                "source": trip.get("source"),
-                "trip_key": trip.get("trip_key"),
-            }
+        # A requested allocation is not an effective allocation. Only a
+        # freshly confirmed native Force State hold proves that the GO-E is
+        # prevented from consuming PV while the Reserva has priority. Manual
+        # overrides and unavailable/failed controls are respected, but must
+        # never be reported to the optimizer as a successful reserve-first hold.
+        reserve_first_confirmed = _goe_reserve_first_confirmed(
+            reserve_first, ev_pv_allocation
+        )
+        if reserve_first and not reserve_first_confirmed:
+            allocation_preview_control["ev_pv_reserve_first"] = False
+            allocation_preview = self._recommend_global_dispatch(
+                data, now, ev_control=allocation_preview_control
+            )
 
         # The go-e needs the live PV/grid/battery feed in both ECO and Next Trip.
         if connected:
@@ -3680,7 +3687,8 @@ class HEMSControlAdapter:
             "reason": schedule.get("reason") or trip.get("reason"),
             "optimizer_ev_charge_shortfall_wh": optimizer_ev_shortfall_wh,
             "optimizer_ev_energy_basis": optimizer_ev_energy_basis,
-            "ev_pv_reserve_first": reserve_first,
+            "ev_pv_reserve_first_requested": reserve_first,
+            "ev_pv_reserve_first": reserve_first_confirmed,
             "ev_pv_allocation_action": (
                 allocation_preview.get("ev_pv_allocation_action")
                 if isinstance(allocation_preview, dict)
