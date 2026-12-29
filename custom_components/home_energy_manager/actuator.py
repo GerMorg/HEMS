@@ -114,6 +114,24 @@ def _goe_reserve_first_confirmed(
     )
 
 
+def _goe_control_result_is_confirmed(result: dict[str, Any]) -> bool:
+    """Accept only a complete GO-E control result with no unmet priority request."""
+    confirmed_statuses = {
+        "eco",
+        "automatic_stop",
+        "default_charge",
+        "default_charge_target_reached",
+        "default_charge_waiting_for_energy",
+    }
+    if result.get("status") not in confirmed_statuses:
+        return False
+    if result.get("ev_pv_reserve_first_requested") and not result.get(
+        "ev_pv_reserve_first"
+    ):
+        return False
+    return True
+
+
 def _boolean_state(
     hass: HomeAssistant, entity_id: str | None, now: datetime
 ) -> tuple[bool | None, float | None]:
@@ -347,8 +365,13 @@ class HEMSControlAdapter:
                 )
             except (TypeError, ValueError, OverflowError):
                 ev_shortfall = None
+        ev_control_confirmed = not (
+            isinstance(ev_control, dict)
+            and ev_control.get("ev_control_confirmed") is False
+        )
         ev_priority = bool(
-            ev_control
+            ev_control_confirmed
+            and ev_control
             and ev_control.get("source") == "manual_trip"
             and ev_control.get("priority_override")
             and ev_shortfall is not None
@@ -420,6 +443,11 @@ class HEMSControlAdapter:
                 )
             ),
             previous_ev_pv_reserve_first=previous_ev_reserve_first,
+            ev_control_confirmed=(
+                bool(ev_control.get("ev_control_confirmed", True))
+                if isinstance(ev_control, dict)
+                else True
+            ),
         )
 
     async def _apply_goe_ev_pv_priority(
@@ -1324,9 +1352,9 @@ class HEMSControlAdapter:
             return None
         return round(sum(values) * 0.25 / 1000, 3)
 
-    async def _release_fronius_control(self) -> None:
-        """Return every HEMS-owned Fronius battery setpoint to its native baseline."""
-        await self.async_restore_originals(
+    async def _release_fronius_control(self) -> dict[str, Any]:
+        """Restore Fronius baselines and retain ownership until every write is verified."""
+        restore = await self.async_restore_originals(
             roles={
                 "fronius_charge_limit",
                 "fronius_charge_limit_switch",
@@ -1334,7 +1362,9 @@ class HEMSControlAdapter:
                 "fronius_discharge_limit_switch",
             }
         )
-        self._global_dispatch_action = None
+        if not restore.get("failures"):
+            self._global_dispatch_action = None
+        return restore
 
     def _fronius_global_entities_ready(
         self, now: datetime
@@ -3891,6 +3921,7 @@ class HEMSControlAdapter:
             "eco",
             "automatic_stop",
             "default_charge",
+            "default_charge_target_reached",
             "default_charge_waiting_for_energy",
         }:
             self._set_pv_data_status(
@@ -4151,14 +4182,68 @@ class HEMSControlAdapter:
                 exc_info=(type(err), err, err.__traceback__),
             )
             fronius_result = {"status": "error", "reason": str(err)[:250]}
-        if ev_result.get("status") in {
+        ev_control_confirmed = _goe_control_result_is_confirmed(ev_result)
+        ev_result = {
+            **ev_result,
+            "ev_control_confirmed": ev_control_confirmed,
+        }
+        if not ev_control_confirmed:
+            if ev_result.get("status") in {
+                "eco",
+                "automatic_stop",
+                "default_charge",
+                "default_charge_target_reached",
+                "default_charge_waiting_for_energy",
+            }:
+                # The schedule itself succeeded, but the requested EV/Reserva
+                # hand-off did not. Release only a HEMS-owned Force State; manual
+                # Force On/Off remains untouched.
+                recovery = await self._release_goe_reserve_hold()
+            else:
+                # A partially-applied or failed GO-E transition is rolled back
+                # as one unit, including mode, current, phase, timer and Force State.
+                recovery = await self.async_restore_originals(
+                    roles={
+                        "goe_energy_target",
+                        GOE_CHARGE_ENERGY_LIMIT_ROLE,
+                        "goe_stop_time",
+                        "goe_current_limit",
+                        "goe_phase_mode",
+                        "goe_pv_surplus",
+                        "goe_allow_pause",
+                        "goe_logic_mode",
+                        GOE_EV_PV_FORCE_STATE_ROLE,
+                    }
+                )
+            ev_result["control_recovery"] = recovery
+        if ev_control_confirmed and ev_result.get("status") in {
             "eco",
             "automatic_stop",
             "default_charge",
+            "default_charge_target_reached",
             "default_charge_waiting_for_energy",
         }:
             self._goe_applied_mode = ev_result["status"]
             self._goe_baseline_restore_pending = False
+        if self._baseline_recovery_blocked:
+            reason = (
+                "A GO-E or Fronius setpoint could not be safely restored after a "
+                "partial control transition. New device writes are blocked until "
+                "all saved baselines have been recovered."
+            )
+            fronius_result = {
+                "status": "baseline_recovery_blocked",
+                "reason": reason,
+            }
+            self._last_ev_action = ev_result
+            self._last_fronius_action = fronius_result
+            return {
+                "status": "baseline_recovery_blocked",
+                "reason": reason,
+                "ev": ev_result,
+                "fronius": fronius_result,
+                "goe_pv_telemetry": dict(self._pv_data_diagnostics),
+            }
         previous_mode = previous_ev_action.get("status") or "unconfirmed"
         next_mode = ev_result.get("status") or "unknown"
         if next_mode != previous_mode:
