@@ -344,3 +344,45 @@ def test_mobility_learner_uses_connection_transition_time_after_delayed_observat
     assert plan["reconnect_transition_count"] == 1
     assert plan["completed_trip_support"] == 1
     assert plan["pending_return_odometer_count"] == 0
+
+
+def test_mobility_does_not_assign_odometer_after_next_departure_to_prior_trip() -> None:
+    first_departure = datetime(2026, 12, 19, 7, 0, tzinfo=UTC)
+    reconnect = first_departure + timedelta(hours=8)
+    next_departure = first_departure + timedelta(days=1)
+    report_after_next_departure = next_departure + timedelta(minutes=10)
+    samples = [
+        {
+            "timestamp": (first_departure - timedelta(minutes=5)).isoformat(),
+            "ev_connected": True,
+            "ev_odometer_km": 10_000,
+            "ev_odometer_updated_at": (first_departure - timedelta(minutes=5)).isoformat(),
+        },
+        {
+            "timestamp": first_departure.isoformat(),
+            "ev_connected": False,
+            "ev_odometer_km": 10_000,
+            "ev_odometer_updated_at": (first_departure - timedelta(minutes=5)).isoformat(),
+        },
+        {
+            "timestamp": reconnect.isoformat(),
+            "ev_connected": True,
+            "ev_odometer_km": 10_000,
+            "ev_odometer_updated_at": (first_departure - timedelta(minutes=5)).isoformat(),
+        },
+        {
+            "timestamp": (report_after_next_departure + timedelta(minutes=2)).isoformat(),
+            "ev_connected": False,
+            "ev_connected_updated_at": next_departure.isoformat(),
+            "ev_odometer_km": 10_020,
+            "ev_odometer_updated_at": report_after_next_departure.isoformat(),
+        },
+    ]
+
+    plan = infer_next_trip_plan(
+        samples,
+        now=report_after_next_departure + timedelta(hours=1),
+        timezone_name="UTC",
+    )
+    assert plan["departure_transition_count"] == 2
+    assert plan["completed_trip_support"] == 0
