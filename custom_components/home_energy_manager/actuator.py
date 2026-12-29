@@ -4220,18 +4220,6 @@ class HEMSControlAdapter:
                 exc_info=(type(err), err, err.__traceback__),
             )
             ev_result = {"status": "error", "reason": str(err)[:250]}
-        try:
-            # Fronius receives the confirmed EV decision so a manual trip can
-            # release battery support in the same control cycle.
-            fronius_result = await self._apply_fronius(
-                data, now, ev_control=ev_result
-            )
-        except Exception as err:
-            _LOGGER.error(
-                "HEMS Fronius controller failed",
-                exc_info=(type(err), err, err.__traceback__),
-            )
-            fronius_result = {"status": "error", "reason": str(err)[:250]}
         ev_control_confirmed = _goe_control_result_is_confirmed(ev_result)
         ev_result = {
             **ev_result,
@@ -4277,9 +4265,9 @@ class HEMSControlAdapter:
             self._goe_baseline_restore_pending = False
         if self._baseline_recovery_blocked:
             reason = (
-                "A GO-E or Fronius setpoint could not be safely restored after a "
-                "partial control transition. New device writes are blocked until "
-                "all saved baselines have been recovered."
+                "A GO-E setpoint could not be safely restored after a partial "
+                "control transition. New device writes are blocked until all "
+                "saved baselines have been recovered."
             )
             fronius_result = {
                 "status": "baseline_recovery_blocked",
@@ -4294,6 +4282,67 @@ class HEMSControlAdapter:
                 "fronius": fronius_result,
                 "goe_pv_telemetry": dict(self._pv_data_diagnostics),
             }
+
+        try:
+            # Fronius receives the confirmed or explicitly unconfirmed EV state
+            # from this same control cycle; it never infers EV success itself.
+            fronius_result = await self._apply_fronius(
+                data, now, ev_control=ev_result
+            )
+        except Exception as err:
+            _LOGGER.error(
+                "HEMS Fronius controller failed",
+                exc_info=(type(err), err, err.__traceback__),
+            )
+            fronius_result = {"status": "error", "reason": str(err)[:250]}
+        if self._baseline_recovery_blocked:
+            fronius_result = {
+                "status": "baseline_recovery_blocked",
+                "reason": (
+                    "Fronius setpoints could not be fully restored. Device writes "
+                    "remain blocked while the persisted baselines are retried."
+                ),
+                "detail": fronius_result,
+            }
+        if not ev_control_confirmed:
+            if ev_result.get("status") in {
+                "eco",
+                "automatic_stop",
+                "default_charge",
+                "default_charge_target_reached",
+                "default_charge_waiting_for_energy",
+            }:
+                # The schedule itself succeeded, but the requested EV/Reserva
+                # hand-off did not. Release only a HEMS-owned Force State; manual
+                # Force On/Off remains untouched.
+                recovery = await self._release_goe_reserve_hold()
+            else:
+                # A partially-applied or failed GO-E transition is rolled back
+                # as one unit, including mode, current, phase, timer and Force State.
+                recovery = await self.async_restore_originals(
+                    roles={
+                        "goe_energy_target",
+                        GOE_CHARGE_ENERGY_LIMIT_ROLE,
+                        "goe_stop_time",
+                        "goe_current_limit",
+                        "goe_phase_mode",
+                        "goe_pv_surplus",
+                        "goe_allow_pause",
+                        "goe_logic_mode",
+                        GOE_EV_PV_FORCE_STATE_ROLE,
+                    }
+                )
+            ev_result["control_recovery"] = recovery
+        if ev_control_confirmed and ev_result.get("status") in {
+            "eco",
+            "automatic_stop",
+            "default_charge",
+            "default_charge_target_reached",
+            "default_charge_waiting_for_energy",
+        }:
+            self._goe_applied_mode = ev_result["status"]
+            self._goe_baseline_restore_pending = False
+
         previous_mode = previous_ev_action.get("status") or "unconfirmed"
         next_mode = ev_result.get("status") or "unknown"
         if next_mode != previous_mode:
@@ -4312,7 +4361,11 @@ class HEMSControlAdapter:
         self._last_ev_action = ev_result
         self._last_fronius_action = fronius_result
         return {
-            "status": "active",
+            "status": (
+                "baseline_recovery_blocked"
+                if self._baseline_recovery_blocked
+                else "active"
+            ),
             "ev": ev_result,
             "fronius": fronius_result,
             "goe_pv_telemetry": dict(self._pv_data_diagnostics),
