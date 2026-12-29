@@ -1437,6 +1437,17 @@ class HEMSControlAdapter:
             self._global_dispatch_action = None
         return restore
 
+    async def _restore_fronius_or_error(self, reason: str) -> dict[str, Any] | None:
+        """Return a visible failure when native Fronius baselines cannot be restored."""
+        restore = await self._release_fronius_control()
+        if not restore.get("failures"):
+            return None
+        return {
+            "status": "baseline_restore_failed",
+            "reason": reason,
+            "restore": restore,
+        }
+
     def _fronius_global_entities_ready(
         self, now: datetime
     ) -> tuple[bool, str | None, float | None]:
@@ -2040,7 +2051,11 @@ class HEMSControlAdapter:
     ) -> dict:
         """Apply battery policy, releasing the cap for a priority manual departure."""
         if not self._fronius_watchdog_ready():
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "Fronius is not ready and its previous battery setpoints could not be restored."
+            )
+            if restore_error:
+                return restore_error
             return {
                 "status": "not_ready",
                 "reason": (
@@ -2052,7 +2067,11 @@ class HEMSControlAdapter:
         sensor_ages = data.get("sensor_age_seconds", {})
         battery_soc_age = sensor_ages.get("battery_soc")
         if battery_soc_age is None or battery_soc_age > 900:
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "Battery SoC is stale and previous Fronius battery setpoints could not be restored."
+            )
+            if restore_error:
+                return restore_error
             return {
                 "status": "stale_battery_soc",
                 "reason": "Battery SoC must be fresh within 15 minutes.",
@@ -2156,7 +2175,11 @@ class HEMSControlAdapter:
             number_ok = await self._write_entity(number_id, 100)
             switch_ok = await self._write_entity(switch_id, True)
             if not number_ok or not switch_ok:
-                await self._release_fronius_control()
+                restore_error = await self._restore_fronius_or_error(
+                    "Fronius rejected the manual-trip release and its previous limits could not be restored."
+                )
+                if restore_error:
+                    return restore_error
                 return {
                     "status": "write_failed",
                     "reason": "Fronius could not release battery discharge for the priority trip.",
@@ -2183,20 +2206,32 @@ class HEMSControlAdapter:
             return global_dispatch
 
         if data.get("quarter_import_status") != "ready":
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "Grid projection is unavailable and previous Fronius battery setpoints could not be restored."
+            )
+            if restore_error:
+                return restore_error
             return {
                 "status": "grid_data_unavailable",
                 "reason": "A complete, fresh quarter-hour net-grid projection is required.",
             }
         if data.get("pv_forecast_age_seconds") is None or data["pv_forecast_age_seconds"] > 21_600:
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "The PV forecast is stale and previous Fronius battery setpoints could not be restored."
+            )
+            if restore_error:
+                return restore_error
             return {
                 "status": "stale_pv_forecast",
                 "reason": "The PV forecast must be no older than six hours.",
             }
         load_age = data.get("load_forecast_sample_age_seconds")
         if load_age is None or load_age > 3600:
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "The household-load sample is stale and previous Fronius setpoints could not be restored."
+            )
+            if restore_error:
+                return restore_error
             return {
                 "status": "stale_load_forecast",
                 "reason": "A valid household-load sample no older than one hour is required.",
@@ -2231,12 +2266,20 @@ class HEMSControlAdapter:
             ),
         )
         if plan.get("limit_pct") is None:
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "The Fronius plan is unavailable and previous battery limits could not be restored."
+            )
+            if restore_error:
+                return {**restore_error, "decision": plan}
             return plan
         if float(plan["limit_pct"]) >= 100.0:
             # Normal operation needs no active Fronius cap. Do not enable a
             # redundant 100% limiter or claim ownership without a real adjustment.
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "Native Fronius control should resume, but previous battery limits could not be restored."
+            )
+            if restore_error:
+                return {**restore_error, "decision": plan}
             return plan
 
         number_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
@@ -2255,12 +2298,22 @@ class HEMSControlAdapter:
         number_ok = await self._write_entity(number_id, plan["limit_pct"])
         switch_ok = await self._write_entity(switch_id, True)
         if not number_ok or not switch_ok:
-            await self.async_restore_originals(
+            restore = await self.async_restore_originals(
                 roles={"fronius_discharge_limit", "fronius_discharge_limit_switch"}
             )
+            if restore.get("failures"):
+                return {
+                    "status": "baseline_restore_failed",
+                    "reason": (
+                        "The Fronius control write failed and its original values "
+                        "could not be completely restored."
+                    ),
+                    "restore": restore,
+                }
             return {
                 "status": "write_failed",
                 "reason": "The Fronius control entities did not accept the requested value.",
+                "restore": restore,
             }
         return plan
 
