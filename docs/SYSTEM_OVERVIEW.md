@@ -1,10 +1,23 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.6  
+**Version:** 0.9.7  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
 
+
+
+## 0.9.7 – Sichere Freigabe der GO-E-Reserva-Sperre
+
+Die PV-Aufteilungsentscheidung wird jetzt vor den weiteren GO-E-Baseline- und
+Ladesollwert-Schreibvorgängen angewendet. So kann ein späterer Konfigurations-
+oder Schreibfehler eine bereits aktive Reserva-Vorrangregel nicht unbemerkt in
+einem inkonsistenten Zustand zurücklassen. Bei fehlender GO-E-Zuordnung,
+fehlendem Dienst, ungültigem/veraltetem Verbindungssignal oder ungültiger
+Phasenmodus-Zuordnung versucht HEMS, eine zuvor selbst gesetzte FRC-Sperre
+freizugeben. Kann der ursprüngliche Neutralzustand nicht bestätigt werden,
+bleibt der Wiederherstellungsstatus erhalten und der Fehler wird explizit
+gemeldet. Manuelle Force-State-Änderungen werden weiterhin respektiert.
 
 ## 0.9.6 – Prognosebasierter Vorrang für die Reserva
 
