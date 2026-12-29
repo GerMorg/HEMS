@@ -214,3 +214,23 @@ def test_reserve_first_is_not_confirmed_for_manual_or_failed_controls():
 def test_reserve_first_is_not_confirmed_when_not_requested():
     assert _goe_reserve_first_confirmed(False, {"status": "held"}) is False
     assert _goe_reserve_first_confirmed(False, None) is False
+
+
+def test_goe_control_result_requires_confirmed_reserve_first_request():
+    from custom_components.home_energy_manager.actuator import (
+        _goe_control_result_is_confirmed,
+    )
+
+    assert _goe_control_result_is_confirmed({
+        "status": "eco",
+        "ev_pv_reserve_first_requested": True,
+        "ev_pv_reserve_first": True,
+    })
+    assert not _goe_control_result_is_confirmed({
+        "status": "eco",
+        "ev_pv_reserve_first_requested": True,
+        "ev_pv_reserve_first": False,
+    })
+    assert not _goe_control_result_is_confirmed({
+        "status": "write_failed",
+    })
