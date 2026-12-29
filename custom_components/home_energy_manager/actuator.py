@@ -1570,7 +1570,16 @@ class HEMSControlAdapter:
             DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],
         ):
             if self._global_dispatch_action is not None:
-                await self._release_fronius_control()
+                restore = await self._release_fronius_control()
+                if restore.get("failures"):
+                    return {
+                        "status": "baseline_restore_failed",
+                        "reason": (
+                            "The optimizer was disabled, but previous Fronius "
+                            "setpoints could not be restored."
+                        ),
+                        "restore": restore,
+                    }
             return None
 
         ages = data.get("sensor_age_seconds", {})
@@ -1681,7 +1690,6 @@ class HEMSControlAdapter:
                         "fronius_discharge_limit_switch",
                     }
                 )
-                self._global_dispatch_action = None
                 if restore.get("failures"):
                     return {
                         **decision,
@@ -1692,6 +1700,7 @@ class HEMSControlAdapter:
                         ),
                         "restore": restore,
                     }
+                self._global_dispatch_action = None
             return None
 
         # A forced charge must never become an unnoticed grid charge. The
@@ -1751,7 +1760,6 @@ class HEMSControlAdapter:
                         "fronius_discharge_limit_switch",
                     }
                 )
-                self._global_dispatch_action = None
                 if restore.get("failures"):
                     return {
                         **decision,
@@ -1762,6 +1770,7 @@ class HEMSControlAdapter:
                         ),
                         "restore": restore,
                     }
+                self._global_dispatch_action = None
             return {
                 **decision,
                 "status": "not_ready",
@@ -1815,7 +1824,6 @@ class HEMSControlAdapter:
                         "fronius_discharge_limit_switch",
                     }
                 )
-                self._global_dispatch_action = None
                 if restore.get("failures"):
                     return {
                         **decision,
@@ -1823,6 +1831,7 @@ class HEMSControlAdapter:
                         "reason": "A previous forced Fronius action could not be restored.",
                         "restore": restore,
                     }
+                self._global_dispatch_action = None
             return {
                 **decision,
                 "status": "not_ready",
@@ -1925,10 +1934,13 @@ class HEMSControlAdapter:
             switches=(charge_switch, discharge_switch),
         ):
             restore = await self.async_restore_originals(roles=roles)
-            self._global_dispatch_action = None
+            if not restore.get("failures"):
+                self._global_dispatch_action = None
             return {
                 **decision,
-                "status": "write_failed",
+                "status": (
+                    "baseline_restore_failed" if restore.get("failures") else "write_failed"
+                ),
                 "reason": (
                     "Fronius rejected or did not confirm a global battery-dispatch "
                     "setpoint."
