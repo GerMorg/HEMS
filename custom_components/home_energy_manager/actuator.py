@@ -2177,8 +2177,8 @@ class HEMSControlAdapter:
             switch_ok = await self._write_entity(switch_id, True)
             if not number_ok or not switch_ok:
                 restore_error = await self._restore_fronius_or_error(
-                    ("Fronius rejected the manual-trip release "
-                     "and its previous limits could not be restored.")
+                    "Fronius rejected the manual-trip release "
+                "and its previous limits could not be restored."
                 )
                 if restore_error:
                     return restore_error
@@ -2209,8 +2209,8 @@ class HEMSControlAdapter:
 
         if data.get("quarter_import_status") != "ready":
             restore_error = await self._restore_fronius_or_error(
-                ("Grid projection is unavailable and previous "
-                     "Fronius battery setpoints could not be restored.")
+                "Grid projection is unavailable and previous "
+                "Fronius battery setpoints could not be restored."
             )
             if restore_error:
                 return restore_error
@@ -2220,8 +2220,8 @@ class HEMSControlAdapter:
             }
         if data.get("pv_forecast_age_seconds") is None or data["pv_forecast_age_seconds"] > 21_600:
             restore_error = await self._restore_fronius_or_error(
-                ("The PV forecast is stale and previous "
-                     "Fronius battery setpoints could not be restored.")
+                "The PV forecast is stale and previous "
+                "Fronius battery setpoints could not be restored."
             )
             if restore_error:
                 return restore_error
@@ -2232,8 +2232,8 @@ class HEMSControlAdapter:
         load_age = data.get("load_forecast_sample_age_seconds")
         if load_age is None or load_age > 3600:
             restore_error = await self._restore_fronius_or_error(
-                ("The household-load sample is stale and "
-                     "previous Fronius setpoints could not be restored.")
+                "The household-load sample is stale and "
+                "previous Fronius setpoints could not be restored."
             )
             if restore_error:
                 return restore_error
@@ -2281,8 +2281,8 @@ class HEMSControlAdapter:
             # Normal operation needs no active Fronius cap. Do not enable a
             # redundant 100% limiter or claim ownership without a real adjustment.
             restore_error = await self._restore_fronius_or_error(
-                ("Native Fronius control should resume, but "
-                     "previous battery limits could not be restored.")
+                "Native Fronius control should resume, but "
+                "previous battery limits could not be restored."
             )
             if restore_error:
                 return {**restore_error, "decision": plan}
