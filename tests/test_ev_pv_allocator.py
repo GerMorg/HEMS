@@ -1,6 +1,7 @@
 """Tests for guarded GO-E force-state ownership in reserve-first PV allocation."""
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from custom_components.home_energy_manager import actuator as actuator_module
@@ -33,9 +34,13 @@ class _States:
 
 
 def _adapter(monkeypatch, *, force_state="0", baseline=False):
+    now = datetime.now(UTC)
     state = SimpleNamespace(
         state=force_state,
         attributes={"options": ["0", "1", "2"]},
+        last_reported=now,
+        last_updated=now,
+        last_changed=now,
     )
     states = _States(state)
     hass = SimpleNamespace(states=states)
@@ -298,3 +303,67 @@ def test_goe_session_energy_rejects_future_timestamp() -> None:
     assert age is None
     assert error is not None
     assert "future timestamp" in error
+
+
+def test_stale_force_state_does_not_confirm_existing_reserve_hold(monkeypatch):
+    adapter, history, states = _adapter(
+        monkeypatch, force_state="1", baseline=True
+    )
+    stale = datetime.now(UTC) - timedelta(minutes=6)
+    state = states.get("select.test_frc")
+    state.last_reported = stale
+    state.last_updated = stale
+    state.last_changed = stale
+
+    result = asyncio.run(
+        adapter._apply_goe_ev_pv_priority(
+            reserve_first=True,
+            schedule_mode="eco",
+        )
+    )
+
+    assert result["status"] == "baseline_recovery_blocked"
+    assert result["managed"] is True
+    assert history.control_baselines[GOE_EV_PV_FORCE_STATE_ROLE]["value"] == "0"
+
+
+def test_stale_force_state_does_not_drop_saved_baseline_on_release(monkeypatch):
+    adapter, history, states = _adapter(
+        monkeypatch, force_state="2", baseline=True
+    )
+    stale = datetime.now(UTC) - timedelta(minutes=6)
+    state = states.get("select.test_frc")
+    state.last_reported = stale
+    state.last_updated = stale
+    state.last_changed = stale
+
+    result = asyncio.run(
+        adapter._apply_goe_ev_pv_priority(
+            reserve_first=False,
+            schedule_mode="automatic_stop",
+        )
+    )
+
+    assert result["status"] == "release_waiting_for_entity"
+    assert result["managed"] is True
+    assert GOE_EV_PV_FORCE_STATE_ROLE in history.control_baselines
+
+
+def test_stale_force_state_without_saved_hold_is_not_taken_over(monkeypatch):
+    adapter, history, states = _adapter(monkeypatch, force_state="0")
+    stale = datetime.now(UTC) - timedelta(minutes=6)
+    state = states.get("select.test_frc")
+    state.last_reported = stale
+    state.last_updated = stale
+    state.last_changed = stale
+
+    result = asyncio.run(
+        adapter._apply_goe_ev_pv_priority(
+            reserve_first=True,
+            schedule_mode="eco",
+        )
+    )
+
+    assert result["status"] == "unavailable"
+    assert result["managed"] is False
+    assert GOE_EV_PV_FORCE_STATE_ROLE not in history.control_baselines
