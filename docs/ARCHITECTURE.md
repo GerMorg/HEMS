@@ -1,5 +1,9 @@
 # HEMS architecture
 
+## v0.9.10 GO-E Force State freshness
+
+A persisted GO-E Force State baseline is only considered held, released or manually overridden after a fresh native state readback. A stale or unavailable state keeps the baseline durable and blocks further GO-E schedule writes until the current state can be verified. This prevents a delayed HA state from falsely confirming the Reserva-first hand-off or discarding a still-needed recovery value.
+
 ## Runtime boundaries
 
 ### Unified model runtime (v0.8.0)
