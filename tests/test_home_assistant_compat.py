@@ -3213,3 +3213,37 @@ def test_fronius_write_requires_modbus_refresh_readback(monkeypatch) -> None:
 
     assert asyncio.run(exercise(reports_requested_value=True))
     assert not asyncio.run(exercise(reports_requested_value=False))
+
+
+def test_capture_baseline_rejects_stale_device_state() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        stale = now - timedelta(minutes=6)
+        state = SimpleNamespace(
+            state="0",
+            attributes={"options": ["0", "1"]},
+            last_reported=stale,
+            last_updated=stale,
+            last_changed=stale,
+        )
+        captured = []
+        history = SimpleNamespace(
+            control_baselines={},
+            capture_control_baseline=lambda *args, **kwargs: captured.append(args),
+            async_save=AsyncMock(),
+        )
+        adapter = object.__new__(HEMSControlAdapter)
+        adapter._baseline_lock = asyncio.Lock()
+        adapter.hass = SimpleNamespace(
+            states=SimpleNamespace(get=lambda entity_id: state)
+        )
+        adapter.history = history
+        adapter._goe_energy_limit_entity_id = None
+
+        assert not await adapter._capture_baseline(
+            "goe_phase_mode", "select.test_phase"
+        )
+        assert captured == []
+        history.async_save.assert_not_awaited()
+
+    asyncio.run(exercise())
