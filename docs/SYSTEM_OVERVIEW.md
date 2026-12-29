@@ -18,10 +18,15 @@ führen zu einem ungültigen Messwert statt zu einem scheinbaren Alter von
 GO-E-Sitzungsenergie, Fronius WChaMax und den Fronius-Netzladungs-Interlock.
 Eine kleine Abweichung bis 60 Sekunden wird als Uhrtoleranz akzeptiert.
 
-Die Mobilitätslernlogik schließt eine bereits zurückgekehrte Fahrt noch ab,
-wenn der neue Kilometerstand erst mit dem nächsten Absteckereignis sichtbar
-wird. Der noch offene Rückweg wird vor dem Anlegen des nächsten Trips
-ausgewertet und nicht mehr überschrieben.
+Die Mobilitätslernlogik speichert den tatsächlichen `last_changed`-Zeitpunkt
+des GO-E-Verbindungsstatus getrennt vom Zeitpunkt, zu dem HEMS den Zustand
+beobachtet. Dadurch werden Abfahrts- und Rückkehrzeiten auch nach verzögerter
+Abfrage oder einem HA-Neustart nicht künstlich verschoben.
+
+Eine bereits zurückgekehrte Fahrt wird zudem noch abgeschlossen, wenn der
+neue Kilometerstand erst mit dem nächsten Absteckereignis sichtbar wird. Der
+offene Rückweg wird vor dem Anlegen des nächsten Trips ausgewertet und nicht
+mehr überschrieben.
 
 
 ## 0.9.8 – Koordinierte GO-E-/Fronius-Fehlerbehandlung
