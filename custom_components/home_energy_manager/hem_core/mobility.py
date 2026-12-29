@@ -148,6 +148,22 @@ def infer_next_trip_plan(
                     new_odometer = True
 
         if previous_connected is True and not connected:
+            # A return odometer can arrive late. If the car has already
+            # reconnected and the newer report is first observed at the next
+            # unplug boundary, close that pending previous trip before
+            # replacing open_trip with the new departure.
+            if (
+                open_trip is not None
+                and open_trip.get("reconnect_at") is not None
+                and new_odometer
+                and open_trip.get("start_odometer_at") is not None
+                and latest_odometer_at is not None
+                and latest_odometer_at > open_trip["start_odometer_at"]
+            ):
+                open_trip["end_odometer_km"] = latest_odometer
+                open_trip["end_odometer_at"] = latest_odometer_at
+                finish_trip()
+
             # A stale odometer remains a useful total mileage value while the
             # car is parked. Bound it to the retained history, not to the VW
             # cloud's short live-control freshness window.
