@@ -3128,3 +3128,51 @@ def test_fronius_managed_action_transition_keeps_native_baselines_captured() -> 
         assert len(writes) == 12
 
     asyncio.run(exercise())
+
+
+def test_sensor_readers_reject_future_timestamps_but_allow_small_clock_skew() -> None:
+    now = datetime.now(UTC)
+    future = now + timedelta(minutes=5)
+    state = SimpleNamespace(
+        state="1250",
+        attributes={"unit_of_measurement": "W"},
+        last_reported=future,
+        last_updated=future,
+        last_changed=future,
+    )
+    binary_state = SimpleNamespace(
+        state="on",
+        attributes={},
+        last_reported=future,
+        last_updated=future,
+        last_changed=future,
+    )
+    states = {
+        "sensor.future_power": state,
+        "binary_sensor.future_connected": binary_state,
+    }
+    hass = SimpleNamespace(states=SimpleNamespace(get=states.get))
+
+    value, unit, age, status, _ = _read_numeric_state(
+        hass, "sensor.future_power", now, max_age_seconds=120
+    )
+    assert value == 1250
+    assert unit == "W"
+    assert age == -300
+    assert status == "future_timestamp"
+    assert _read_binary_state(
+        hass, "binary_sensor.future_connected", now, max_age_seconds=None
+    ) == (None, -300)
+    assert actuator_module._boolean_state(
+        hass, "binary_sensor.future_connected", now
+    ) == (None, -300)
+
+    small_skew = now + timedelta(seconds=30)
+    state.last_reported = small_skew
+    binary_state.last_reported = small_skew
+    assert _read_numeric_state(
+        hass, "sensor.future_power", now, max_age_seconds=120
+    )[2:4] == (0.0, "ok")
+    assert _read_binary_state(
+        hass, "binary_sensor.future_connected", now, max_age_seconds=None
+    ) == (True, 0.0)
