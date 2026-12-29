@@ -146,6 +146,18 @@ def _goe_force_state_failure_requires_abort(
     } or (status == "write_failed" and bool(allocation.get("managed")))
 
 
+def _state_age_seconds(stamp: datetime | None, now: datetime) -> float | None:
+    """Return a safe age; reject timestamps more than one minute in the future."""
+    if stamp is None:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
+    age = (now - stamp).total_seconds()
+    if age < -60:
+        return None
+    return max(0.0, age)
+
+
 def _boolean_state(
     hass: HomeAssistant, entity_id: str | None, now: datetime
 ) -> tuple[bool | None, float | None]:
@@ -156,12 +168,9 @@ def _boolean_state(
     if state is None or state.state not in {"on", "off"}:
         return None, None
     stamp = getattr(state, "last_reported", None) or state.last_updated or state.last_changed
-    if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=UTC)
-    age = (now - stamp).total_seconds()
-    if age < -60:
-        return None, age
-    age = max(0.0, age)
+    age = _state_age_seconds(stamp, now)
+    if age is None:
+        return None, None
     if age > EV_CONNECTION_MAX_AGE_SECONDS:
         return None, age
     return state.state == "on", age
@@ -692,17 +701,14 @@ class HEMSControlAdapter:
             or state.last_updated
             or state.last_changed
         )
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
-        age = (now - stamp).total_seconds()
-        if age < -60:
+        age = _state_age_seconds(stamp, now)
+        if age is None:
             return (
                 None,
-                age,
-                "The go-e session energy counter has a future timestamp; "
+                None,
+                "The go-e session energy counter has a missing or future timestamp; "
                 "the session ledger cannot be used for charging authorization.",
             )
-        age = max(0.0, age)
         if age > GOE_SESSION_ENERGY_MAX_AGE_SECONDS:
             return (
                 None,
@@ -1467,12 +1473,11 @@ class HEMSControlAdapter:
             or state.last_updated
             or state.last_changed
         )
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
-        age = max(0.0, (now - stamp).total_seconds())
-        if age > 900:
+        age = _state_age_seconds(stamp, now)
+        if age is None or age > 900:
             return False, (
-                "Fronius Battery power limit reference is stale; forced dispatch is blocked."
+                "Fronius Battery power limit reference has a missing, future or stale "
+                "timestamp; forced dispatch is blocked."
             ), None
         try:
             reference_w = float(state.state)
@@ -1741,9 +1746,7 @@ class HEMSControlAdapter:
                     or grid_state.last_updated
                     or grid_state.last_changed
                 )
-                if stamp.tzinfo is None:
-                    stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
-                grid_state_age = max(0.0, (now - stamp).total_seconds())
+                grid_state_age = _state_age_seconds(stamp, now)
             if (
                 grid_state is None
                 or grid_state.state != "off"
