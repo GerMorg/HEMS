@@ -3180,3 +3180,36 @@ def test_sensor_readers_reject_future_timestamps_but_allow_small_clock_skew() ->
     assert _read_binary_state(
         hass, "binary_sensor.future_connected", now, max_age_seconds=None
     ) == (True, 0.0)
+
+
+def test_fronius_write_requires_modbus_refresh_readback(monkeypatch) -> None:
+    async def exercise(*, reports_requested_value: bool) -> bool:
+        state = SimpleNamespace(state="10")
+        class FakeRegistry:
+            def async_get(self, entity_id):
+                return SimpleNamespace(platform="fronius")
+
+        async def service_call(*args, **kwargs):
+            if reports_requested_value:
+                state.state = "20"
+
+        hass = SimpleNamespace(
+            states=SimpleNamespace(get=lambda entity_id: state),
+            services=SimpleNamespace(async_call=AsyncMock(side_effect=service_call)),
+        )
+        monkeypatch.setattr(actuator_module.er, "async_get", lambda _hass: FakeRegistry())
+        adapter = HEMSControlAdapter(
+            hass,
+            SimpleNamespace(options={}, history=SimpleNamespace()),
+        )
+        return await adapter._call_entity_service(
+            "number.fronius_battery_limit",
+            "number",
+            20,
+            "number",
+            "set_value",
+            {"entity_id": "number.fronius_battery_limit", "value": 20},
+        )
+
+    assert asyncio.run(exercise(reports_requested_value=True))
+    assert not asyncio.run(exercise(reports_requested_value=False))
