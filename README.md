@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.9.9 alpha / coordinated GO-E–Fronius fail-safe recovery (hardware validation pending)**
+> **Current status — v0.9.10 alpha / coordinated GO-E–Fronius fail-safe recovery (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -171,16 +171,20 @@ available. Charging power and round-trip efficiency are included; the derived
 target is capped at 95%. Insufficient or misaligned storage forecasts retain the
 configured target rather than inventing a larger requirement.
 
-The two-hour PV allocation compares the energy that the battery can actually
-store (limited by Fronius charge power and efficiency) with the remaining
-battery-target gap. If that forecast cannot cover the gap plus a safety margin,
-HEMS selects the GO-E APIv2 native **Force State = Off** while ECO remains the
-selected charging mode. HEMS takes ownership only from a confirmed **Neutral**
-state on the same physical charger, persists the original value and restores it
-when a trip needs energy, the battery target is satisfied, a sufficiently strong
-surplus is forecast, the car disconnects or Active control is released. Existing
-manual Force Off/On states and later user changes are not overwritten. The
-time-limited five-minute stop service is not used.
+The two-hour conservative PV forecast informs the Reserva charging plan,
+while the forecast-derived battery target sets the amount to recover. When the
+trip and ID.4 baseline shortfall are both zero and measured Reserva SoC is below
+target minus one percentage point, HEMS selects the GO-E APIv2 native
+**Force State = Off** while ECO remains the selected charging mode. It keeps
+the wallbox paused until measured Reserva SoC rises above target plus one
+percentage point; a forecast of strong future surplus alone never releases
+the pause. This separates forecast planning from proof that the battery has
+actually received the energy. HEMS takes ownership only from a confirmed
+**Neutral** state on the same physical charger, persists the original value
+and restores it when a trip needs energy, the measured target is recovered,
+the car disconnects or Active control is released. Existing manual Force
+Off/On states and later user changes are not overwritten. The time-limited
+five-minute stop service is not used.
 
 A real journey shortfall remains ahead of battery-first allocation; the GO-E is
 not held off for a planned journey that still needs energy. Unknown or stale

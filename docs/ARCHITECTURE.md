@@ -1,5 +1,9 @@
 # HEMS architecture
 
+## v0.9.10 GO-E Force State freshness
+
+A persisted GO-E Force State baseline is only considered held, released or manually overridden after a fresh native state readback. A stale or unavailable state keeps the baseline durable and blocks further GO-E schedule writes until the current state can be verified. This prevents a delayed HA state from falsely confirming the Reserva-first hand-off or discarding a still-needed recovery value.
+
 ## Runtime boundaries
 
 ### Unified model runtime (v0.8.0)
@@ -155,23 +159,26 @@ configured Fronius charge-power limits and one-way storage efficiency. The
 target is capped at 95%. Missing, low-confidence, stale or misaligned profile
 coverage leaves the configured target unchanged.
 
-When the EV planner has a known zero shortfall, or a fresh planning-only ID.4
-snapshot confirms that the independent baseline is already met and no trip
-top-up is due, the allocator checks whether the two-hour conservative surplus
-can cover the remaining *storable* battery energy. The storable amount is
-limited by Fronius maximum charge power and round-trip efficiency. Entry and
-release margins (0.75 / 1.25 kWh) provide separate thresholds against cloud
-flicker. The margin is measured after accounting for the battery target gap.
+When the EV planner has a known zero shortfall, or a fresh planning-only
+ID.4 snapshot confirms that the independent baseline is already met and no
+trip top-up is due, Reserva-first is entered when measured battery SoC is below
+the forecast-derived target minus one percentage point. The two-hour
+conservative PV forecast still determines the reserve target and informs
+charge-power planning; it is not treated as proof that the battery has received
+the forecast energy.
 
 If Reserva-first is active, HEMS retains GO-E ECO as the operating mode but
 selects native GO-E APIv2 Force State Off. This stops the EVSE from consuming
 the available surplus while Fronius charges the battery or preserves native
-self-consumption. HEMS only captures a same-device, enabled Force State select
-when its current value is Neutral (0). The saved neutral baseline is persisted
-and restored on trip-energy demand, target satisfaction, strong PV surplus,
-vehicle disconnect or release of Active control. A pre-existing Force Off/On or
-a state changed externally is treated as a user override, not overwritten.
-The short-lived stop-charging service is deliberately not used.
+self-consumption. The hold remains active until measured battery SoC rises
+above target plus one percentage point, providing a 2-point entry/release
+hysteresis and preventing a forecast-only release during cloud flicker. HEMS
+only captures a same-device, enabled Force State select when its current value
+is Neutral (0). The saved neutral baseline is persisted and restored on
+trip-energy demand, measured target recovery, vehicle disconnect or release
+of Active control. A pre-existing Force Off/On or a state changed externally
+is treated as a user override, not overwritten. The short-lived stop-charging
+service is deliberately not used.
 
 Trip energy remains ahead of Reserva-first allocation; a known shortfall over
 100 Wh releases the EVSE. A missing/stale ID.4 snapshot never counts as proof
