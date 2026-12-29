@@ -6,7 +6,8 @@
 - Preserve saved Force State baselines when the entity is stale, unavailable or reports an invalid state.
 - Block further GO-E schedule transitions while a persisted Force State baseline cannot be verified.
 - Do not interpret stale state as a user override and discard the recovery baseline.
-- Add regression coverage for stale hold, stale release, and stale first-time acquisition.
+- Keep GO-E paused until measured Reserva SoC clears the forecast-derived target with a one-percentage-point entry/release hysteresis; future PV surplus alone does not release the wallbox.
+- Add regression coverage for stale Force State hold/release/acquisition and forecast-surplus versus measured-SoC allocation.
 
 ## Validation
 
