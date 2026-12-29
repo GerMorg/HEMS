@@ -117,24 +117,25 @@ werden berücksichtigt, das Ziel bleibt auf 95 % begrenzt. Bei unzureichender,
 veralteter oder nicht ausgerichteter 72-Stunden-Prognose bleibt das konfigurierte
 Ziel maßgeblich.
 
-Für die kurzfristige Verteilung werden die in den nächsten zwei Stunden
-konservativ erwarteten PV-Überschüsse mit der tatsächlich speicherbaren Energie
-verglichen. Die Rechnung begrenzt die Aufnahme auf die konfigurierte
-Fronius-Ladeleistung und berücksichtigt den Wirkungsgrad. Eine Eintritts- und
-Austrittshysterese von 0,75 bzw. 1,25 kWh verhindert Umschalten bei kleinen
-Wolken- oder Prognoseschwankungen. Reicht der speicherbare Überschuss nicht
-für die verbleibende Reserva-Ziellücke samt Sicherheitsmarge, erhält die
-Reserva Vorrang.
+Die konservative PV-Prognose der nächsten zwei Stunden bestimmt
+weiterhin den dynamischen Reserva-Zielwert und unterstützt die Planung der
+Batterie-Ladeleistung. Sie ist jedoch kein Nachweis dafür, dass die Reserva
+diese Energie tatsächlich erhalten hat. Sobald Fahrt- und Basisfehlbetrag
+bekannt null sind und der gemessene Reserva-SoC unter Ziel minus einem
+Prozentpunkt liegt, erhält die Reserva Vorrang.
 
 Dazu bleibt der GO-E im ECO-Modus, wird aber über den nativen APIv2-Selektor
 **Force State = Off** vorübergehend am Laden gehindert. HEMS übernimmt diesen
 Selektor nur, wenn er auf demselben physischen GO-E eindeutig gefunden,
-aktiviert und aktuell Neutral (0) ist. Der ursprüngliche Wert wird dauerhaft
-gesichert und bei Fahrtladebedarf, erreichtem Speicherziel, ausreichend starkem
-PV-Überschuss, Abstecken oder Ende der Active-Steuerung wiederhergestellt.
-Bestehende manuelle Force-Off/On-Einstellungen und spätere manuelle Änderungen
-werden respektiert. Der zeitlich begrenzte 5-Minuten-Stoppservice wird nicht
-verwendet.
+aktiviert und aktuell Neutral (0) ist. Die Sperre bleibt bestehen, bis der
+gemessene Reserva-SoC über Ziel plus einen Prozentpunkt steigt. Die
+Eintritts-/Austrittshysterese von zwei Prozentpunkten verhindert Umschalten
+bei kleinen SoC- oder Prognoseschwankungen; ein starker PV-Ausblick allein
+gibt die Wallbox nicht frei. Der ursprüngliche Wert wird dauerhaft gesichert
+und bei Fahrtladebedarf, gemessener Zielerreichung, Abstecken oder Ende der
+Active-Steuerung wiederhergestellt. Bestehende manuelle Force-Off/On-
+Einstellungen und spätere manuelle Änderungen werden respektiert. Der
+zeitlich begrenzte 5-Minuten-Stoppservice wird nicht verwendet.
 
 Ein bekannter Fahrtladefehlbetrag bleibt vorrangig und gibt die Wallbox frei.
 Ein unbekannter oder veralteter ID.4-Snapshot gilt nicht als Nachweis eines
