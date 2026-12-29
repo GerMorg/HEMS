@@ -510,14 +510,19 @@ class HEMSControlAdapter:
                 return {"status": "not_required", "managed": False}
             entity_id = baseline.get("entity_id")
             state = self.hass.states.get(entity_id) if entity_id else None
-            if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            if (
+                state is None
+                or state.state in {"unknown", "unavailable", "none", ""}
+                or not _native_state_is_fresh(state)
+            ):
                 return {
                     "status": "release_waiting_for_entity",
                     "managed": True,
                     "entity_id": entity_id,
                     "reason": (
-                        "The GO-E force-state entity is unavailable; "
-                        "its saved native state is retained."
+                        "The GO-E Force State is unavailable or stale; "
+                        "its saved native baseline is retained until a fresh "
+                        "readback is available."
                     ),
                 }
             if str(state.state) != "1":
@@ -574,12 +579,22 @@ class HEMSControlAdapter:
             or state.state in {"unknown", "unavailable", "none", ""}
             or not isinstance(options, (list, tuple))
             or not {"0", "1", "2"}.issubset({str(option) for option in options})
+            or not _native_state_is_fresh(state)
         ):
+            saved_hold = isinstance(baseline, dict)
             return {
-                "status": "unavailable",
-                "managed": False,
+                "status": (
+                    "baseline_recovery_blocked" if saved_hold else "unavailable"
+                ),
+                "managed": saved_hold,
                 "entity_id": entity_id,
-                "reason": "GO-E Force State does not expose a valid live Neutral/Off/On select.",
+                "reason": (
+                    "A saved GO-E Force State baseline exists, but its live state "
+                    "or options are unavailable or stale. HEMS will not continue "
+                    "the EV schedule until the native state can be verified."
+                    if saved_hold
+                    else "GO-E Force State does not expose a fresh, valid live Neutral/Off/On select."
+                ),
             }
 
         new_baseline = not isinstance(baseline, dict)
