@@ -20,10 +20,12 @@ Fronius grid-charge interlock. A bounded 60-second allowance handles small
 clock skew; future-dated readings cannot authorize charging or battery
 dispatch.
 
-The mileage learner now closes a pending return trip before replacing its
-open-trip record when the first newer odometer report is observed at the next
-unplug boundary. This preserves delayed return evidence without treating an
-unchanged odometer report as a completed trip.
+The mileage learner now stores the GO-E entity's actual `last_changed`
+timestamp separately from the time HEMS observed the state. Trip boundaries
+therefore retain their real event time across a delayed coordinator poll or
+HA restart. A pending return trip is closed before its open-trip record is
+replaced when the first newer odometer report arrives at the next unplug
+boundary. Unchanged odometer reports never count as completed trips.
 
 Regression coverage includes future and slightly skewed timestamps, stale
 GO-E session authorization, and a delayed return odometer at the next
