@@ -1,9 +1,56 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.5  
+**Version:** 0.9.6  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
+
+
+## 0.9.6 – Prognosebasierter Vorrang für die Reserva
+
+Der Globaloptimierer bewertet Fahrzeug und Heimspeicher nun als gemeinsame
+PV-Verbraucher. Wenn der Fahrtplan keinen Ladefehlbetrag ausweist oder ein
+frischer, ausschließlich für die Planung verwendeter ID.4-Snapshot das
+Basisniveau bestätigt, darf das Auto PV nur dann nutzen, wenn nach konservativer
+Prognose ausreichend Energie für die Reserva übrig bleibt.
+
+Das dynamische Speicherziel ist das Maximum aus dem konfigurierten
+Batterieschutzziel und dem konfigurierten Reserva-Mindestniveau zuzüglich des
+größten kumulierten Energiefehlbetrags aus PV-P10 und Hauslast-P90. Die Profile
+müssen zeitlich ausgerichtet sein und mindestens 24 Stunden abdecken; bis zu
+72 Stunden werden verwendet, sofern beide Modelle diese Auflösung und
+Datenqualität tatsächlich liefern. Ladeleistungsgrenze und Speicherwirkungsgrad
+werden berücksichtigt, das Ziel bleibt auf 95 % begrenzt. Bei unzureichender,
+veralteter oder nicht ausgerichteter 72-Stunden-Prognose bleibt das konfigurierte
+Ziel maßgeblich.
+
+Für die kurzfristige Verteilung werden die in den nächsten zwei Stunden
+konservativ erwarteten PV-Überschüsse mit der tatsächlich speicherbaren Energie
+verglichen. Die Rechnung begrenzt die Aufnahme auf die konfigurierte
+Fronius-Ladeleistung und berücksichtigt den Wirkungsgrad. Eine Eintritts- und
+Austrittshysterese von 0,75 bzw. 1,25 kWh verhindert Umschalten bei kleinen
+Wolken- oder Prognoseschwankungen. Reicht der speicherbare Überschuss nicht
+für die verbleibende Reserva-Ziellücke samt Sicherheitsmarge, erhält die
+Reserva Vorrang.
+
+Dazu bleibt der GO-E im ECO-Modus, wird aber über den nativen APIv2-Selektor
+**Force State = Off** vorübergehend am Laden gehindert. HEMS übernimmt diesen
+Selektor nur, wenn er auf demselben physischen GO-E eindeutig gefunden,
+aktiviert und aktuell Neutral (0) ist. Der ursprüngliche Wert wird dauerhaft
+gesichert und bei Fahrtladebedarf, erreichtem Speicherziel, ausreichend starkem
+PV-Überschuss, Abstecken oder Ende der Active-Steuerung wiederhergestellt.
+Bestehende manuelle Force-Off/On-Einstellungen und spätere manuelle Änderungen
+werden respektiert. Der zeitlich begrenzte 5-Minuten-Stoppservice wird nicht
+verwendet.
+
+Ein bekannter Fahrtladefehlbetrag bleibt vorrangig und gibt die Wallbox frei.
+Ein unbekannter oder veralteter ID.4-Snapshot gilt nicht als Nachweis eines
+ausreichenden Ladestands. ID.4-SoC wird weiterhin niemals zur Live-Regelung
+während des Ladens verwendet. Die vorhandenen Model-Runtime-Diagnosen zeigen
+Ziel-SoC, Prognoseabdeckung, Energiefehlbetrag, PV-Aufteilung und den Zustand
+des GO-E-Force-State. Es werden keine neuen Entitäten oder Konfigurationsfelder
+eingeführt. Unit-Tests decken die Rechen- und Besitzlogik ab; der reale
+Hardwaretest mit GEN24, Reserva und GO-E steht weiterhin aus.
 
 ## 0.9.5 – Stabilität der Geräteaktoren und feste Ladepläne
 

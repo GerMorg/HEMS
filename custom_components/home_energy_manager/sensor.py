@@ -496,17 +496,53 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
             "ready": (
                 global_enabled
                 and mode == "active"
-                and fronius_control.get("status") in {"active", "ready"}
+                and (
+                    fronius_control.get("status") in {"active", "ready"}
+                    or (
+                        ev_control.get("ev_pv_allocation_action") is not None
+                        and isinstance(ev_control.get("ev_pv_allocation"), dict)
+                        and ev_control["ev_pv_allocation"].get("status")
+                        in {"held", "not_required", "released"}
+                    )
+                )
             ),
             "status": (
                 fronius_control.get("status", "waiting_for_control_cycle")
+                if global_enabled
+                and mode == "active"
+                and fronius_control.get("status") in {"active", "ready"}
+                else "ev_reserve_first_active"
+                if global_enabled
+                and mode == "active"
+                and isinstance(ev_control.get("ev_pv_allocation"), dict)
+                and ev_control["ev_pv_allocation"].get("status") == "held"
+                else "ready"
+                if global_enabled
+                and mode == "active"
+                and isinstance(ev_control.get("ev_pv_allocation"), dict)
+                and ev_control["ev_pv_allocation"].get("status")
+                in {"not_required", "released"}
+                else "waiting_for_control_cycle"
                 if global_enabled and mode == "active"
                 else "standby_requires_active"
                 if global_enabled
                 else "disabled"
             ),
-            "action": fronius_control.get("action"),
-            "reason": fronius_control.get("reason"),
+            "action": fronius_control.get("action")
+            or ev_control.get("ev_pv_allocation_action"),
+            "reason": fronius_control.get("reason")
+            or ev_control.get("ev_pv_allocation_reason")
+            or ev_control.get("reason"),
+            "ev_pv_force_state_status": (
+                ev_control.get("ev_pv_allocation", {}).get("status")
+                if isinstance(ev_control.get("ev_pv_allocation"), dict)
+                else None
+            ),
+            "ev_pv_force_state_entity_id": (
+                ev_control.get("ev_pv_allocation", {}).get("entity_id")
+                if isinstance(ev_control.get("ev_pv_allocation"), dict)
+                else None
+            ),
             "forecast_alignment_status": fronius_control.get(
                 "forecast_alignment_status"
             ),
@@ -527,6 +563,66 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
             ),
             "optimizer_schedule_validated_slots": fronius_control.get(
                 "optimizer_schedule_validated_slots"
+            ),
+            "battery_target_soc_pct": (
+                fronius_control.get("battery_target_soc_pct")
+                if fronius_control.get("battery_target_soc_pct") is not None
+                else ev_control.get("battery_target_soc_pct")
+            ),
+            "battery_target_source": (
+                fronius_control.get("battery_target_source")
+                if fronius_control.get("battery_target_source") is not None
+                else ev_control.get("battery_target_source")
+            ),
+            "reserve_forecast_status": (
+                fronius_control.get("reserve_forecast_status")
+                if fronius_control.get("reserve_forecast_status") is not None
+                else ev_control.get("reserve_forecast_status")
+            ),
+            "reserve_forecast_horizon_hours": (
+                fronius_control.get("reserve_forecast_horizon_hours")
+                if fronius_control.get("reserve_forecast_horizon_hours") is not None
+                else ev_control.get("reserve_forecast_horizon_hours")
+            ),
+            "reserve_forecast_deficit_kwh": (
+                fronius_control.get("reserve_forecast_deficit_kwh")
+                if fronius_control.get("reserve_forecast_deficit_kwh") is not None
+                else ev_control.get("reserve_forecast_deficit_kwh")
+            ),
+            "reserve_forecast_target_was_capped": (
+                fronius_control.get("reserve_forecast_target_was_capped")
+                if fronius_control.get("reserve_forecast_target_was_capped") is not None
+                else ev_control.get("reserve_forecast_target_was_capped")
+            ),
+            "battery_target_gap_kwh": (
+                fronius_control.get("battery_target_gap_kwh")
+                if fronius_control.get("battery_target_gap_kwh") is not None
+                else ev_control.get("battery_target_gap_kwh")
+            ),
+            "solar_surplus_next_2h_kwh": (
+                fronius_control.get("solar_surplus_next_2h_kwh")
+                if fronius_control.get("solar_surplus_next_2h_kwh") is not None
+                else ev_control.get("solar_surplus_next_2h_kwh")
+            ),
+            "solar_surplus_storable_next_2h_kwh": (
+                fronius_control.get("solar_surplus_storable_next_2h_kwh")
+                if fronius_control.get("solar_surplus_storable_next_2h_kwh") is not None
+                else ev_control.get("solar_surplus_storable_next_2h_kwh")
+            ),
+            "ev_pv_reserve_first": (
+                fronius_control.get("ev_pv_reserve_first")
+                if fronius_control.get("ev_pv_reserve_first") is not None
+                else ev_control.get("ev_pv_reserve_first")
+            ),
+            "ev_pv_allocation_action": (
+                fronius_control.get("ev_pv_allocation_action")
+                if fronius_control.get("ev_pv_allocation_action") is not None
+                else ev_control.get("ev_pv_allocation_action")
+            ),
+            "ev_pv_surplus_margin_after_reserve_kwh": (
+                fronius_control.get("ev_pv_surplus_margin_after_reserve_kwh")
+                if fronius_control.get("ev_pv_surplus_margin_after_reserve_kwh") is not None
+                else ev_control.get("ev_pv_surplus_margin_after_reserve_kwh")
             ),
         },
         "ev_charge_planner": {
@@ -549,6 +645,18 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
             "reason": ev_control.get("reason"),
             "source": ev_control.get("source"),
             "uses_vehicle_soc_for_live_control": False,
+            "pv_allocation_action": ev_control.get("ev_pv_allocation_action"),
+            "pv_reserve_first": ev_control.get("ev_pv_reserve_first"),
+            "pv_force_state_status": (
+                ev_control.get("ev_pv_allocation", {}).get("status")
+                if isinstance(ev_control.get("ev_pv_allocation"), dict)
+                else None
+            ),
+            "pv_force_state_entity_id": (
+                ev_control.get("ev_pv_allocation", {}).get("entity_id")
+                if isinstance(ev_control.get("ev_pv_allocation"), dict)
+                else None
+            ),
         },
     }
     models_ready = sum(1 for model in models.values() if model.get("ready") is True)
@@ -562,6 +670,18 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
 
 def _ev_control_summary(ev_control: dict) -> str | None:
     """Summarise trip energy readiness and the confirmed GO-E operating mode."""
+    allocation = ev_control.get("ev_pv_allocation")
+    if isinstance(allocation, dict) and allocation.get("status") in {
+        "manual_override",
+        "unavailable",
+        "baseline_unavailable",
+        "write_failed",
+        "restore_failed",
+        "release_waiting_for_entity",
+    }:
+        return f"PV-Aufteilung nicht übernommen ({allocation.get('status')})"
+    if ev_control.get("ev_pv_reserve_first"):
+        return "Reserva hat Vorrang – GO-E wartet auf ausreichenden PV-Überschuss"
     planning_status = ev_control.get("planning_status")
     if planning_status == "waiting_for_energy_estimate":
         return "Fahrtplanung wartet auf gültigen ID.4-SoC-Snapshot / Batteriekapazität"

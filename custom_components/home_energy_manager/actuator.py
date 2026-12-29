@@ -22,6 +22,7 @@ from .const import (
     CONF_BATTERY_MAX_DISCHARGE,
     CONF_BATTERY_PROTECT_SOC_PCT,
     CONF_BATTERY_RESERVE_SOC,
+    CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
     CONF_BATTERY_SAVER_DISCHARGE_PCT,
     CONF_BATTERY_STANDBY_ENTITY,
     CONF_EV_BASELINE_SOC_PCT,
@@ -81,6 +82,7 @@ GOE_WRITE_VERIFY_TIMEOUT_SECONDS = 3.0
 GOE_SESSION_ENERGY_MAX_AGE_SECONDS = 120
 EV_CHARGING_POWER_MAX_AGE_SECONDS = 60
 GOE_CHARGE_ENERGY_LIMIT_ROLE = "goe_charge_energy_limit"
+GOE_EV_PV_FORCE_STATE_ROLE = "goe_ev_pv_force_state"
 GOE_LMO_DEFAULT = "3"
 GOE_LMO_ECO = "4"
 GOE_LMO_NEXT_TRIP = "5"
@@ -93,6 +95,7 @@ BASELINE_RESTORE_PRIORITY = {
     "goe_pv_surplus": 50,
     "goe_allow_pause": 60,
     "goe_logic_mode": 70,
+    GOE_EV_PV_FORCE_STATE_ROLE: 72,
     "fronius_charge_limit": 75,
     "fronius_charge_limit_switch": 76,
     "fronius_discharge_limit": 80,
@@ -296,6 +299,287 @@ class HEMSControlAdapter:
             and entry.unique_id.endswith(f"_{suffix}")
         ]
         return candidates[0].entity_id if len(candidates) == 1 else None
+
+
+    def _recommend_global_dispatch(
+        self,
+        data: dict,
+        now: datetime,
+        *,
+        ev_control: dict | None,
+    ) -> dict | None:
+        """Calculate the shared battery/EV allocation without performing writes."""
+        if not self._option(
+            CONF_GLOBAL_OPTIMIZER_ENABLED,
+            DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],
+        ):
+            return None
+
+        ages = data.get("sensor_age_seconds", {})
+        connected, _connection_age = _boolean_state(
+            self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
+        )
+        target_soc = float(
+            self._option(
+                CONF_BATTERY_PROTECT_SOC_PCT,
+                DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
+            )
+        )
+        ev_shortfall = None
+        if isinstance(ev_control, dict):
+            try:
+                ev_shortfall = float(
+                    ev_control.get(
+                        "optimizer_ev_charge_shortfall_wh",
+                        ev_control.get("charge_energy_shortfall_wh"),
+                    )
+                )
+            except (TypeError, ValueError, OverflowError):
+                ev_shortfall = None
+        ev_priority = bool(
+            ev_control
+            and ev_control.get("source") == "manual_trip"
+            and ev_control.get("priority_override")
+            and ev_shortfall is not None
+            and isfinite(ev_shortfall)
+            and ev_shortfall > 100.0
+        )
+        optimizer_plan = data.get("shadow_energy_plan")
+        optimizer_plan_ready = (
+            isinstance(optimizer_plan, dict)
+            and optimizer_plan.get("status") == "ready"
+        )
+        previous_ev_reserve_first = (
+            bool(ev_control.get("ev_pv_reserve_first"))
+            if isinstance(ev_control, dict)
+            else bool(self._last_ev_action.get("ev_pv_reserve_first"))
+        )
+        return recommend_global_dispatch(
+            battery_soc_pct=data.get("battery_soc_pct"),
+            battery_soc_age_seconds=ages.get("battery_soc"),
+            battery_power_w=data.get("battery_power_w"),
+            battery_power_age_seconds=ages.get("battery_power"),
+            house_base_load_power_w=self._fresh_house_base_load_power_w(
+                data, ev_connected=connected
+            ),
+            load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
+            pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
+            pv_profile=data.get("pv_forecast_profile_24h", []),
+            load_profile=data.get("learning_total_load_profile_24h", []),
+            reserve_pv_profile=data.get("pv_forecast_storage_profile_72h", []),
+            reserve_house_load_profile=data.get(
+                "learning_house_load_storage_profile_72h", []
+            ),
+            dispatch_plan=optimizer_plan if optimizer_plan_ready else None,
+            projected_quarter_import_kw=data.get("projected_quarter_import_kw"),
+            quarter_import_status=data.get("quarter_import_status"),
+            grid_limit_kw=float(
+                self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
+            ),
+            safety_margin_pct=float(
+                self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
+            ),
+            battery_capacity_kwh=float(
+                self._option(CONF_BATTERY_CAPACITY, DEFAULTS[CONF_BATTERY_CAPACITY])
+            ),
+            max_charge_kw=float(
+                self._option(CONF_BATTERY_MAX_CHARGE, DEFAULTS[CONF_BATTERY_MAX_CHARGE])
+            ),
+            max_discharge_kw=float(
+                self._option(
+                    CONF_BATTERY_MAX_DISCHARGE,
+                    DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
+                )
+            ),
+            reserve_soc_pct=float(
+                self._option(
+                    CONF_BATTERY_RESERVE_SOC,
+                    DEFAULTS[CONF_BATTERY_RESERVE_SOC],
+                )
+            ),
+            target_soc_pct=target_soc,
+            ev_connected=connected,
+            ev_charge_shortfall_wh=ev_shortfall,
+            ev_priority=ev_priority,
+            previous_action=self._global_dispatch_action,
+            battery_round_trip_efficiency_pct=float(
+                self._option(
+                    CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
+                    DEFAULTS[CONF_BATTERY_ROUND_TRIP_EFFICIENCY],
+                )
+            ),
+            previous_ev_pv_reserve_first=previous_ev_reserve_first,
+        )
+
+    async def _apply_goe_ev_pv_priority(
+        self,
+        *,
+        reserve_first: bool,
+        schedule_mode: str,
+    ) -> dict:
+        """Pause the GO-E natively while the Reserva has forecast-driven priority.
+
+        The persistent force-state select is only owned when the same physical
+        GO-E charger reports Neutral (0). Existing user Force Off/On states are
+        respected. The original state is persisted and restored on release.
+        """
+        role = GOE_EV_PV_FORCE_STATE_ROLE
+        baseline = self.history.control_baselines.get(role)
+        enabled = reserve_first and schedule_mode == "eco"
+        if not enabled:
+            if not isinstance(baseline, dict):
+                return {"status": "not_required", "managed": False}
+            entity_id = baseline.get("entity_id")
+            state = self.hass.states.get(entity_id) if entity_id else None
+            if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+                return {
+                    "status": "release_waiting_for_entity",
+                    "managed": True,
+                    "entity_id": entity_id,
+                    "reason": "The GO-E force-state entity is unavailable; its saved native state is retained.",
+                }
+            if str(state.state) != "1":
+                self.history.remove_control_baselines({role})
+                await self.history.async_save(force=True)
+                return {
+                    "status": "manual_override",
+                    "managed": False,
+                    "entity_id": entity_id,
+                    "current_force_state": str(state.state),
+                    "reason": "GO-E Force State changed outside HEMS; the current value is respected.",
+                }
+            restore = await self.async_restore_originals(roles={role})
+            if restore.get("failures"):
+                return {
+                    "status": "restore_failed",
+                    "managed": True,
+                    "entity_id": entity_id,
+                    "restore": restore,
+                }
+            return {
+                "status": "released",
+                "managed": False,
+                "entity_id": entity_id,
+                "restored": restore.get("restored", []),
+            }
+
+        entity_id = self._goe_sibling_entity("select", "frc")
+        registry = er.async_get(self.hass)
+        entry = registry.async_get(entity_id) if entity_id else None
+        if (
+            entity_id is None
+            or entry is None
+            or entry.platform != GOE_DOMAIN
+            or not entry.device_id
+            or not entry.config_entry_id
+            or entry.disabled_by is not None
+        ):
+            return {
+                "status": "unavailable",
+                "managed": False,
+                "reason": "A unique, enabled native GO-E Force State select is required for reserve-first control.",
+            }
+        state = self.hass.states.get(entity_id)
+        options = state.attributes.get("options") if state is not None else None
+        if (
+            state is None
+            or state.state in {"unknown", "unavailable", "none", ""}
+            or not isinstance(options, (list, tuple))
+            or not {"0", "1", "2"}.issubset({str(option) for option in options})
+        ):
+            return {
+                "status": "unavailable",
+                "managed": False,
+                "entity_id": entity_id,
+                "reason": "GO-E Force State does not expose a valid live Neutral/Off/On select.",
+            }
+
+        new_baseline = not isinstance(baseline, dict)
+        if new_baseline:
+            if str(state.state) != "0":
+                return {
+                    "status": "manual_override",
+                    "managed": False,
+                    "entity_id": entity_id,
+                    "current_force_state": str(state.state),
+                    "reason": "GO-E Force State is not Neutral; HEMS will not override a manual setting.",
+                }
+            if not await self._capture_baseline(role, entity_id):
+                return {
+                    "status": "baseline_unavailable",
+                    "managed": False,
+                    "entity_id": entity_id,
+                    "reason": "The original neutral GO-E Force State could not be persisted.",
+                }
+            baseline = self.history.control_baselines.get(role)
+            if (
+                not isinstance(baseline, dict)
+                or baseline.get("entity_id") != entity_id
+                or baseline.get("domain") != "select"
+                or str(baseline.get("value")) != "0"
+            ):
+                return {
+                    "status": "baseline_unavailable",
+                    "managed": False,
+                    "entity_id": entity_id,
+                    "reason": "The saved GO-E Force State baseline is not the expected Neutral value.",
+                }
+        else:
+            if baseline.get("entity_id") != entity_id:
+                return {
+                    "status": "baseline_recovery_blocked",
+                    "managed": True,
+                    "entity_id": entity_id,
+                    "reason": "A saved Force State baseline belongs to a different GO-E entity; automatic control is blocked.",
+                }
+            if baseline.get("domain") != "select" or str(baseline.get("value")) != "0":
+                return {
+                    "status": "baseline_recovery_blocked",
+                    "managed": True,
+                    "entity_id": entity_id,
+                    "reason": "The saved GO-E Force State baseline is invalid; automatic control is blocked.",
+                }
+            if str(state.state) == "1":
+                return {
+                    "status": "held",
+                    "managed": True,
+                    "entity_id": entity_id,
+                    "force_state": "1",
+                }
+            self.history.remove_control_baselines({role})
+            await self.history.async_save(force=True)
+            return {
+                "status": "manual_override",
+                "managed": False,
+                "entity_id": entity_id,
+                "current_force_state": str(state.state),
+                "reason": "GO-E Force State changed outside HEMS; the current value is respected.",
+            }
+
+        state = self.hass.states.get(entity_id)
+        if state is None or str(state.state) != "0":
+            self.history.remove_control_baselines({role})
+            await self.history.async_save(force=True)
+            return {
+                "status": "manual_override",
+                "managed": False,
+                "entity_id": entity_id,
+                "reason": "GO-E Force State changed while HEMS captured its baseline.",
+            }
+        if not await self._write_entity(entity_id, "1"):
+            restore = await self.async_restore_originals(roles={role})
+            return {
+                "status": "write_failed",
+                "managed": bool(restore.get("failures")),
+                "entity_id": entity_id,
+                "restore": restore,
+            }
+        return {
+            "status": "held",
+            "managed": True,
+            "entity_id": entity_id,
+            "force_state": "1",
+        }
 
     def _is_goe_energy_limit_entity(self, entity_id: str | None) -> bool:
         """Compare against the cached charger-specific DWO entity, resolving lazily."""
@@ -1224,7 +1508,6 @@ class HEMSControlAdapter:
                 await self._release_fronius_control()
             return None
 
-        optimizer_plan = data.get("shadow_energy_plan")
         ages = data.get("sensor_age_seconds", {})
         connection_entity = self._option(CONF_EV_CONNECTED_ENTITY)
         connected, _connection_age = _boolean_state(
@@ -1247,7 +1530,10 @@ class HEMSControlAdapter:
         if isinstance(ev_control, dict):
             try:
                 manual_trip_shortfall = float(
-                    ev_control.get("charge_energy_shortfall_wh")
+                    ev_control.get(
+                        "optimizer_ev_charge_shortfall_wh",
+                        ev_control.get("charge_energy_shortfall_wh"),
+                    )
                 )
             except (TypeError, ValueError, OverflowError):
                 manual_trip_shortfall = None
@@ -1259,60 +1545,13 @@ class HEMSControlAdapter:
             and isfinite(manual_trip_shortfall)
             and manual_trip_shortfall > 100.0
         )
-        optimizer_plan_ready = (
-            isinstance(optimizer_plan, dict)
-            and optimizer_plan.get("status") == "ready"
+        decision = self._recommend_global_dispatch(
+            data, now, ev_control=ev_control
         )
-        # The economic DP schedule is an optional input. Forecast-based PV
-        # priority can still run when no import tariff has been configured.
-        decision = recommend_global_dispatch(
-            battery_soc_pct=data.get("battery_soc_pct"),
-            battery_soc_age_seconds=ages.get("battery_soc"),
-            battery_power_w=data.get("battery_power_w"),
-            battery_power_age_seconds=ages.get("battery_power"),
-            house_base_load_power_w=self._fresh_house_base_load_power_w(
-                data, ev_connected=connected
-            ),
-            load_data_age_seconds=data.get("load_forecast_sample_age_seconds"),
-            pv_forecast_age_seconds=data.get("pv_forecast_age_seconds"),
-            pv_profile=data.get("pv_forecast_profile_24h", []),
-            load_profile=data.get("learning_total_load_profile_24h", []),
-            dispatch_plan=optimizer_plan if optimizer_plan_ready else None,
-            projected_quarter_import_kw=data.get("projected_quarter_import_kw"),
-            quarter_import_status=data.get("quarter_import_status"),
-            grid_limit_kw=float(
-                self._option(CONF_GRID_LIMIT_KW, DEFAULTS[CONF_GRID_LIMIT_KW])
-            ),
-            safety_margin_pct=float(
-                self._option(CONF_SAFETY_MARGIN_PCT, DEFAULTS[CONF_SAFETY_MARGIN_PCT])
-            ),
-            battery_capacity_kwh=float(
-                self._option(CONF_BATTERY_CAPACITY, DEFAULTS[CONF_BATTERY_CAPACITY])
-            ),
-            max_charge_kw=float(
-                self._option(CONF_BATTERY_MAX_CHARGE, DEFAULTS[CONF_BATTERY_MAX_CHARGE])
-            ),
-            max_discharge_kw=float(
-                self._option(
-                    CONF_BATTERY_MAX_DISCHARGE,
-                    DEFAULTS[CONF_BATTERY_MAX_DISCHARGE],
-                )
-            ),
-            reserve_soc_pct=float(
-                self._option(
-                    CONF_BATTERY_RESERVE_SOC,
-                    DEFAULTS[CONF_BATTERY_RESERVE_SOC],
-                )
-            ),
-            target_soc_pct=target_soc,
-            ev_connected=connected,
-            ev_charge_shortfall_wh=(
-                ev_control.get("charge_energy_shortfall_wh")
-                if isinstance(ev_control, dict)
-                else None
-            ),
-            ev_priority=ev_priority,
-            previous_action=self._global_dispatch_action,
+        if decision is None:
+            return None
+        effective_target_soc = float(
+            decision.get("battery_target_soc_pct", target_soc)
         )
         if (
             decision.get("action") not in {"protect_battery", "force_pv_charge", "force_discharge"}
@@ -1322,11 +1561,11 @@ class HEMSControlAdapter:
             and battery_soc_age is not None
             and battery_soc_age <= 900
             and (
-                float(battery_soc) < target_soc - 1.0
+                float(battery_soc) < effective_target_soc - 1.0
                 or (
                     self._global_dispatch_action
                     in {"protect_battery", "force_pv_charge"}
-                    and float(battery_soc) <= target_soc + 1.0
+                    and float(battery_soc) <= effective_target_soc + 1.0
                 )
             )
             and not ev_priority
@@ -1349,7 +1588,7 @@ class HEMSControlAdapter:
                     ),
                 ),
                 "battery_soc_pct": round(float(battery_soc), 1),
-                "target_soc_pct": round(target_soc, 1),
+                "target_soc_pct": round(effective_target_soc, 1),
                 "reason": (
                     (
                         "The configured GO-E connection signal is stale or unavailable. "
@@ -1638,9 +1877,12 @@ class HEMSControlAdapter:
             "status": "active",
             "managed": True,
             "fronius_action": action,
-            "target_soc_pct": self._option(
-                CONF_BATTERY_PROTECT_SOC_PCT,
-                DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
+            "target_soc_pct": decision.get(
+                "battery_target_soc_pct",
+                self._option(
+                    CONF_BATTERY_PROTECT_SOC_PCT,
+                    DEFAULTS[CONF_BATTERY_PROTECT_SOC_PCT],
+                ),
             ),
         }
 
@@ -2584,6 +2826,12 @@ class HEMSControlAdapter:
                 "connection_age_seconds": connection_age,
             }
         if not connected:
+            # Release any optimizer-owned GO-E hold promptly, even if a later
+            # phase/configuration validation exits this control cycle early.
+            await self._apply_goe_ev_pv_priority(
+                reserve_first=False,
+                schedule_mode="disconnected",
+            )
             self._set_pv_data_status(
                 "waiting_for_vehicle",
                 "PV telemetry is sent only while the vehicle is physically connected.",
@@ -2723,6 +2971,41 @@ class HEMSControlAdapter:
         )
         energy_estimate_ready = control_energy_wh is not None
         available_energy_wh = energy_plan.get("available_battery_energy_wh")
+
+        # A fresh ID.4 snapshot may establish that the independent baseline is
+        # already met even when no journey currently falls inside the GO-E
+        # scheduling horizon. This remains planning-only and never feeds live
+        # charging regulation.
+        optimizer_ev_shortfall_wh = control_energy_wh
+        optimizer_ev_energy_basis = (
+            "trip_energy_plan" if energy_estimate_ready else "unknown"
+        )
+        if optimizer_ev_shortfall_wh is None and target_energy_wh is None:
+            try:
+                planning_soc = float(data.get("ev_planning_soc_pct"))
+                planning_soc_age = float(data.get("ev_planning_soc_age_seconds"))
+                baseline_soc_pct = float(
+                    self._option(
+                        CONF_EV_BASELINE_SOC_PCT,
+                        DEFAULTS[CONF_EV_BASELINE_SOC_PCT],
+                    )
+                )
+            except (TypeError, ValueError, OverflowError):
+                planning_soc = planning_soc_age = None
+                baseline_soc_pct = None
+            if (
+                data.get("ev_planning_soc_status") == "ok"
+                and planning_soc is not None
+                and planning_soc_age is not None
+                and isfinite(planning_soc)
+                and isfinite(planning_soc_age)
+                and 0 <= planning_soc <= 100
+                and 0 <= planning_soc_age <= EV_SOC_PLANNING_MAX_AGE_SECONDS
+                and baseline_soc_pct is not None
+                and planning_soc >= baseline_soc_pct
+            ):
+                optimizer_ev_shortfall_wh = 0.0
+                optimizer_ev_energy_basis = "planning_snapshot_baseline_satisfied"
 
         if trip.get("source") == "battery_baseline":
             baseline_charge_active = (
@@ -3022,6 +3305,47 @@ class HEMSControlAdapter:
                         "reason": f"Could not capture the original value of {entity_id}.",
                     }
 
+
+        allocation_preview_control = {
+            "source": trip.get("source"),
+            "charge_energy_shortfall_wh": control_energy_wh,
+            "optimizer_ev_charge_shortfall_wh": optimizer_ev_shortfall_wh,
+            "priority_override": bool(schedule.get("priority_override")),
+            "ev_pv_reserve_first": bool(
+                self._last_ev_action.get("ev_pv_reserve_first")
+            ),
+        }
+        allocation_preview = self._recommend_global_dispatch(
+            data, now, ev_control=allocation_preview_control
+        )
+        reserve_first = bool(
+            allocation_preview
+            and allocation_preview.get("ev_pv_reserve_first")
+            and schedule.get("mode") == "eco"
+            and connected
+        )
+        ev_pv_allocation = None
+        if schedule.get("mode") != "eco":
+            ev_pv_allocation = await self._apply_goe_ev_pv_priority(
+                reserve_first=False,
+                schedule_mode=str(schedule.get("mode") or "unknown"),
+            )
+            if ev_pv_allocation.get("status") in {
+                "restore_failed",
+                "release_waiting_for_entity",
+                "baseline_recovery_blocked",
+            }:
+                return {
+                    "status": "force_state_restore_failed",
+                    "reason": (
+                        "GO-E Force State could not be returned to its saved neutral "
+                        "value; the requested scheduled charging mode was not applied."
+                    ),
+                    "ev_pv_allocation": ev_pv_allocation,
+                    "source": trip.get("source"),
+                    "trip_key": trip.get("trip_key"),
+                }
+
         if schedule.get("mode") == "automatic_stop":
             # Keep a recovery intent while this multi-entity plan is applied.
             # A partial failure must not lose the fact that baselines may need
@@ -3243,6 +3567,27 @@ class HEMSControlAdapter:
                         "reason": "A go-e ECO setpoint could not be applied.",
                     }
 
+        if schedule.get("mode") == "eco":
+            ev_pv_allocation = await self._apply_goe_ev_pv_priority(
+                reserve_first=reserve_first,
+                schedule_mode="eco",
+            )
+            if not reserve_first and ev_pv_allocation.get("status") in {
+                "restore_failed",
+                "release_waiting_for_entity",
+                "baseline_recovery_blocked",
+            }:
+                return {
+                    "status": "force_state_restore_failed",
+                    "reason": (
+                        "GO-E Force State could not be returned to its saved neutral "
+                        "value; native ECO charging cannot be assumed available."
+                    ),
+                    "ev_pv_allocation": ev_pv_allocation,
+                    "source": trip.get("source"),
+                    "trip_key": trip.get("trip_key"),
+                }
+
         # The go-e needs the live PV/grid/battery feed in both ECO and Next Trip.
         if connected:
             self._schedule_pv_data(data, now)
@@ -3262,6 +3607,70 @@ class HEMSControlAdapter:
             "target_energy_wh": target_energy_wh,
             "trip_key": trip.get("trip_key"),
             "reason": schedule.get("reason") or trip.get("reason"),
+            "optimizer_ev_charge_shortfall_wh": optimizer_ev_shortfall_wh,
+            "optimizer_ev_energy_basis": optimizer_ev_energy_basis,
+            "ev_pv_reserve_first": reserve_first,
+            "ev_pv_allocation_action": (
+                allocation_preview.get("ev_pv_allocation_action")
+                if isinstance(allocation_preview, dict)
+                else "optimizer_disabled_or_unavailable"
+            ),
+            "ev_pv_allocation_reason": (
+                allocation_preview.get("reason")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "battery_target_soc_pct": (
+                allocation_preview.get("battery_target_soc_pct")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "battery_target_source": (
+                allocation_preview.get("battery_target_source")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "reserve_forecast_status": (
+                allocation_preview.get("reserve_forecast_status")
+                if isinstance(allocation_preview, dict)
+                else "optimizer_disabled_or_unavailable"
+            ),
+            "reserve_forecast_horizon_hours": (
+                allocation_preview.get("reserve_forecast_horizon_hours")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "reserve_forecast_deficit_kwh": (
+                allocation_preview.get("reserve_forecast_deficit_kwh")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "reserve_forecast_target_was_capped": (
+                allocation_preview.get("reserve_forecast_target_was_capped")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "battery_target_gap_kwh": (
+                allocation_preview.get("battery_target_gap_kwh")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "solar_surplus_next_2h_kwh": (
+                allocation_preview.get("solar_surplus_next_2h_kwh")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "solar_surplus_storable_next_2h_kwh": (
+                allocation_preview.get("solar_surplus_storable_next_2h_kwh")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "ev_pv_surplus_margin_after_reserve_kwh": (
+                allocation_preview.get("ev_pv_surplus_margin_after_reserve_kwh")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "ev_pv_allocation": ev_pv_allocation,
             "planning_status": schedule.get(
                 "planning_status", trip.get("status")
             ),

@@ -178,6 +178,8 @@ def test_missing_forecast_still_protects_connected_ev_battery():
     result = _recommend(pv_profile=pv[:4], load_profile=load)
     assert result["action"] == "protect_battery"
     assert result["protected_house_load_kw"] == 0.0
+    assert result["ev_pv_reserve_first"] is True
+    assert result["ev_pv_allocation_action"] == "reserve_first"
 
 
 

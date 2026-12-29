@@ -8,7 +8,7 @@ before any write is made.
 from __future__ import annotations
 
 from datetime import datetime
-from math import ceil, floor, isfinite
+from math import ceil, floor, isfinite, sqrt
 from typing import Any
 
 MAX_SOC_AGE_SECONDS = 15 * 60
@@ -19,6 +19,10 @@ FORECAST_LOOKAHEAD_SLOTS = 8  # two hours at 15-minute resolution
 FORECAST_SLOT_SECONDS = 15 * 60
 FORECAST_SLOT_TOLERANCE_SECONDS = 1
 FORECAST_ALIGNMENT_TOLERANCE_SECONDS = 60
+RESERVE_FORECAST_MIN_SLOTS = 96
+RESERVE_FORECAST_MAX_SLOTS = 288
+EV_PV_SURPLUS_ENTRY_MARGIN_KWH = 0.75
+EV_PV_SURPLUS_RELEASE_MARGIN_KWH = 1.25
 
 
 def _finite(value: Any) -> float | None:
@@ -103,13 +107,19 @@ def _forecast_band(
     fallback_factor: float,
     conservative_high: bool,
     min_confidence_pct: float | None = None,
+    slots: int = FORECAST_LOOKAHEAD_SLOTS,
 ) -> list[tuple[float, float]] | None:
     """Read a timestamped conservative band without inventing or shifting intervals."""
-    if not isinstance(profile, list) or len(profile) < FORECAST_LOOKAHEAD_SLOTS:
+    if (
+        not isinstance(profile, list)
+        or isinstance(slots, bool)
+        or slots < 1
+        or len(profile) < slots
+    ):
         return None
     values: list[tuple[float, float]] = []
     previous_timestamp: float | None = None
-    for item in profile[:FORECAST_LOOKAHEAD_SLOTS]:
+    for item in profile[:slots]:
         if not isinstance(item, dict):
             return None
         timestamp = _forecast_timestamp(item.get("datetime"))
@@ -159,8 +169,8 @@ def _forecast_bands_aligned(
     return (
         pv_band is not None
         and load_band is not None
-        and len(pv_band) == FORECAST_LOOKAHEAD_SLOTS
-        and len(load_band) == FORECAST_LOOKAHEAD_SLOTS
+        and bool(pv_band)
+        and len(pv_band) == len(load_band)
         and all(
             abs(pv_timestamp - load_timestamp)
             <= FORECAST_ALIGNMENT_TOLERANCE_SECONDS
@@ -272,6 +282,119 @@ def _dispatch_schedule_diagnostics(
     return diagnostics
 
 
+
+
+def _forecast_reserve_target(
+    pv_profile: list[dict[str, Any]] | None,
+    house_load_profile: list[dict[str, Any]] | None,
+    *,
+    capacity_kwh: float,
+    max_charge_kw: float,
+    reserve_soc_pct: float,
+    configured_target_soc_pct: float,
+    round_trip_efficiency_pct: float,
+) -> dict[str, Any]:
+    """Estimate a forecast-based battery target from the maximum energy deficit.
+
+    Conservative PV P10 and house-load P90 are integrated over their common
+    quarter-hour horizon. PV surplus can replenish the forecast energy buffer,
+    bounded by the configured battery charge power and one-way efficiency.
+    The maximum cumulative deficit is added to the configured reserve floor.
+    This is a PV-only target estimate; it never schedules grid charging.
+    """
+    base = {
+        "battery_target_soc_pct": round(configured_target_soc_pct, 1),
+        "battery_target_source": "configured",
+        "reserve_forecast_status": "not_available",
+        "reserve_forecast_horizon_hours": 0.0,
+        "reserve_forecast_deficit_kwh": None,
+        "reserve_forecast_target_was_capped": False,
+    }
+    if not isinstance(pv_profile, list) or not isinstance(house_load_profile, list):
+        return base
+
+    maximum_slots = min(
+        RESERVE_FORECAST_MAX_SLOTS, len(pv_profile), len(house_load_profile)
+    )
+    while maximum_slots > 0:
+        pv_item = pv_profile[maximum_slots - 1]
+        load_item = house_load_profile[maximum_slots - 1]
+        if (
+            isinstance(pv_item, dict)
+            and _finite(pv_item.get("watts")) is not None
+            and isinstance(load_item, dict)
+            and _finite(load_item.get("watts")) is not None
+        ):
+            break
+        maximum_slots -= 1
+    if maximum_slots < RESERVE_FORECAST_MIN_SLOTS:
+        return {**base, "reserve_forecast_status": "insufficient_coverage"}
+
+    pv_band = _forecast_band(
+        pv_profile,
+        band_key="p10",
+        fallback_key="watts",
+        fallback_factor=0.85,
+        conservative_high=False,
+        slots=maximum_slots,
+    )
+    load_band = _forecast_band(
+        house_load_profile,
+        band_key="p90_w",
+        fallback_key="watts",
+        fallback_factor=1.10,
+        conservative_high=True,
+        min_confidence_pct=40.0,
+        slots=maximum_slots,
+    )
+    if not _forecast_bands_aligned(pv_band, load_band):
+        return {**base, "reserve_forecast_status": "invalid_or_misaligned"}
+
+    round_trip = round_trip_efficiency_pct / 100.0
+    if not 0.50 <= round_trip <= 1.0:
+        return {**base, "reserve_forecast_status": "invalid_efficiency"}
+    one_way_efficiency = sqrt(round_trip)
+    running_deficit_kwh = 0.0
+    maximum_deficit_kwh = 0.0
+    for (_, pv_w), (_, load_w) in zip(pv_band, load_band, strict=True):
+        net_energy_kwh = (load_w - pv_w) * 0.25 / 1000.0
+        if net_energy_kwh >= 0:
+            battery_delta_kwh = net_energy_kwh / one_way_efficiency
+        else:
+            available_charge_kwh = min(
+                -net_energy_kwh, max_charge_kw * 0.25
+            )
+            battery_delta_kwh = -available_charge_kwh * one_way_efficiency
+        running_deficit_kwh = max(
+            0.0, running_deficit_kwh + battery_delta_kwh
+        )
+        maximum_deficit_kwh = max(maximum_deficit_kwh, running_deficit_kwh)
+
+    reserve_floor_kwh = capacity_kwh * reserve_soc_pct / 100.0
+    configured_target_kwh = (
+        capacity_kwh * configured_target_soc_pct / 100.0
+    )
+    forecast_required_kwh = reserve_floor_kwh + maximum_deficit_kwh
+    requested_target_kwh = max(configured_target_kwh, forecast_required_kwh)
+    uncapped_target_pct = requested_target_kwh / capacity_kwh * 100.0
+    target_was_capped = uncapped_target_pct > 95.0
+    target_pct = min(95.0, uncapped_target_pct)
+    return {
+        "battery_target_soc_pct": round(target_pct, 1),
+        "battery_target_source": (
+            "forecast"
+            if target_pct > configured_target_soc_pct + 0.1
+            else "configured"
+        ),
+        "reserve_forecast_status": (
+            "capacity_limited" if target_was_capped else "ready"
+        ),
+        "reserve_forecast_horizon_hours": round(maximum_slots * 0.25, 1),
+        "reserve_forecast_deficit_kwh": round(maximum_deficit_kwh, 3),
+        "reserve_forecast_target_was_capped": target_was_capped,
+    }
+
+
 def house_load_discharge_cap_kw(
     house_base_load_power_w: float | None,
     max_discharge_kw: float,
@@ -327,6 +450,10 @@ def recommend_global_dispatch(
     ev_charge_shortfall_wh: float | None,
     ev_priority: bool = False,
     previous_action: str | None = None,
+    reserve_pv_profile: list[dict[str, Any]] | None = None,
+    reserve_house_load_profile: list[dict[str, Any]] | None = None,
+    battery_round_trip_efficiency_pct: float = 90.0,
+    previous_ev_pv_reserve_first: bool = False,
 ) -> dict[str, Any]:
     """Choose one conservative, explainable battery/EV dispatch action.
 
@@ -388,6 +515,21 @@ def recommend_global_dispatch(
             ),
         }
 
+    reserve_target = _forecast_reserve_target(
+        reserve_pv_profile,
+        reserve_house_load_profile,
+        capacity_kwh=capacity,
+        max_charge_kw=charge_limit,
+        reserve_soc_pct=reserve,
+        configured_target_soc_pct=target,
+        round_trip_efficiency_pct=(
+            _finite(battery_round_trip_efficiency_pct)
+            if _finite(battery_round_trip_efficiency_pct) is not None
+            else 0.0
+        ),
+    )
+    target = float(reserve_target["battery_target_soc_pct"])
+
     pv_low = _forecast_band(
         pv_profile,
         band_key="p10",
@@ -435,10 +577,93 @@ def recommend_global_dispatch(
     )
     optimizer_charge_kw = schedule_diagnostics["optimizer_scheduled_charge_kw"]
 
+    solar_surplus_kwh = (
+        sum(
+            max(0.0, pv_value - load_value) * 0.25 / 1000.0
+            for (_, pv_value), (_, load_value) in zip(
+                pv_low, load_high, strict=True
+            )
+        )
+        if forecast_bands_aligned and pv_low is not None and load_high is not None
+        else 0.0
+    )
+    round_trip_for_allocation = _finite(battery_round_trip_efficiency_pct)
+    one_way_efficiency = sqrt(
+        min(1.0, max(0.5, round_trip_for_allocation / 100.0))
+        if round_trip_for_allocation is not None
+        else 0.5
+    )
+    solar_surplus_storable_kwh = (
+        sum(
+            min(max(0.0, pv_value - load_value), charge_limit * 1000.0)
+            * 0.25 / 1000.0 * one_way_efficiency
+            for (_, pv_value), (_, load_value) in zip(
+                pv_low, load_high, strict=True
+            )
+        )
+        if forecast_bands_aligned and pv_low is not None and load_high is not None
+        else 0.0
+    )
+    reserve_gap_kwh = max(0.0, (target - soc) * capacity / 100.0)
+    battery_protection_active = soc < target - 1.0 or (
+        previous_action in {"protect_battery", "force_pv_charge"}
+        and soc <= target + 1.0
+    )
+    surplus_margin = (
+        EV_PV_SURPLUS_RELEASE_MARGIN_KWH
+        if previous_ev_pv_reserve_first
+        else EV_PV_SURPLUS_ENTRY_MARGIN_KWH
+    )
+    ev_pv_reserve_first = bool(
+        not ev_priority
+        and ev_connected is True
+        and ev_has_known_shortfall
+        and not ev_needs_energy
+        and battery_protection_active
+        and forecast_bands_aligned
+        and (
+            not forecast_bands_aligned
+            or pv_low is None
+            or load_high is None
+            or solar_surplus_storable_kwh + 1e-6
+            < reserve_gap_kwh + surplus_margin
+        )
+    )
+    if ev_priority:
+        ev_pv_allocation_action = "manual_trip_priority"
+    elif ev_needs_energy:
+        ev_pv_allocation_action = "vehicle_needs_energy"
+    elif not ev_has_known_shortfall:
+        ev_pv_allocation_action = "vehicle_energy_unknown"
+    elif ev_connected is not True:
+        ev_pv_allocation_action = "vehicle_not_connected"
+    elif ev_pv_reserve_first:
+        ev_pv_allocation_action = "reserve_first"
+    elif not forecast_bands_aligned:
+        ev_pv_allocation_action = "forecast_unavailable"
+    elif battery_protection_active:
+        ev_pv_allocation_action = "shared_pv_surplus"
+    else:
+        ev_pv_allocation_action = "reserve_target_satisfied"
+    allocation_diagnostics = {
+        **reserve_target,
+        "battery_target_gap_kwh": round(reserve_gap_kwh, 3),
+        "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
+        "solar_surplus_storable_next_2h_kwh": round(
+            solar_surplus_storable_kwh, 3
+        ),
+        "ev_pv_reserve_first": ev_pv_reserve_first,
+        "ev_pv_allocation_action": ev_pv_allocation_action,
+        "ev_pv_surplus_margin_after_reserve_kwh": round(
+            solar_surplus_storable_kwh - reserve_gap_kwh, 3
+        ),
+    }
+
     if ev_priority:
         return {
             "status": "ev_priority",
             "action": "native_ev_priority",
+            **allocation_diagnostics,
             **schedule_diagnostics,
             "reason": (
                 "An urgent manual departure takes precedence; the global optimizer "
@@ -477,6 +702,7 @@ def recommend_global_dispatch(
             "power_limited": desired_kw + 1e-6 < required_discharge_kw,
             "battery_soc_pct": round(soc, 1),
             "safe_grid_import_kw": round(safe_grid_kw, 3),
+            **allocation_diagnostics,
             **schedule_diagnostics,
             "reason": (
                 "The projected 15-minute grid import exceeds the safety target. "
@@ -485,23 +711,9 @@ def recommend_global_dispatch(
             ),
         }
 
-    battery_protection_active = soc < target - 1.0 or (
-        previous_action in {"protect_battery", "force_pv_charge"}
-        and soc <= target + 1.0
-    )
     if battery_protection_active and ev_connected is True:
         # Battery protection does not depend on a working forecast. This is
         # the cloud-gap safety gate for a connected EV and a low Reserva.
-        solar_surplus_kwh = (
-            sum(
-                max(0.0, pv_value - load_value) * 0.25 / 1000.0
-                for (_, pv_value), (_, load_value) in zip(
-                    pv_low, load_high, strict=True
-                )
-            )
-            if pv_low is not None and load_high is not None
-            else 0.0
-        )
         solar_surplus_release_threshold = (
             0.10 if previous_action == "force_pv_charge" else 0.20
         )
@@ -525,7 +737,7 @@ def recommend_global_dispatch(
                     "action": "force_pv_charge",
                     "limit_pct": -percent,
                     "requested_power_kw": round(desired_kw, 3),
-                    "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
+                    **allocation_diagnostics,
                     "forecast_alignment_status": forecast_alignment_status,
                     **schedule_diagnostics,
                     "battery_soc_pct": round(soc, 1),
@@ -544,7 +756,7 @@ def recommend_global_dispatch(
             "status": "ready",
             "action": "protect_battery",
             "protected_house_load_kw": protected_house_load_kw,
-            "solar_surplus_next_2h_kwh": round(solar_surplus_kwh, 3),
+            **allocation_diagnostics,
             "forecast_alignment_status": forecast_alignment_status,
             **schedule_diagnostics,
             "battery_soc_pct": round(soc, 1),
@@ -569,6 +781,7 @@ def recommend_global_dispatch(
             "battery_soc_pct": round(soc, 1),
             "target_soc_pct": round(target, 1),
             "ev_charge_shortfall_wh": round(ev_shortfall, 0),
+            **allocation_diagnostics,
             **schedule_diagnostics,
             "reason": (
                 "The vehicle has a planned energy shortfall, but the Reserva "
@@ -583,6 +796,7 @@ def recommend_global_dispatch(
         return {
             "status": "forecast_unavailable",
             "action": "none",
+            **allocation_diagnostics,
             "forecast_alignment_status": forecast_alignment_status,
             **schedule_diagnostics,
             "reason": (
@@ -597,6 +811,7 @@ def recommend_global_dispatch(
         "battery_soc_pct": round(soc, 1),
         "target_soc_pct": round(target, 1),
         "safe_grid_import_kw": round(safe_grid_kw, 3),
+        **allocation_diagnostics,
         **schedule_diagnostics,
         "reason": (
             "No forced action is justified; Fronius native self-consumption "
