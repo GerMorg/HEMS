@@ -620,7 +620,6 @@ def recommend_global_dispatch(
         and ev_has_known_shortfall
         and not ev_needs_energy
         and battery_protection_active
-        and forecast_bands_aligned
         and (
             not forecast_bands_aligned
             or pv_low is None
