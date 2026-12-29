@@ -33,6 +33,13 @@ neue Kilometerstand erst mit dem nächsten Absteckereignis sichtbar wird. Der
 offene Rückweg wird vor dem Anlegen des nächsten Trips ausgewertet und nicht
 mehr überschrieben.
 
+Auch das Entladen der HEMS-Integration ist an die Rückstellung aller
+gespeicherten GO-E- und Fronius-Ausgangswerte gebunden. Scheitert ein Restore,
+bleiben die HA-Entity-Plattformen geladen. HEMS wechselt in einen
+reinen Wiederherstellungsmodus: Es versucht die gespeicherten Werte erneut,
+erteilt aber keine neuen Lade- oder Batterie-Steuerbefehle. Erst nach
+bestätigter Rückstellung wird das Entladen freigegeben.
+
 
 ## 0.9.8 – Koordinierte GO-E-/Fronius-Fehlerbehandlung
 
