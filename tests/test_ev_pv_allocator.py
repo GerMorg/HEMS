@@ -268,3 +268,33 @@ def test_force_state_failure_with_completed_rollback_can_use_safe_fallback():
         "status": "manual_override",
         "managed": False,
     })
+
+
+def test_goe_session_energy_rejects_future_timestamp() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    adapter = object.__new__(HEMSControlAdapter)
+    now = datetime.now(UTC)
+    future = now + timedelta(minutes=5)
+    state = SimpleNamespace(
+        state="250",
+        attributes={"unit_of_measurement": "Wh"},
+        last_reported=future,
+        last_updated=future,
+        last_changed=future,
+    )
+    adapter.hass = SimpleNamespace(
+        states=SimpleNamespace(
+            get=lambda entity_id: (
+                state if entity_id == "sensor.test_wh" else None
+            )
+        )
+    )
+
+    value, age, error = adapter._goe_session_energy_wh(
+        "sensor.test_wh", now
+    )
+    assert value is None
+    assert age == -300
+    assert error is not None
+    assert "future timestamp" in error
