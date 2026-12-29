@@ -1,6 +1,6 @@
 # HEMS development roadmap
 
-**Current baseline: v0.9.6.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.9.7.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
 
 ## Model lifecycle and activation
 
@@ -17,6 +17,14 @@
 
 The `HEMS model runtime` diagnostic sensor is the single overview of enabled state, runtime status, current action, source, confidence and blocking reason. A model marked enabled is not necessarily ready: `warming_up`, `stale`, `unavailable`, `waiting_*` and `baseline_recovery_blocked` remain meaningful states and must not be presented as successful operation.
 
+
+
+## Delivered in v0.9.7 — fail-safe GO-E reserve allocation lifecycle
+
+- Evaluate and apply Reserva-first Force State transitions before further GO-E baseline and schedule writes.
+- On missing configuration/service, stale connection status, or invalid phase mapping, release any persisted optimizer-owned Force State hold before returning.
+- Treat unconfirmed restore as an explicit error and keep the baseline for retry; never report native ECO as restored when Force State remains unknown.
+- Preserve pre-existing and subsequent user Force State overrides.
 
 ## Delivered in v0.9.6 — forecast-based Reserva-first PV allocation
 

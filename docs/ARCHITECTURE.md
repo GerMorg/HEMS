@@ -8,6 +8,20 @@ The integration distinguishes **model enabled**, **model running** and **model r
 
 The `HEMS model runtime` diagnostic sensor reports each model's effective state and the reason for any wait/block. It is an observability surface, not a second control path: it cannot grant device permissions, weaken freshness limits or override baseline recovery. Vehicle SoC remains planning-only; GO-E and HEMS-owned telemetry remain the live EV control evidence.
 
+
+## v0.9.7 GO-E reserve-hold lifecycle recovery
+
+The EV/PV allocation decision is now evaluated and its Force State ownership
+transition is completed before ordinary GO-E baseline capture or schedule
+setpoint writes. This keeps the control lifecycle coherent if a later
+configuration check or device write aborts the cycle. Every early
+configuration/availability exit that can occur before planning also attempts
+to release a persisted optimizer-owned Force State hold. A failed restore is
+returned as an explicit control error with the persisted recovery baseline
+retained; no stale Force State is reported as successful native ECO. Existing
+manual overrides remain authoritative. The GO-E selector is written through
+the standard set-and-readback verification path.
+
 ## v0.9.5 actuator stability and idempotent writes
 
 The actuator layer treats setpoints as desired states, not as commands to resend

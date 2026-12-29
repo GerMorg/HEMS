@@ -2809,6 +2809,28 @@ class HEMSControlAdapter:
             or self._goe_baseline_restore_pending
         )
 
+
+    async def _release_goe_reserve_hold(self) -> dict:
+        """Release only a HEMS-owned GO-E Force State hold and verify restoration."""
+        result = await self._apply_goe_ev_pv_priority(
+            reserve_first=False,
+            schedule_mode="control_unavailable",
+        )
+        if result.get("status") in {
+            "restore_failed",
+            "release_waiting_for_entity",
+            "baseline_recovery_blocked",
+        }:
+            return {
+                "status": "force_state_restore_failed",
+                "reason": (
+                    "The saved GO-E Force State could not be safely restored; "
+                    "HEMS retains the recovery baseline for a later retry."
+                ),
+                "ev_pv_allocation": result,
+            }
+        return result
+
     async def _apply_goe(self, data: dict, now: datetime) -> dict:
         """Use the existing go-e integration's ECO and Automatic Stop modes."""
         required_entities = (
@@ -2819,35 +2841,60 @@ class HEMSControlAdapter:
             self._option("pv_power_entity"),
         )
         if not all(required_entities):
+            release = await self._release_goe_reserve_hold()
+            if release.get("status") == "force_state_restore_failed":
+                return release
             reason = (
                 "Map the go-e connection, PV-surplus, pause, logic-mode and PV-generation "
                 "entities before enabling go-e control."
             )
             self._set_pv_data_status("not_configured", reason, now=now)
-            return {"status": "not_configured", "reason": reason}
+            return {
+                "status": "not_configured",
+                "reason": reason,
+                "ev_pv_allocation": release,
+            }
 
         config_entry_id, binding_error = self._goe_service_config_id()
         if binding_error:
+            release = await self._release_goe_reserve_hold()
+            if release.get("status") == "force_state_restore_failed":
+                return release
             self._set_pv_data_status("configuration_error", binding_error, now=now)
-            return {"status": "configuration_error", "reason": binding_error}
+            return {
+                "status": "configuration_error",
+                "reason": binding_error,
+                "ev_pv_allocation": release,
+            }
         self._goe_config_entry_id = config_entry_id
         self._pv_data_diagnostics["config_entry_id"] = config_entry_id
 
         if not self.hass.services.has_service(GOE_DOMAIN, GOE_PV_DATA_SERVICE):
+            release = await self._release_goe_reserve_hold()
+            if release.get("status") == "force_state_restore_failed":
+                return release
             reason = "The go-e APIv2 set_pv_data service is unavailable."
             self._set_pv_data_status("service_missing", reason, now=now)
-            return {"status": "goe_service_missing", "reason": reason}
+            return {
+                "status": "goe_service_missing",
+                "reason": reason,
+                "ev_pv_allocation": release,
+            }
 
         connected, connection_age = _boolean_state(
             self.hass, self._option(CONF_EV_CONNECTED_ENTITY), now
         )
         if connected is None:
+            release = await self._release_goe_reserve_hold()
+            if release.get("status") == "force_state_restore_failed":
+                return release
             reason = "The vehicle connection signal is unavailable or stale."
             self._set_pv_data_status("connection_unavailable", reason, now=now)
             return {
                 "status": "connection_unavailable",
                 "reason": reason,
                 "connection_age_seconds": connection_age,
+                "ev_pv_allocation": release,
             }
         if not connected:
             # Release any optimizer-owned GO-E hold promptly, even if a later
@@ -2935,12 +2982,16 @@ class HEMSControlAdapter:
                 or not isinstance(phase_options, (list, tuple))
                 or not {"0", "1", "2"}.issubset({str(option) for option in phase_options})
             ):
+                release = await self._release_goe_reserve_hold()
+                if release.get("status") == "force_state_restore_failed":
+                    return release
                 return {
                     "status": "phase_mode_unavailable",
                     "reason": (
                         "The mapped go-e phase-mode select must expose the live options "
                         "0 (automatic), 1 (single phase) and 2 (three phases)."
                     ),
+                    "ev_pv_allocation": release,
                 }
             phase_control_available = True
         current_min_a, current_max_a, current_step_a = (
@@ -3241,6 +3292,44 @@ class HEMSControlAdapter:
             safe_current_a=safe_hold_current,
         )
 
+        allocation_preview_control = {
+            "source": trip.get("source"),
+            "charge_energy_shortfall_wh": control_energy_wh,
+            "optimizer_ev_charge_shortfall_wh": optimizer_ev_shortfall_wh,
+            "priority_override": bool(schedule.get("priority_override")),
+            "ev_pv_reserve_first": bool(
+                self._last_ev_action.get("ev_pv_reserve_first")
+            ),
+        }
+        allocation_preview = self._recommend_global_dispatch(
+            data, now, ev_control=allocation_preview_control
+        )
+        reserve_first = bool(
+            allocation_preview
+            and allocation_preview.get("ev_pv_reserve_first")
+            and schedule.get("mode") == "eco"
+            and connected
+        )
+        ev_pv_allocation = await self._apply_goe_ev_pv_priority(
+            reserve_first=reserve_first,
+            schedule_mode=str(schedule.get("mode") or "unknown"),
+        )
+        if ev_pv_allocation.get("status") in {
+            "restore_failed",
+            "release_waiting_for_entity",
+            "baseline_recovery_blocked",
+        }:
+            return {
+                "status": "force_state_restore_failed",
+                "reason": (
+                    "GO-E Force State could not be returned to its saved neutral "
+                    "value; the requested GO-E schedule was not applied."
+                ),
+                "ev_pv_allocation": ev_pv_allocation,
+                "source": trip.get("source"),
+                "trip_key": trip.get("trip_key"),
+            }
+
         lmo_id = self._option(CONF_GOE_LOGIC_MODE_ENTITY)
         fup_id = self._option(CONF_GOE_PV_SURPLUS_SWITCH_ENTITY)
         acp_id = self._option(CONF_GOE_CHARGE_PAUSE_SWITCH_ENTITY)
@@ -3330,45 +3419,6 @@ class HEMSControlAdapter:
                     }
 
 
-        allocation_preview_control = {
-            "source": trip.get("source"),
-            "charge_energy_shortfall_wh": control_energy_wh,
-            "optimizer_ev_charge_shortfall_wh": optimizer_ev_shortfall_wh,
-            "priority_override": bool(schedule.get("priority_override")),
-            "ev_pv_reserve_first": bool(
-                self._last_ev_action.get("ev_pv_reserve_first")
-            ),
-        }
-        allocation_preview = self._recommend_global_dispatch(
-            data, now, ev_control=allocation_preview_control
-        )
-        reserve_first = bool(
-            allocation_preview
-            and allocation_preview.get("ev_pv_reserve_first")
-            and schedule.get("mode") == "eco"
-            and connected
-        )
-        ev_pv_allocation = None
-        if schedule.get("mode") != "eco":
-            ev_pv_allocation = await self._apply_goe_ev_pv_priority(
-                reserve_first=False,
-                schedule_mode=str(schedule.get("mode") or "unknown"),
-            )
-            if ev_pv_allocation.get("status") in {
-                "restore_failed",
-                "release_waiting_for_entity",
-                "baseline_recovery_blocked",
-            }:
-                return {
-                    "status": "force_state_restore_failed",
-                    "reason": (
-                        "GO-E Force State could not be returned to its saved neutral "
-                        "value; the requested scheduled charging mode was not applied."
-                    ),
-                    "ev_pv_allocation": ev_pv_allocation,
-                    "source": trip.get("source"),
-                    "trip_key": trip.get("trip_key"),
-                }
 
         if schedule.get("mode") == "automatic_stop":
             # Keep a recovery intent while this multi-entity plan is applied.
@@ -3591,26 +3641,23 @@ class HEMSControlAdapter:
                         "reason": "A go-e ECO setpoint could not be applied.",
                     }
 
-        if schedule.get("mode") == "eco":
-            ev_pv_allocation = await self._apply_goe_ev_pv_priority(
-                reserve_first=reserve_first,
-                schedule_mode="eco",
-            )
-            if not reserve_first and ev_pv_allocation.get("status") in {
-                "restore_failed",
-                "release_waiting_for_entity",
-                "baseline_recovery_blocked",
-            }:
-                return {
-                    "status": "force_state_restore_failed",
-                    "reason": (
-                        "GO-E Force State could not be returned to its saved neutral "
-                        "value; native ECO charging cannot be assumed available."
-                    ),
-                    "ev_pv_allocation": ev_pv_allocation,
-                    "source": trip.get("source"),
-                    "trip_key": trip.get("trip_key"),
-                }
+        if reserve_first and ev_pv_allocation.get("status") not in {
+            "held",
+            "manual_override",
+            "unavailable",
+            "baseline_unavailable",
+            "write_failed",
+        }:
+            return {
+                "status": "force_state_apply_failed",
+                "reason": (
+                    "The GO-E Force State returned an unexpected status; "
+                    "Reserva-first allocation was not confirmed."
+                ),
+                "ev_pv_allocation": ev_pv_allocation,
+                "source": trip.get("source"),
+                "trip_key": trip.get("trip_key"),
+            }
 
         # The go-e needs the live PV/grid/battery feed in both ECO and Next Trip.
         if connected:

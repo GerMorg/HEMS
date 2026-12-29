@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.9.6 alpha / forecast-based coordinated Reserva and EV allocation (hardware validation pending)**
+> **Current status — v0.9.7 alpha / fail-safe GO-E reserve allocation lifecycle (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -189,6 +189,18 @@ is never used as live charging feedback. No new configuration option or sensor
 entity is added; the existing HEMS model-runtime / EV-plan diagnostics expose
 the calculated reserve target, forecast horizon, allocation decision and GO-E
 Force State outcome. Battery-to-EV discharge shifting remains disabled.
+
+
+### GO-E reserve-allocation recovery hardening (v0.9.7)
+
+The optimizer now decides and applies the native GO-E Force State allocation
+before subsequent GO-E baseline capture and schedule writes. This prevents a
+later configuration/write failure from leaving an earlier Reserva-first hold
+unreleased when the vehicle needs energy or the allocation decision changes.
+The saved Force State is also released on missing GO-E mappings/services,
+stale connection data and invalid phase-mode mappings. Failed restoration is
+reported explicitly and retained for retry instead of being silently treated
+as native ECO. A successful manual override remains untouched.
 
 ## Current limitations
 

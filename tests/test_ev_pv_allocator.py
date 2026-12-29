@@ -151,3 +151,42 @@ def test_external_force_state_change_is_respected_on_release(monkeypatch):
     assert states.get("select.test_frc").state == "2"
     assert GOE_EV_PV_FORCE_STATE_ROLE not in history.control_baselines
     assert history.saved == 1
+
+def test_release_helper_surfaces_failed_force_state_restore():
+    adapter = object.__new__(HEMSControlAdapter)
+
+    async def release(**kwargs):
+        assert kwargs == {
+            "reserve_first": False,
+            "schedule_mode": "control_unavailable",
+        }
+        return {
+            "status": "restore_failed",
+            "entity_id": "select.test_frc",
+            "restore": {"failures": [{"role": GOE_EV_PV_FORCE_STATE_ROLE}]},
+        }
+
+    adapter._apply_goe_ev_pv_priority = release
+    result = asyncio.run(adapter._release_goe_reserve_hold())
+
+    assert result["status"] == "force_state_restore_failed"
+    assert result["ev_pv_allocation"]["status"] == "restore_failed"
+    assert result["ev_pv_allocation"]["entity_id"] == "select.test_frc"
+
+
+def test_release_helper_preserves_successful_manual_override_status():
+    adapter = object.__new__(HEMSControlAdapter)
+
+    async def release(**kwargs):
+        return {
+            "status": "manual_override",
+            "entity_id": "select.test_frc",
+            "current_force_state": "2",
+        }
+
+    adapter._apply_goe_ev_pv_priority = release
+    result = asyncio.run(adapter._release_goe_reserve_hold())
+
+    assert result["status"] == "manual_override"
+    assert result["current_force_state"] == "2"
+
