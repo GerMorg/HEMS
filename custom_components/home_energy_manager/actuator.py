@@ -1150,6 +1150,8 @@ class HEMSControlAdapter:
         """Check the value after native number min/max/step normalization."""
         domain = entity_id.split(".", 1)[0]
         state = self.hass.states.get(entity_id)
+        if not _native_state_is_fresh(state):
+            return False
         if domain != "number":
             return self._entity_state_matches(state, domain, value, entity_id)
         if (
