@@ -153,7 +153,7 @@ def infer_next_trip_plan(
             completed_trips.append((open_trip["departure_at"], distance))
         open_trip = None
 
-    for stamp, connected, mileage, mileage_at, connection_at in ordered:
+    for _stamp, connected, mileage, mileage_at, connection_at in ordered:
         new_odometer = False
         if mileage is not None and mileage_at is not None:
             if latest_odometer_at is None or mileage_at > latest_odometer_at:
