@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime as DateTime
 import logging
+from datetime import datetime as DateTime
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
