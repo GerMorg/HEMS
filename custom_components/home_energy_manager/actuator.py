@@ -4304,45 +4304,6 @@ class HEMSControlAdapter:
                 ),
                 "detail": fronius_result,
             }
-        if not ev_control_confirmed:
-            if ev_result.get("status") in {
-                "eco",
-                "automatic_stop",
-                "default_charge",
-                "default_charge_target_reached",
-                "default_charge_waiting_for_energy",
-            }:
-                # The schedule itself succeeded, but the requested EV/Reserva
-                # hand-off did not. Release only a HEMS-owned Force State; manual
-                # Force On/Off remains untouched.
-                recovery = await self._release_goe_reserve_hold()
-            else:
-                # A partially-applied or failed GO-E transition is rolled back
-                # as one unit, including mode, current, phase, timer and Force State.
-                recovery = await self.async_restore_originals(
-                    roles={
-                        "goe_energy_target",
-                        GOE_CHARGE_ENERGY_LIMIT_ROLE,
-                        "goe_stop_time",
-                        "goe_current_limit",
-                        "goe_phase_mode",
-                        "goe_pv_surplus",
-                        "goe_allow_pause",
-                        "goe_logic_mode",
-                        GOE_EV_PV_FORCE_STATE_ROLE,
-                    }
-                )
-            ev_result["control_recovery"] = recovery
-        if ev_control_confirmed and ev_result.get("status") in {
-            "eco",
-            "automatic_stop",
-            "default_charge",
-            "default_charge_target_reached",
-            "default_charge_waiting_for_energy",
-        }:
-            self._goe_applied_mode = ev_result["status"]
-            self._goe_baseline_restore_pending = False
-
         previous_mode = previous_ev_action.get("status") or "unconfirmed"
         next_mode = ev_result.get("status") or "unknown"
         if next_mode != previous_mode:
