@@ -2042,7 +2042,16 @@ class HEMSControlAdapter:
         if manual_trip_priority and self._global_dispatch_action is not None:
             # Remove any previous forced charge/discharge direction before
             # releasing the battery for an explicitly urgent manual trip.
-            await self._release_fronius_control()
+            restore = await self._release_fronius_control()
+            if restore.get("failures"):
+                return {
+                    "status": "baseline_restore_failed",
+                    "reason": (
+                        "The previous Global Optimizer action could not be fully "
+                        "restored before granting manual trip battery priority."
+                    ),
+                    "restore": restore,
+                }
         protect_soc = max(
             float(self._option(
                 CONF_BATTERY_RESERVE_SOC,
