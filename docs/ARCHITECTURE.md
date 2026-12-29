@@ -10,6 +10,27 @@ The `HEMS model runtime` diagnostic sensor reports each model's effective state 
 
 
 
+
+## v0.9.9 timestamp integrity and mobility boundary recovery
+
+All live sensor ages now reject timestamps more than 60 seconds in the future.
+This is applied to general numeric/binary sensor reads, EV connection state,
+GO-E session energy, the Fronius battery power-limit reference and the
+Fronius grid-charge interlock. A bounded 60-second allowance handles small
+clock skew; future-dated readings cannot authorize charging or battery
+dispatch.
+
+The mileage learner now closes a pending return trip before replacing its
+open-trip record when the first newer odometer report is observed at the next
+unplug boundary. This preserves delayed return evidence without treating an
+unchanged odometer report as a completed trip.
+
+Regression coverage includes future and slightly skewed timestamps, stale
+GO-E session authorization, and a delayed return odometer at the next
+departure. These are software-level checks; sensor-clock behavior and trip
+evidence still require observation on the installed HA instance.
+
+
 ## v0.9.8 coordinated GO-E / Fronius fail-safe
 
 The actuator now distinguishes a requested EV/Reserva allocation from a
