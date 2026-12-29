@@ -1192,12 +1192,13 @@ class HEMSControlAdapter:
         service: str,
         service_data: dict,
     ) -> bool:
-        """Call an entity service and verify go-e's reported state transition.
+        """Call a native entity service and verify the resulting reported state.
 
-        go-e APIv2 returns key-write results for these entities, but its ATT/ATE
-        number tags do not expose the integration's explicit output validator.
-        Waiting for the HA entity to report the requested value provides a
-        consistent post-write guard without coupling HEMS to go-e internals.
+        go-e APIv2 may acknowledge a key write before its HA entity updates, so
+        it needs an event-based wait. Fronius' native Modbus write refreshes its
+        coordinator before returning; its current HA state must match at that
+        point. A successful service call alone is not treated as proof that the
+        requested setpoint was applied.
         """
         registry_entry = er.async_get(self.hass).async_get(entity_id)
         verify_goe = bool(registry_entry and registry_entry.platform == GOE_DOMAIN)
@@ -1234,7 +1235,9 @@ class HEMSControlAdapter:
                 blocking=True,
             )
             if not verify_goe:
-                return True
+                return self._entity_state_matches(
+                    self.hass.states.get(entity_id), domain, value, entity_id
+                )
             if self._entity_state_matches(
                 self.hass.states.get(entity_id), domain, value, entity_id
             ):
