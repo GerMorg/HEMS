@@ -1,11 +1,27 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.8  
+**Version:** 0.9.9  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
 
 
+
+
+
+## 0.9.9 – Zeitstempel- und Trip-Historien-Schutz
+
+Alle für Live-Entscheidungen verwendeten Messwerte werden nun auch auf
+Zeitstempel aus der Zukunft geprüft. Mehr als 60 Sekunden Zukunftsdifferenz
+führen zu einem ungültigen Messwert statt zu einem scheinbaren Alter von
+0 Sekunden. Die Prüfung umfasst numerische Sensoren, Verbindungsstatus,
+GO-E-Sitzungsenergie, Fronius WChaMax und den Fronius-Netzladungs-Interlock.
+Eine kleine Abweichung bis 60 Sekunden wird als Uhrtoleranz akzeptiert.
+
+Die Mobilitätslernlogik schließt eine bereits zurückgekehrte Fahrt noch ab,
+wenn der neue Kilometerstand erst mit dem nächsten Absteckereignis sichtbar
+wird. Der noch offene Rückweg wird vor dem Anlegen des nächsten Trips
+ausgewertet und nicht mehr überschrieben.
 
 
 ## 0.9.8 – Koordinierte GO-E-/Fronius-Fehlerbehandlung
