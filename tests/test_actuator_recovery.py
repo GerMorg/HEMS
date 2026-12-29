@@ -120,3 +120,55 @@ def test_shutdown_stays_non_actuating_after_successful_baseline_restore():
 
     assert result["status"] == "shutdown_pending"
     adapter._async_apply_locked.assert_not_awaited()
+
+
+def test_shutdown_waits_for_in_flight_actuation_before_restoring_baselines():
+    async def exercise() -> None:
+        adapter = object.__new__(HEMSControlAdapter)
+        adapter._apply_lock = asyncio.Lock()
+        adapter._shutdown_requested = False
+        adapter._pv_task = None
+        adapter._goe_applied_mode = "eco"
+        adapter._goe_baseline_restore_pending = False
+        adapter._global_dispatch_action = "force_pv_charge"
+        started = asyncio.Event()
+        release = asyncio.Event()
+        sequence = []
+
+        async def apply_locked(data, now):
+            started.set()
+            await release.wait()
+            sequence.append("actuation_finished")
+            return {"status": "active"}
+
+        async def stop():
+            sequence.append("stopped")
+
+        async def restore():
+            sequence.append("baselines_restored")
+            return {"restored": ["select.goe_frc"], "failures": []}
+
+        adapter._async_apply_locked = apply_locked
+        adapter.async_stop = stop
+        adapter.async_restore_originals = restore
+
+        applying = asyncio.create_task(
+            adapter.async_apply({}, datetime.now(UTC))
+        )
+        await started.wait()
+        shutting_down = asyncio.create_task(adapter.async_shutdown())
+        await asyncio.sleep(0)
+        assert sequence == []
+
+        release.set()
+        result, restore_result = await asyncio.gather(applying, shutting_down)
+        assert result["status"] == "active"
+        assert not restore_result["failures"]
+        assert sequence == [
+            "actuation_finished",
+            "stopped",
+            "baselines_restored",
+        ]
+        assert adapter._shutdown_requested is True
+
+    asyncio.run(exercise())
