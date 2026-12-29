@@ -175,6 +175,10 @@ def infer_next_trip_plan(
                 and open_trip.get("start_odometer_at") is not None
                 and latest_odometer_at is not None
                 and latest_odometer_at > open_trip["start_odometer_at"]
+                # A report timestamp after the next physical unplug cannot be
+                # assigned to the previous journey: it may already include
+                # distance from the newly started trip.
+                and latest_odometer_at <= connection_at + timedelta(seconds=60)
             ):
                 open_trip["end_odometer_km"] = latest_odometer
                 open_trip["end_odometer_at"] = latest_odometer_at
