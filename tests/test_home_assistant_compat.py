@@ -3363,3 +3363,26 @@ def test_numeric_actuator_noop_comparison_rejects_stale_native_state() -> None:
     adapter._option = Mock(return_value=None)
 
     assert adapter._entity_value_matches("number.fronius_limit", 20) is False
+
+
+def test_base_and_localized_config_flow_translation_keys_are_aligned() -> None:
+    root = Path(__file__).parents[1] / "custom_components" / "home_energy_manager"
+    sources = [
+        json.loads((root / "strings.json").read_text()),
+        json.loads((root / "translations" / "en.json").read_text()),
+        json.loads((root / "translations" / "de.json").read_text()),
+    ]
+
+    def flattened_keys(value: dict, prefix: str = "") -> set[str]:
+        keys: set[str] = set()
+        for key, child in value.items():
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(child, dict):
+                keys.update(flattened_keys(child, path))
+            else:
+                keys.add(path)
+        return keys
+
+    expected = flattened_keys(sources[0])
+    assert flattened_keys(sources[1]) == expected
+    assert flattened_keys(sources[2]) == expected
