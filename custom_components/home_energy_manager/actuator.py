@@ -1978,6 +1978,43 @@ class HEMSControlAdapter:
                 "reason": "Battery SoC must be fresh within 15 minutes.",
             }
 
+        if (
+            isinstance(ev_control, dict)
+            and ev_control.get("ev_control_confirmed") is False
+        ):
+            # A failed GO-E transition or an unconfirmed manual Force State
+            # hand-off must not be followed by the legacy Fronius policy, which
+            # has no trustworthy EV allocation. The global optimizer can still
+            # apply its conservative household-only discharge cap.
+            global_dispatch = await self._apply_global_battery_dispatch(
+                data, now, ev_control=ev_control
+            )
+            if global_dispatch is not None and (
+                global_dispatch.get("managed")
+                or global_dispatch.get("status")
+                in {"write_failed", "baseline_restore_failed"}
+            ):
+                return global_dispatch
+            restore = await self._release_fronius_control()
+            if restore.get("failures"):
+                return {
+                    "status": "baseline_restore_failed",
+                    "reason": (
+                        "GO-E control is unconfirmed and previous Fronius "
+                        "setpoints could not be restored."
+                    ),
+                    "restore": restore,
+                }
+            return {
+                "status": "ev_control_unconfirmed",
+                "reason": (
+                    "Fronius forced dispatch is suppressed because the GO-E "
+                    "schedule or requested EV/Reserva allocation was not confirmed. "
+                    "Native Fronius self-consumption remains in control."
+                ),
+                "ev_control_recovery": ev_control.get("control_recovery"),
+            }
+
         manual_trip_priority = bool(
             ev_control
             and ev_control.get("source") == "manual_trip"
