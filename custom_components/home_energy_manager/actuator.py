@@ -132,6 +132,20 @@ def _goe_control_result_is_confirmed(result: dict[str, Any]) -> bool:
     return True
 
 
+def _goe_force_state_failure_requires_abort(
+    allocation: dict[str, Any] | None,
+) -> bool:
+    """Abort when Force State restoration is pending or ownership is uncertain."""
+    if not isinstance(allocation, dict):
+        return True
+    status = allocation.get("status")
+    return status in {
+        "restore_failed",
+        "release_waiting_for_entity",
+        "baseline_recovery_blocked",
+    } or (status == "write_failed" and bool(allocation.get("managed")))
+
+
 def _boolean_state(
     hass: HomeAssistant, entity_id: str | None, now: datetime
 ) -> tuple[bool | None, float | None]:
@@ -3418,14 +3432,7 @@ class HEMSControlAdapter:
             reserve_first=reserve_first,
             schedule_mode=str(schedule.get("mode") or "unknown"),
         )
-        if ev_pv_allocation.get("status") in {
-            "restore_failed",
-            "release_waiting_for_entity",
-            "baseline_recovery_blocked",
-        } or (
-            ev_pv_allocation.get("status") == "write_failed"
-            and ev_pv_allocation.get("managed")
-        ):
+        if _goe_force_state_failure_requires_abort(ev_pv_allocation):
             return {
                 "status": "force_state_restore_failed",
                 "reason": (
