@@ -566,6 +566,7 @@ def recommend_global_dispatch(
     base_grid_without_battery_kw = (
         projected - battery_power_kw if projected is not None else None
     )
+    ev_priority = bool(ev_priority and ev_control_confirmed)
     ev_shortfall = _finite(ev_charge_shortfall_wh)
     ev_has_known_shortfall = ev_shortfall is not None
     ev_needs_energy = ev_has_known_shortfall and ev_shortfall > 100.0
