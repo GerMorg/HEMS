@@ -199,6 +199,7 @@ class HEMSControlAdapter:
         self.options = coordinator.options
         self._baseline_lock = asyncio.Lock()
         self._apply_lock = asyncio.Lock()
+        self._shutdown_requested = False
         self._pv_task: asyncio.Task | None = None
         self._pv_unsub = None
         self._pv_last_sent = 0.0
@@ -4295,6 +4296,21 @@ class HEMSControlAdapter:
     async def async_apply(self, data: dict, now: datetime) -> dict:
         """Serialize device decisions so overlapping refreshes cannot race setpoints."""
         async with self._apply_lock:
+            if self._shutdown_requested:
+                await self.async_stop()
+                restore = await self.async_restore_originals()
+                return {
+                    "status": (
+                        "baseline_recovery_blocked"
+                        if restore.get("failures")
+                        else "shutdown_pending"
+                    ),
+                    "reason": (
+                        "HEMS is retrying saved device baselines before unloading; "
+                        "new device ownership is disabled."
+                    ),
+                    "baseline_restore": restore,
+                }
             return await self._async_apply_locked(data, now)
 
     async def _async_apply_locked(self, data: dict, now: datetime) -> dict:
@@ -4728,7 +4744,8 @@ class HEMSControlAdapter:
         return {"restored": restored, "failures": failures}
 
     async def async_shutdown(self) -> dict[str, Any]:
-        """Cancel timers and restore mapped device setpoints before integration unload."""
+        """Disable new control ownership and restore device setpoints before unload."""
+        self._shutdown_requested = True
         await self.async_stop()
         if self._pv_task is not None and not self._pv_task.done():
             self._pv_task.cancel()
