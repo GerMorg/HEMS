@@ -1,11 +1,44 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.8  
+**Version:** 0.9.9  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
 
 
+
+
+
+## 0.9.9 – Zeitstempel- und Trip-Historien-Schutz
+
+Alle für Live-Entscheidungen verwendeten Messwerte werden nun auch auf
+Zeitstempel aus der Zukunft geprüft. Mehr als 60 Sekunden Zukunftsdifferenz
+führen zu einem ungültigen Messwert statt zu einem scheinbaren Alter von
+0 Sekunden. Die Prüfung umfasst numerische Sensoren, Verbindungsstatus,
+GO-E-Sitzungsenergie, Fronius WChaMax und den Fronius-Netzladungs-Interlock.
+Eine kleine Abweichung bis 60 Sekunden wird als Uhrtoleranz akzeptiert.
+Auch ein vermeintlich bereits korrekter Aktorwert wird nur dann als No-op
+anerkannt, wenn der native HA-Zustand höchstens fünf Minuten alt ist. Das
+gilt ebenso für dynamische GO-E-Strom-/DWO-Grenzen und den 16-A-Adapterstatus.
+Nach einem Fronius-Serviceaufruf muss der offizielle Modbus-Refresh den
+angeforderten Wert zurückmelden, bevor HEMS den Schreibvorgang bestätigt.
+
+Die Mobilitätslernlogik speichert den tatsächlichen `last_changed`-Zeitpunkt
+des GO-E-Verbindungsstatus getrennt vom Zeitpunkt, zu dem HEMS den Zustand
+beobachtet. Dadurch werden Abfahrts- und Rückkehrzeiten auch nach verzögerter
+Abfrage oder einem HA-Neustart nicht künstlich verschoben.
+
+Eine bereits zurückgekehrte Fahrt wird zudem noch abgeschlossen, wenn der
+neue Kilometerstand erst mit dem nächsten Absteckereignis sichtbar wird. Der
+offene Rückweg wird vor dem Anlegen des nächsten Trips ausgewertet und nicht
+mehr überschrieben.
+
+Auch das Entladen der HEMS-Integration ist an die Rückstellung aller
+gespeicherten GO-E- und Fronius-Ausgangswerte gebunden. Scheitert ein Restore,
+bleiben die HA-Entity-Plattformen geladen. HEMS wechselt in einen
+reinen Wiederherstellungsmodus: Es versucht die gespeicherten Werte erneut,
+erteilt aber keine neuen Lade- oder Batterie-Steuerbefehle. Erst nach
+bestätigter Rückstellung wird das Entladen freigegeben.
 
 
 ## 0.9.8 – Koordinierte GO-E-/Fronius-Fehlerbehandlung

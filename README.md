@@ -4,7 +4,7 @@
 
 HEMS is being developed for a coordinated home energy system built around a Fronius GEN24/Reserva battery, a go-e charging station and Volkswagen vehicle telemetry. Its goal is to make PV production, household demand, battery state, EV charging and grid-capacity costs visible in one place, then develop safe, explainable optimization on top. Device-level protections remain in the native Fronius and go-e systems.
 
-> **Current status — v0.9.7 alpha / fail-safe GO-E reserve allocation lifecycle (hardware validation pending)**
+> **Current status — v0.9.9 alpha / coordinated GO-E–Fronius fail-safe recovery (hardware validation pending)**
 >
 > - Home Assistant UI setup with German and English guided configuration.
 > - Separate import and export power sensors plus true PV-generator production; for Fronius GEN24 use SolarNet Power photovoltaics, never total inverter AC output. A legacy signed grid sensor remains a fallback.
@@ -24,7 +24,7 @@ HEMS is being developed for a coordinated home energy system built around a Fron
 > - Austrian statutory public holidays, regional patron/school-free days, standard state-specific school breaks (autumn, Christmas, semester, Easter, Pentecost and summer), bridge days and an optional read-only Home Assistant calendar for local exceptions or household absences.
 > - Time-weighted 15-minute grid-import metering: trapezoidal integration between samples, conservative rejection after material gaps, a live mean-to-date and a projected quarter-hour mean for Shadow peak-shaving recommendations.
 > - Lean sensor inventory: core measurements, key forecasts and outcome metrics remain separate entities; intermediate values are grouped as attributes and retired HEMS entity IDs are removed safely.
-> - **Opt-in active control (disabled by default):** guarded go-e ECO/PV-surplus and distance-based departure planning with a one-time ID.4 SoC planning snapshot, a persisted GO-E Wh target, and GO-E-only live charging feedback, Fronius battery-discharge release above the configured protection reserve, GO-e setpoint readback with bounded timeout and transition-aware baseline restoration.
+> - **Opt-in active control (disabled by default):** coordinated GO-E/Reserva allocation with confirmed Force State ownership, same-cycle Fronius decisions, grouped rollback and recovery blocking. Future-dated telemetry is rejected and Fronius setpoints require confirmed native readback. Guarded go-e ECO/PV-surplus and distance-based departure planning with a one-time ID.4 SoC planning snapshot, a persisted GO-E Wh target, and GO-E-only live charging feedback, Fronius battery-discharge release above the configured protection reserve, GO-e setpoint readback with bounded timeout and transition-aware baseline restoration.
 
 ## ID.4 battery baseline and trip priority
 

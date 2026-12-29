@@ -146,6 +146,31 @@ def _goe_force_state_failure_requires_abort(
     } or (status == "write_failed" and bool(allocation.get("managed")))
 
 
+def _state_age_seconds(stamp: datetime | None, now: datetime) -> float | None:
+    """Return a safe age; reject timestamps more than one minute in the future."""
+    if stamp is None:
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
+    age = (now - stamp).total_seconds()
+    if age < -60:
+        return None
+    return max(0.0, age)
+
+
+def _native_state_is_fresh(state, *, maximum_age_seconds: int = 300) -> bool:
+    """Require a timestamped native state before treating it as a live capability or readback."""
+    if state is None:
+        return False
+    stamp = (
+        getattr(state, "last_reported", None)
+        or getattr(state, "last_updated", None)
+        or getattr(state, "last_changed", None)
+    )
+    age = _state_age_seconds(stamp, datetime.now(UTC))
+    return age is not None and age <= maximum_age_seconds
+
+
 def _boolean_state(
     hass: HomeAssistant, entity_id: str | None, now: datetime
 ) -> tuple[bool | None, float | None]:
@@ -156,9 +181,9 @@ def _boolean_state(
     if state is None or state.state not in {"on", "off"}:
         return None, None
     stamp = getattr(state, "last_reported", None) or state.last_updated or state.last_changed
-    if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=UTC)
-    age = max(0.0, (now - stamp).total_seconds())
+    age = _state_age_seconds(stamp, now)
+    if age is None:
+        return None, None
     if age > EV_CONNECTION_MAX_AGE_SECONDS:
         return None, age
     return state.state == "on", age
@@ -174,6 +199,7 @@ class HEMSControlAdapter:
         self.options = coordinator.options
         self._baseline_lock = asyncio.Lock()
         self._apply_lock = asyncio.Lock()
+        self._shutdown_requested = False
         self._pv_task: asyncio.Task | None = None
         self._pv_unsub = None
         self._pv_last_sent = 0.0
@@ -689,9 +715,14 @@ class HEMSControlAdapter:
             or state.last_updated
             or state.last_changed
         )
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
-        age = max(0.0, (now - stamp).total_seconds())
+        age = _state_age_seconds(stamp, now)
+        if age is None:
+            return (
+                None,
+                None,
+                "The go-e session energy counter has a missing or future timestamp; "
+                "the session ledger cannot be used for charging authorization.",
+            )
         if age > GOE_SESSION_ENERGY_MAX_AGE_SECONDS:
             return (
                 None,
@@ -894,7 +925,10 @@ class HEMSControlAdapter:
         if not entity_id or entity_id.split(".", 1)[0] != "number":
             return None
         state = self.hass.states.get(entity_id)
-        if state is None or state.state in {"unavailable", "none", ""}:
+        if (
+            not _native_state_is_fresh(state)
+            or state.state in {"unavailable", "none", ""}
+        ):
             return None
         if (
             state.state == "unknown"
@@ -966,7 +1000,10 @@ class HEMSControlAdapter:
             )
             return None
         adapter_state = self.hass.states.get(adapter_entry.entity_id)
-        if adapter_state is None or adapter_state.state not in {"on", "off"}:
+        if (
+            not _native_state_is_fresh(adapter_state)
+            or adapter_state.state not in {"on", "off"}
+        ):
             _LOGGER.warning(
                 "HEMS cannot verify the go-e 16 A adapter state; "
                 "scheduled charging is blocked."
@@ -1015,6 +1052,19 @@ class HEMSControlAdapter:
             if is_energy_limit:
                 self._goe_energy_limit_entity_id = entity_id
             if state is None or state.state in {"unavailable", "none", ""}:
+                return False
+            stamp = (
+                getattr(state, "last_reported", None)
+                or state.last_updated
+                or state.last_changed
+            )
+            state_age = _state_age_seconds(stamp, datetime.now(UTC))
+            if state_age is None or state_age > 300:
+                _LOGGER.warning(
+                    "HEMS refuses to capture %s: the current device state is missing, "
+                    "future-dated or older than 5 minutes.",
+                    entity_id,
+                )
                 return False
             domain = entity_id.split(".", 1)[0]
             if is_energy_limit and state.state == "unknown":
@@ -1100,6 +1150,8 @@ class HEMSControlAdapter:
         """Check the value after native number min/max/step normalization."""
         domain = entity_id.split(".", 1)[0]
         state = self.hass.states.get(entity_id)
+        if not _native_state_is_fresh(state):
+            return False
         if domain != "number":
             return self._entity_state_matches(state, domain, value, entity_id)
         if (
@@ -1140,7 +1192,9 @@ class HEMSControlAdapter:
         value: object,
         entity_id: str | None = None,
     ) -> bool:
-        """Compare a reported HA state with a normalized actuator setpoint."""
+        """Compare a fresh reported HA state with a normalized actuator setpoint."""
+        if not _native_state_is_fresh(state):
+            return False
         if (
             self._is_goe_energy_limit_entity(entity_id)
             and domain == "number"
@@ -1175,12 +1229,13 @@ class HEMSControlAdapter:
         service: str,
         service_data: dict,
     ) -> bool:
-        """Call an entity service and verify go-e's reported state transition.
+        """Call a native entity service and verify the resulting reported state.
 
-        go-e APIv2 returns key-write results for these entities, but its ATT/ATE
-        number tags do not expose the integration's explicit output validator.
-        Waiting for the HA entity to report the requested value provides a
-        consistent post-write guard without coupling HEMS to go-e internals.
+        go-e APIv2 may acknowledge a key write before its HA entity updates, so
+        it needs an event-based wait. Fronius' native Modbus write refreshes its
+        coordinator before returning; its current HA state must match at that
+        point. A successful service call alone is not treated as proof that the
+        requested setpoint was applied.
         """
         registry_entry = er.async_get(self.hass).async_get(entity_id)
         verify_goe = bool(registry_entry and registry_entry.platform == GOE_DOMAIN)
@@ -1217,7 +1272,9 @@ class HEMSControlAdapter:
                 blocking=True,
             )
             if not verify_goe:
-                return True
+                return self._entity_state_matches(
+                    self.hass.states.get(entity_id), domain, value, entity_id
+                )
             if self._entity_state_matches(
                 self.hass.states.get(entity_id), domain, value, entity_id
             ):
@@ -1250,7 +1307,10 @@ class HEMSControlAdapter:
         is_energy_limit = (
             domain == "number" and self._is_goe_energy_limit_entity(entity_id)
         )
-        if state is None or state.state in {"unavailable", "none", ""}:
+        if (
+            not _native_state_is_fresh(state)
+            or state.state in {"unavailable", "none", ""}
+        ):
             return False
         if state.state == "unknown" and not is_energy_limit:
             return False
@@ -1380,6 +1440,17 @@ class HEMSControlAdapter:
             self._global_dispatch_action = None
         return restore
 
+    async def _restore_fronius_or_error(self, reason: str) -> dict[str, Any] | None:
+        """Return a visible failure when native Fronius baselines cannot be restored."""
+        restore = await self._release_fronius_control()
+        if not restore.get("failures"):
+            return None
+        return {
+            "status": "baseline_restore_failed",
+            "reason": reason,
+            "restore": restore,
+        }
+
     def _fronius_global_entities_ready(
         self, now: datetime
     ) -> tuple[bool, str | None, float | None]:
@@ -1456,12 +1527,11 @@ class HEMSControlAdapter:
             or state.last_updated
             or state.last_changed
         )
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
-        age = max(0.0, (now - stamp).total_seconds())
-        if age > 900:
+        age = _state_age_seconds(stamp, now)
+        if age is None or age > 900:
             return False, (
-                "Fronius Battery power limit reference is stale; forced dispatch is blocked."
+                "Fronius Battery power limit reference has a missing, future or stale "
+                "timestamp; forced dispatch is blocked."
             ), None
         try:
             reference_w = float(state.state)
@@ -1730,9 +1800,7 @@ class HEMSControlAdapter:
                     or grid_state.last_updated
                     or grid_state.last_changed
                 )
-                if stamp.tzinfo is None:
-                    stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
-                grid_state_age = max(0.0, (now - stamp).total_seconds())
+                grid_state_age = _state_age_seconds(stamp, now)
             if (
                 grid_state is None
                 or grid_state.state != "off"
@@ -1986,7 +2054,11 @@ class HEMSControlAdapter:
     ) -> dict:
         """Apply battery policy, releasing the cap for a priority manual departure."""
         if not self._fronius_watchdog_ready():
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "Fronius is not ready and its previous battery setpoints could not be restored."
+            )
+            if restore_error:
+                return restore_error
             return {
                 "status": "not_ready",
                 "reason": (
@@ -1998,7 +2070,11 @@ class HEMSControlAdapter:
         sensor_ages = data.get("sensor_age_seconds", {})
         battery_soc_age = sensor_ages.get("battery_soc")
         if battery_soc_age is None or battery_soc_age > 900:
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "Battery SoC is stale and previous Fronius battery setpoints could not be restored."
+            )
+            if restore_error:
+                return restore_error
             return {
                 "status": "stale_battery_soc",
                 "reason": "Battery SoC must be fresh within 15 minutes.",
@@ -2102,7 +2178,12 @@ class HEMSControlAdapter:
             number_ok = await self._write_entity(number_id, 100)
             switch_ok = await self._write_entity(switch_id, True)
             if not number_ok or not switch_ok:
-                await self._release_fronius_control()
+                restore_error = await self._restore_fronius_or_error(
+                    "Fronius rejected the manual-trip release "
+                "and its previous limits could not be restored."
+                )
+                if restore_error:
+                    return restore_error
                 return {
                     "status": "write_failed",
                     "reason": "Fronius could not release battery discharge for the priority trip.",
@@ -2129,20 +2210,35 @@ class HEMSControlAdapter:
             return global_dispatch
 
         if data.get("quarter_import_status") != "ready":
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "Grid projection is unavailable and previous "
+                "Fronius battery setpoints could not be restored."
+            )
+            if restore_error:
+                return restore_error
             return {
                 "status": "grid_data_unavailable",
                 "reason": "A complete, fresh quarter-hour net-grid projection is required.",
             }
         if data.get("pv_forecast_age_seconds") is None or data["pv_forecast_age_seconds"] > 21_600:
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "The PV forecast is stale and previous "
+                "Fronius battery setpoints could not be restored."
+            )
+            if restore_error:
+                return restore_error
             return {
                 "status": "stale_pv_forecast",
                 "reason": "The PV forecast must be no older than six hours.",
             }
         load_age = data.get("load_forecast_sample_age_seconds")
         if load_age is None or load_age > 3600:
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "The household-load sample is stale and "
+                "previous Fronius setpoints could not be restored."
+            )
+            if restore_error:
+                return restore_error
             return {
                 "status": "stale_load_forecast",
                 "reason": "A valid household-load sample no older than one hour is required.",
@@ -2177,12 +2273,21 @@ class HEMSControlAdapter:
             ),
         )
         if plan.get("limit_pct") is None:
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "The Fronius plan is unavailable and previous battery limits could not be restored."
+            )
+            if restore_error:
+                return {**restore_error, "decision": plan}
             return plan
         if float(plan["limit_pct"]) >= 100.0:
             # Normal operation needs no active Fronius cap. Do not enable a
             # redundant 100% limiter or claim ownership without a real adjustment.
-            await self._release_fronius_control()
+            restore_error = await self._restore_fronius_or_error(
+                "Native Fronius control should resume, but "
+                "previous battery limits could not be restored."
+            )
+            if restore_error:
+                return {**restore_error, "decision": plan}
             return plan
 
         number_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
@@ -2201,12 +2306,22 @@ class HEMSControlAdapter:
         number_ok = await self._write_entity(number_id, plan["limit_pct"])
         switch_ok = await self._write_entity(switch_id, True)
         if not number_ok or not switch_ok:
-            await self.async_restore_originals(
+            restore = await self.async_restore_originals(
                 roles={"fronius_discharge_limit", "fronius_discharge_limit_switch"}
             )
+            if restore.get("failures"):
+                return {
+                    "status": "baseline_restore_failed",
+                    "reason": (
+                        "The Fronius control write failed and its original values "
+                        "could not be completely restored."
+                    ),
+                    "restore": restore,
+                }
             return {
                 "status": "write_failed",
                 "reason": "The Fronius control entities did not accept the requested value.",
+                "restore": restore,
             }
         return plan
 
@@ -4183,6 +4298,21 @@ class HEMSControlAdapter:
     async def async_apply(self, data: dict, now: datetime) -> dict:
         """Serialize device decisions so overlapping refreshes cannot race setpoints."""
         async with self._apply_lock:
+            if getattr(self, "_shutdown_requested", False):
+                await self.async_stop()
+                restore = await self.async_restore_originals()
+                return {
+                    "status": (
+                        "baseline_recovery_blocked"
+                        if restore.get("failures")
+                        else "shutdown_pending"
+                    ),
+                    "reason": (
+                        "HEMS is retrying saved device baselines before unloading; "
+                        "new device ownership is disabled."
+                    ),
+                    "baseline_restore": restore,
+                }
             return await self._async_apply_locked(data, now)
 
     async def _async_apply_locked(self, data: dict, now: datetime) -> dict:
@@ -4320,7 +4450,42 @@ class HEMSControlAdapter:
                 "HEMS Fronius controller failed",
                 exc_info=(type(err), err, err.__traceback__),
             )
-            fronius_result = {"status": "error", "reason": str(err)[:250]}
+            try:
+                fronius_restore = await self._release_fronius_control()
+            except Exception as restore_err:  # noqa: BLE001 - report the failed safety rollback
+                self._baseline_recovery_blocked = True
+                _LOGGER.error(
+                    "HEMS Fronius rollback raised an exception",
+                    exc_info=(
+                        type(restore_err),
+                        restore_err,
+                        restore_err.__traceback__,
+                    ),
+                )
+                fronius_result = {
+                    "status": "baseline_restore_failed",
+                    "reason": (
+                        "The Fronius controller raised an error and its native "
+                        "baseline restoration also raised an error."
+                    ),
+                    "error": str(err)[:250],
+                    "restore_error": str(restore_err)[:250],
+                }
+            else:
+                fronius_result = {
+                    "status": (
+                        "baseline_restore_failed"
+                        if fronius_restore.get("failures")
+                        else "error"
+                    ),
+                    "reason": (
+                        "The Fronius controller raised an error; its previous "
+                        "native setpoints could not be fully restored."
+                        if fronius_restore.get("failures")
+                        else str(err)[:250]
+                    ),
+                    "restore": fronius_restore,
+                }
         if self._baseline_recovery_blocked:
             fronius_result = {
                 "status": "baseline_recovery_blocked",
@@ -4580,17 +4745,23 @@ class HEMSControlAdapter:
         await self.history.async_save(force=True)
         return {"restored": restored, "failures": failures}
 
-    async def async_shutdown(self) -> None:
-        """Cancel timers and restore mapped device setpoints to their baselines."""
-        await self.async_stop()
-        if self._pv_task is not None and not self._pv_task.done():
-            self._pv_task.cancel()
-            try:
-                await self._pv_task
-            except asyncio.CancelledError:
-                pass
-        restore = await self.async_restore_originals()
-        if not restore["failures"]:
-            self._goe_applied_mode = None
-            self._goe_baseline_restore_pending = False
-            self._global_dispatch_action = None
+    async def async_shutdown(self) -> dict[str, Any]:
+        """Drain in-flight control before restoring device setpoints for unload."""
+        # Set the gate before waiting for the lock so no subsequent coordinator
+        # refresh can enter a new actuation cycle. A cycle already holding the
+        # lock is allowed to finish; restoration then runs strictly afterwards.
+        self._shutdown_requested = True
+        async with self._apply_lock:
+            await self.async_stop()
+            if self._pv_task is not None and not self._pv_task.done():
+                self._pv_task.cancel()
+                try:
+                    await self._pv_task
+                except asyncio.CancelledError:
+                    pass
+            restore = await self.async_restore_originals()
+            if not restore["failures"]:
+                self._goe_applied_mode = None
+                self._goe_baseline_restore_pending = False
+                self._global_dispatch_action = None
+            return restore

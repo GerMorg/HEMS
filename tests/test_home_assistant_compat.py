@@ -995,7 +995,14 @@ def test_goe_baseline_is_restored_only_when_leaving_next_trip() -> None:
 
 def test_goe_number_write_normalizes_before_treating_equal_state_as_noop() -> None:
     async def exercise() -> None:
-        state = SimpleNamespace(state="6.2", attributes={})
+        now = datetime.now(UTC)
+        state = SimpleNamespace(
+            state="6.2",
+            attributes={},
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
         service = AsyncMock(return_value=True)
         adapter = HEMSControlAdapter(
             SimpleNamespace(states=SimpleNamespace(get=lambda entity_id: state)),
@@ -1166,7 +1173,9 @@ def test_goe_energy_limit_discovers_sibling_entities_from_the_same_charger(monke
     assert adapter._is_goe_energy_limit_entity("number.custom_energy_cap")
 
 
-def test_goe_dwo_number_limits_normalise_kwh_step_and_wh_target() -> None:
+def test_goe_number_limits_reject_stale_native_capability_metadata() -> None:
+    now = datetime.now(UTC)
+    stale = now - timedelta(minutes=6)
     dwo_state = SimpleNamespace(
         state="unknown",
         attributes={
@@ -1175,6 +1184,37 @@ def test_goe_dwo_number_limits_normalise_kwh_step_and_wh_target() -> None:
             "max": 1000.0,
             "step": 10.0,
         },
+        last_reported=stale,
+        last_updated=stale,
+        last_changed=stale,
+    )
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(
+            states=SimpleNamespace(
+                get=lambda entity_id: (
+                    dwo_state if entity_id == "number.custom_dwo" else None
+                )
+            )
+        ),
+        SimpleNamespace(options={}, history=SimpleNamespace()),
+    )
+    adapter._goe_energy_limit_entity_id = "number.custom_dwo"
+    assert adapter._number_limits("number.custom_dwo") is None
+
+
+def test_goe_dwo_number_limits_normalise_kwh_step_and_wh_target() -> None:
+    now = datetime.now(UTC)
+    dwo_state = SimpleNamespace(
+        state="unknown",
+        attributes={
+            "unit_of_measurement": "kWh",
+            "min": 0.0,
+            "max": 1000.0,
+            "step": 10.0,
+        },
+        last_reported=now,
+        last_updated=now,
+        last_changed=now,
     )
     adapter = HEMSControlAdapter(
         SimpleNamespace(
@@ -1563,22 +1603,55 @@ def test_default_charge_waiting_statuses_are_recognised_as_owned_modes() -> None
     assert adapter._should_restore_goe_schedule_baseline("eco")
 
 
-def test_goe_entity_state_matching_accepts_native_readback() -> None:
-    """The verifier compares number, select and switch values to native HA states."""
+def test_goe_entity_state_matching_accepts_only_fresh_native_readback() -> None:
+    """The verifier compares supported values only when the HA state is fresh."""
+    now = datetime.now(UTC)
+    fresh = {
+        "last_reported": now,
+        "last_updated": now,
+        "last_changed": now,
+    }
     adapter = HEMSControlAdapter(
         SimpleNamespace(),
         SimpleNamespace(options={}, history=SimpleNamespace()),
     )
-    assert adapter._entity_state_matches(SimpleNamespace(state="12"), "number", 12)
-    assert adapter._entity_state_matches(SimpleNamespace(state="5"), "select", "5")
-    assert adapter._entity_state_matches(SimpleNamespace(state="on"), "switch", True)
-    assert not adapter._entity_state_matches(SimpleNamespace(state="off"), "switch", True)
-    assert not adapter._entity_state_matches(SimpleNamespace(state="unknown"), "number", 12)
+    assert adapter._entity_state_matches(
+        SimpleNamespace(state="12", **fresh), "number", 12
+    )
+    assert adapter._entity_state_matches(
+        SimpleNamespace(state="5", **fresh), "select", "5"
+    )
+    assert adapter._entity_state_matches(
+        SimpleNamespace(state="on", **fresh), "switch", True
+    )
+    assert not adapter._entity_state_matches(
+        SimpleNamespace(state="off", **fresh), "switch", True
+    )
+    stale = now - timedelta(minutes=6)
+    assert not adapter._entity_state_matches(
+        SimpleNamespace(
+            state="12",
+            last_reported=stale,
+            last_updated=stale,
+            last_changed=stale,
+        ),
+        "number",
+        12,
+    )
+    assert not adapter._entity_state_matches(
+        SimpleNamespace(state="unknown", **fresh), "number", 12
+    )
 
 
 def test_goe_write_waits_for_entity_readback_and_unsubscribes(monkeypatch) -> None:
     async def exercise() -> None:
-        state = SimpleNamespace(state="6")
+        now = datetime.now(UTC)
+        state = SimpleNamespace(
+            state="6",
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
         tracking = {}
         unsubscribed = []
 
@@ -1593,6 +1666,9 @@ def test_goe_write_waits_for_entity_readback_and_unsubscribes(monkeypatch) -> No
         async def service_call(*args, **kwargs):
             def report_state() -> None:
                 state.state = "12"
+                state.last_reported = datetime.now(UTC)
+                state.last_updated = state.last_reported
+                state.last_changed = state.last_reported
                 tracking["listener"](
                     SimpleNamespace(data={"new_state": state})
                 )
@@ -1628,7 +1704,13 @@ def test_goe_write_waits_for_entity_readback_and_unsubscribes(monkeypatch) -> No
 
 def test_goe_write_returns_false_without_entity_readback(monkeypatch) -> None:
     async def exercise() -> None:
-        state = SimpleNamespace(state="6")
+        now = datetime.now(UTC)
+        state = SimpleNamespace(
+            state="6",
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
         unsubscribed = []
 
         class FakeRegistry:
@@ -3128,3 +3210,156 @@ def test_fronius_managed_action_transition_keeps_native_baselines_captured() -> 
         assert len(writes) == 12
 
     asyncio.run(exercise())
+
+
+def test_sensor_readers_reject_future_timestamps_but_allow_small_clock_skew() -> None:
+    now = datetime.now(UTC)
+    future = now + timedelta(minutes=5)
+    state = SimpleNamespace(
+        state="1250",
+        attributes={"unit_of_measurement": "W"},
+        last_reported=future,
+        last_updated=future,
+        last_changed=future,
+    )
+    binary_state = SimpleNamespace(
+        state="on",
+        attributes={},
+        last_reported=future,
+        last_updated=future,
+        last_changed=future,
+    )
+    states = {
+        "sensor.future_power": state,
+        "binary_sensor.future_connected": binary_state,
+    }
+    hass = SimpleNamespace(states=SimpleNamespace(get=states.get))
+
+    value, unit, age, status, _ = _read_numeric_state(
+        hass, "sensor.future_power", now, max_age_seconds=120
+    )
+    assert value == 1250
+    assert unit == "W"
+    assert age == -300
+    assert status == "future_timestamp"
+    assert _read_binary_state(
+        hass, "binary_sensor.future_connected", now, max_age_seconds=None
+    ) == (None, -300)
+    assert actuator_module._boolean_state(
+        hass, "binary_sensor.future_connected", now
+    ) == (None, None)
+    assert actuator_module._state_age_seconds(future, now) is None
+    assert actuator_module._state_age_seconds(
+        now + timedelta(seconds=30), now
+    ) == 0.0
+
+    small_skew = now + timedelta(seconds=30)
+    state.last_reported = small_skew
+    binary_state.last_reported = small_skew
+    assert _read_numeric_state(
+        hass, "sensor.future_power", now, max_age_seconds=120
+    )[2:4] == (0.0, "ok")
+    assert _read_binary_state(
+        hass, "binary_sensor.future_connected", now, max_age_seconds=None
+    ) == (True, 0.0)
+
+
+def test_fronius_write_requires_modbus_refresh_readback(monkeypatch) -> None:
+    async def exercise(*, reports_requested_value: bool) -> bool:
+        now = datetime.now(UTC)
+        state = SimpleNamespace(
+            state="10",
+            last_reported=now,
+            last_updated=now,
+            last_changed=now,
+        )
+        class FakeRegistry:
+            def async_get(self, entity_id):
+                return SimpleNamespace(platform="fronius")
+
+        async def service_call(*args, **kwargs):
+            if reports_requested_value:
+                state.state = "20"
+                state.last_reported = datetime.now(UTC)
+                state.last_updated = state.last_reported
+                state.last_changed = state.last_reported
+
+        hass = SimpleNamespace(
+            states=SimpleNamespace(get=lambda entity_id: state),
+            services=SimpleNamespace(async_call=AsyncMock(side_effect=service_call)),
+        )
+        monkeypatch.setattr(actuator_module.er, "async_get", lambda _hass: FakeRegistry())
+        adapter = HEMSControlAdapter(
+            hass,
+            SimpleNamespace(options={}, history=SimpleNamespace()),
+        )
+        return await adapter._call_entity_service(
+            "number.fronius_battery_limit",
+            "number",
+            20,
+            "number",
+            "set_value",
+            {"entity_id": "number.fronius_battery_limit", "value": 20},
+        )
+
+    assert asyncio.run(exercise(reports_requested_value=True))
+    assert not asyncio.run(exercise(reports_requested_value=False))
+
+
+def test_capture_baseline_rejects_stale_device_state() -> None:
+    async def exercise() -> None:
+        now = datetime.now(UTC)
+        stale = now - timedelta(minutes=6)
+        state = SimpleNamespace(
+            state="0",
+            attributes={"options": ["0", "1"]},
+            last_reported=stale,
+            last_updated=stale,
+            last_changed=stale,
+        )
+        captured = []
+        history = SimpleNamespace(
+            control_baselines={},
+            capture_control_baseline=lambda *args, **kwargs: captured.append(args),
+            async_save=AsyncMock(),
+        )
+        adapter = object.__new__(HEMSControlAdapter)
+        adapter._baseline_lock = asyncio.Lock()
+        adapter.hass = SimpleNamespace(
+            states=SimpleNamespace(get=lambda entity_id: state)
+        )
+        adapter.history = history
+        adapter._goe_energy_limit_entity_id = None
+
+        assert not await adapter._capture_baseline(
+            "goe_phase_mode", "select.test_phase"
+        )
+        assert captured == []
+        history.async_save.assert_not_awaited()
+
+    asyncio.run(exercise())
+
+
+
+def test_numeric_actuator_noop_comparison_rejects_stale_native_state() -> None:
+    """A stale Fronius number may not be accepted as an already-applied setpoint."""
+    now = datetime.now(UTC)
+    stale = SimpleNamespace(
+        state="20",
+        attributes={},
+        last_reported=now - timedelta(minutes=6),
+        last_updated=now - timedelta(minutes=6),
+        last_changed=now - timedelta(minutes=6),
+    )
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(
+            states=SimpleNamespace(get=Mock(return_value=stale)),
+        ),
+        SimpleNamespace(
+            history=SimpleNamespace(control_baselines={}),
+            options={},
+        ),
+    )
+    adapter._option = Mock(return_value=None)
+
+    assert adapter._entity_value_matches("number.fronius_limit", 20) is False

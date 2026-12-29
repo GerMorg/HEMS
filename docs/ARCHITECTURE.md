@@ -10,6 +10,44 @@ The `HEMS model runtime` diagnostic sensor reports each model's effective state 
 
 
 
+
+## v0.9.9 timestamp integrity and mobility boundary recovery
+
+All live sensor ages now reject timestamps more than 60 seconds in the future.
+This is applied to general numeric/binary sensor reads, EV connection state,
+GO-E session energy, the Fronius battery power-limit reference and the
+Fronius grid-charge interlock. A bounded 60-second allowance handles small
+clock skew; future-dated readings cannot authorize charging or battery
+dispatch.
+
+The mileage learner now stores the GO-E entity's actual `last_changed`
+timestamp separately from the time HEMS observed the state. Trip boundaries
+therefore retain their real event time across a delayed coordinator poll or
+HA restart. A pending return trip is closed before its open-trip record is
+replaced when the first newer odometer report arrives at the next unplug
+boundary. Unchanged odometer reports never count as completed trips.
+
+Before an actuator treats a reported value as already applied, a
+native HA state must be timestamped and no older than five minutes. This
+covers idempotent no-op checks as well as native number min/max/step metadata
+and the GO-E 16 A adapter indication. Fronius service writes are successful
+only when the official Modbus refresh returns the requested entity value.
+
+Regression coverage includes future and slightly skewed timestamps, stale
+GO-E capability metadata/session authorization, Fronius post-write readback,
+and delayed trip odometer/connection evidence. These are software-level
+checks; sensor-clock behavior and trip evidence still require observation on
+the installed HA instance.
+
+Integration unload is now gated by actuator recovery. HEMS first disables new
+control ownership and attempts to restore every saved GO-E/Fronius baseline.
+If any restoration fails, the entity platforms remain loaded and the adapter
+stays in a recovery-only state: subsequent coordinator cycles retry the
+persisted baselines but do not issue new charging or battery-dispatch commands.
+This closes the gap where an integration unload could discard its own retry
+path while a device still held a HEMS setpoint.
+
+
 ## v0.9.8 coordinated GO-E / Fronius fail-safe
 
 The actuator now distinguishes a requested EV/Reserva allocation from a

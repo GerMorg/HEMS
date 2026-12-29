@@ -31,18 +31,21 @@ def test_mobility_event_stream_records_only_changed_evidence() -> None:
     assert history.add_mobility_sample(
         start,
         ev_connected=True,
+        ev_connected_updated_at=(start - timedelta(hours=2)).isoformat(),
         ev_odometer_km=10_000,
         ev_odometer_updated_at=(start - timedelta(minutes=5)).isoformat(),
     )
     assert not history.add_mobility_sample(
         start + timedelta(seconds=15),
         ev_connected=True,
+        ev_connected_updated_at=(start - timedelta(hours=2)).isoformat(),
         ev_odometer_km=10_000,
         ev_odometer_updated_at=(start - timedelta(minutes=5)).isoformat(),
     )
     assert history.add_mobility_sample(
         start + timedelta(seconds=30),
         ev_connected=False,
+        ev_connected_updated_at=(start - timedelta(seconds=30)).isoformat(),
         ev_odometer_km=10_000,
         ev_odometer_updated_at=(start - timedelta(minutes=5)).isoformat(),
     )
@@ -55,6 +58,12 @@ def test_mobility_event_stream_records_only_changed_evidence() -> None:
     assert len(history.mobility_samples) == 3
     assert history.samples == []
     assert history._mobility_dirty is True
+    assert history.mobility_samples[0]["ev_connected_updated_at"] == (
+        start - timedelta(hours=2)
+    ).isoformat()
+    assert history.mobility_samples[1]["ev_connected_updated_at"] == (
+        start - timedelta(seconds=30)
+    ).isoformat()
 
 
 def test_legacy_mobility_samples_migrate_to_dedicated_persistent_store(monkeypatch) -> None:

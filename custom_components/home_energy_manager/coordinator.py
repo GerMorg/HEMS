@@ -126,7 +126,13 @@ def _read_binary_state(
     stamp = getattr(state, "last_reported", None) or state.last_updated or state.last_changed
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=UTC)
-    age = max(0.0, (now - stamp).total_seconds())
+    age = (now - stamp).total_seconds()
+    # Do not let a sensor clock in the future masquerade as fresh telemetry.
+    # HA timestamps may differ by a few seconds; tolerate at most 60 seconds
+    # and report that small skew as age zero.
+    if age < -60:
+        return None, age
+    age = max(0.0, age)
     if max_age_seconds is not None and age > max_age_seconds:
         return None, age
     return state.state == "on", age
@@ -281,14 +287,33 @@ def _read_numeric_state(
     if stamp is not None:
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=UTC)
-        age_seconds = max(0.0, (now - stamp).total_seconds())
+        age_seconds = (now - stamp).total_seconds()
         reported_at = stamp.isoformat()
+        if age_seconds < -60:
+            return (
+                value,
+                state.attributes.get("unit_of_measurement"),
+                age_seconds,
+                "future_timestamp",
+                {
+                    "raw_state": raw_state,
+                    "friendly_name": state.attributes.get("friendly_name"),
+                    "reported_at": reported_at,
+                },
+            )
+        age_seconds = max(0.0, age_seconds)
         if age_seconds > max_age_seconds:
-            return value, state.attributes.get("unit_of_measurement"), age_seconds, "stale", {
-                "raw_state": raw_state,
-                "friendly_name": state.attributes.get("friendly_name"),
-                "reported_at": reported_at,
-            }
+            return (
+                value,
+                state.attributes.get("unit_of_measurement"),
+                age_seconds,
+                "stale",
+                {
+                    "raw_state": raw_state,
+                    "friendly_name": state.attributes.get("friendly_name"),
+                    "reported_at": reported_at,
+                },
+            )
     else:
         reported_at = None
 
@@ -431,7 +456,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
-        self._last_mobility_signature: tuple[bool, float | None, str | None] | None = None
+        self._last_mobility_signature: (
+            tuple[bool, str | None, float | None, str | None] | None
+        ) = None
         self._mobility_learning_cache: dict | None = None
         self._last_mobility_learning_calculation = 0.0
         self._load_forecast_cache: list[dict] | None = None
@@ -630,8 +657,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 self._holiday_calendar_error = str(err)[:300]
                 _LOGGER.warning("HEMS special-day calendar refresh failed: %s", err)
 
-    async def async_shutdown(self) -> None:
-        """Cancel outstanding forecast/calendar requests on config-entry unload."""
+    async def async_shutdown(self) -> dict:
+        """Stop background work, restore actuators and persist state before unload."""
         self._pv_forecast_generation += 1
         self._holiday_calendar_generation += 1
         tasks = [self._pv_forecast_task, self._holiday_calendar_task]
@@ -644,12 +671,23 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     await task
                 except asyncio.CancelledError:
                     pass
+
         try:
-            await self.control_adapter.async_shutdown()
+            restore = await self.control_adapter.async_shutdown()
+        except Exception as err:  # noqa: BLE001 - an unload must not hide a failed rollback
+            _LOGGER.exception("HEMS actuator shutdown failed")
+            restore = {
+                "restored": [],
+                "failures": [{"reason": str(err)[:250]}],
+            }
+
+        try:
             await self.history.async_save(force=True)
             await self.history.async_save_mobility()
-        except Exception as err:  # noqa: BLE001 - unload must still finish cleanly
+        except Exception as err:  # noqa: BLE001 - preserve actuator result if history I/O fails
             _LOGGER.error("Unable to persist final HEMS history snapshot: %s", err)
+
+        return {"restore": restore}
 
     async def _async_update_data(self) -> dict:
         now = datetime.now(UTC)
@@ -851,11 +889,23 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         ev_charging_w = positive_power_w(normalized.get(ROLE_EV_CHARGING_POWER), ev_sign)
         # Historical learning retains the last on/off value; live control uses
         # actuator._boolean_state with its separate strict 120-second limit.
+        ev_connected_entity_id = self.options.get("ev_connected_entity")
+        ev_connected_state = (
+            self.hass.states.get(ev_connected_entity_id)
+            if ev_connected_entity_id
+            else None
+        )
         ev_connected, ev_connected_age_seconds = _read_binary_state(
             self.hass,
-            self.options.get("ev_connected_entity"),
+            ev_connected_entity_id,
             now,
             max_age_seconds=None,
+        )
+        ev_connected_updated_at = (
+            ev_connected_state.last_changed.isoformat()
+            if ev_connected_state is not None
+            and ev_connected_state.last_changed is not None
+            else None
         )
         (
             ev_odometer_km,
@@ -884,12 +934,16 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         mobility_sample_added = False
         if ev_connected is not None:
             mobility_signature = (
-                ev_connected, ev_odometer_km, ev_odometer_updated_at
+                ev_connected,
+                ev_connected_updated_at,
+                ev_odometer_km,
+                ev_odometer_updated_at,
             )
             if mobility_signature != self._last_mobility_signature:
                 mobility_sample_added = self.history.add_mobility_sample(
                     now,
                     ev_connected=ev_connected,
+                    ev_connected_updated_at=ev_connected_updated_at,
                     ev_odometer_km=ev_odometer_km,
                     ev_odometer_updated_at=ev_odometer_updated_at,
                 )
@@ -1506,6 +1560,7 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 max(0.0, -battery_power_w) if battery_power_w is not None else None
             ),
             "ev_connected_state_age_seconds": ev_connected_age_seconds,
+            "ev_connected_updated_at": ev_connected_updated_at,
             "ev_odometer_km": ev_odometer_km,
             "ev_odometer_updated_at": ev_odometer_updated_at,
             "ev_odometer_age_seconds": ev_odometer_age_seconds,

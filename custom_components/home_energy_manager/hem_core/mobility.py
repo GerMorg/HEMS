@@ -91,7 +91,9 @@ def infer_next_trip_plan(
         zone = ZoneInfo("UTC")
 
     cutoff = now.astimezone(UTC) - timedelta(days=retention_days)
-    ordered: list[tuple[datetime, bool, float | None, datetime | None]] = []
+    ordered: list[
+        tuple[datetime, bool, float | None, datetime | None, datetime]
+    ] = []
     for sample in samples:
         stamp = _timestamp(sample.get("timestamp"))
         connected = sample.get("ev_connected")
@@ -112,7 +114,21 @@ def infer_next_trip_plan(
             and mileage_stamp_utc > stamp_utc + timedelta(seconds=60)
         ):
             mileage_stamp_utc = None
-        ordered.append((stamp_utc, connected, mileage, mileage_stamp_utc))
+        connection_stamp = _timestamp(sample.get("ev_connected_updated_at"))
+        connection_stamp_utc = (
+            connection_stamp.astimezone(UTC)
+            if connection_stamp is not None
+            else stamp_utc
+        )
+        if connection_stamp_utc > stamp_utc + timedelta(seconds=60):
+            connection_stamp_utc = stamp_utc
+        ordered.append((
+            stamp_utc,
+            connected,
+            mileage,
+            mileage_stamp_utc,
+            connection_stamp_utc,
+        ))
     ordered.sort(key=lambda item: item[0])
     diagnostics["connection_sample_count"] = len(ordered)
 
@@ -137,7 +153,7 @@ def infer_next_trip_plan(
             completed_trips.append((open_trip["departure_at"], distance))
         open_trip = None
 
-    for stamp, connected, mileage, mileage_at in ordered:
+    for _stamp, connected, mileage, mileage_at, connection_at in ordered:
         new_odometer = False
         if mileage is not None and mileage_at is not None:
             if latest_odometer_at is None or mileage_at > latest_odometer_at:
@@ -148,25 +164,45 @@ def infer_next_trip_plan(
                     new_odometer = True
 
         if previous_connected is True and not connected:
+            # A return odometer can arrive late. If the car has already
+            # reconnected and the newer report is first observed at the next
+            # unplug boundary, close that pending previous trip before
+            # replacing open_trip with the new departure.
+            if (
+                open_trip is not None
+                and open_trip.get("reconnect_at") is not None
+                and new_odometer
+                and open_trip.get("start_odometer_at") is not None
+                and latest_odometer_at is not None
+                and latest_odometer_at > open_trip["start_odometer_at"]
+                # A report timestamp after the next physical unplug cannot be
+                # assigned to the previous journey: it may already include
+                # distance from the newly started trip.
+                and latest_odometer_at <= connection_at + timedelta(seconds=60)
+            ):
+                open_trip["end_odometer_km"] = latest_odometer
+                open_trip["end_odometer_at"] = latest_odometer_at
+                finish_trip()
+
             # A stale odometer remains a useful total mileage value while the
             # car is parked. Bound it to the retained history, not to the VW
             # cloud's short live-control freshness window.
             start_is_valid = (
                 latest_odometer is not None
                 and latest_odometer_at is not None
-                and latest_odometer_at <= stamp + timedelta(seconds=60)
-                and stamp - latest_odometer_at <= timedelta(days=retention_days)
+                and latest_odometer_at <= connection_at + timedelta(seconds=60)
+                and connection_at - latest_odometer_at <= timedelta(days=retention_days)
             )
             start_value = latest_odometer if start_is_valid else None
             start_at = latest_odometer_at if start_is_valid else None
-            departures.append(stamp)
+            departures.append(connection_at)
             diagnostics["departure_transition_count"] += 1
             if start_value is None:
                 diagnostics["departures_without_odometer_count"] += 1
             else:
                 diagnostics["departure_odometer_support_count"] += 1
             open_trip = {
-                "departure_at": stamp,
+                "departure_at": connection_at,
                 "start_odometer_km": start_value,
                 "start_odometer_at": start_at,
                 "reconnect_at": None,
@@ -174,9 +210,9 @@ def infer_next_trip_plan(
                 "end_odometer_at": None,
             }
         elif previous_connected is False and connected and open_trip is not None:
-            duration = stamp - open_trip["departure_at"]
+            duration = connection_at - open_trip["departure_at"]
             if timedelta(0) < duration <= timedelta(days=3):
-                open_trip["reconnect_at"] = stamp
+                open_trip["reconnect_at"] = connection_at
                 diagnostics["reconnect_transition_count"] += 1
                 if (
                     latest_odometer is not None

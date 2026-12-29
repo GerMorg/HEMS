@@ -1,6 +1,21 @@
 # HEMS development roadmap
 
-**Current baseline: v0.9.8.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+**Current baseline: v0.9.9.** HEMS has a unified runtime-status view for its models. The registry is diagnostic and does not bypass the explicit Active-mode gate or any actuator interlock.
+
+
+## v0.9.9 timestamp and mobility-history integrity
+
+Implemented:
+- Reject future-dated sensor telemetry beyond the 60-second clock-skew allowance across coordinator and live actuator freshness gates.
+- Apply the same gate to Fronius WChaMax and the grid-charge interlock, not only mapped sensor roles.
+- Require fresh native state for actuator no-op/readback comparisons, GO-E dynamic number capabilities and adapter-current limits.
+- Treat Fronius setpoints as applied only after the native Modbus refresh reports the requested value.
+- Preserve the GO-E binary sensor's actual `last_changed` time separately from HEMS observation time so delayed polling/restarts do not shift trip boundaries.
+- Preserve a pending completed journey when its return odometer arrives at the next unplug boundary.
+- Refuse integration unload until all saved GO-E/Fronius baselines are confirmed restored; remain recovery-only and retry when unload is blocked.
+
+Remaining validation outside this code change: real GO-E/GEN24/Reserva operation, sensor timestamp quality on the user's HA instance, and chronological replay of recorded household/EV data. Time-varying Austrian tariffs remain separate roadmap work.
+
 
 ## v0.9.8 actuator coordination and recovery
 
