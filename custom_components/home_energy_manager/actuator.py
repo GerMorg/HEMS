@@ -3755,6 +3755,7 @@ class HEMSControlAdapter:
         )
         if reserve_first and not reserve_first_confirmed:
             allocation_preview_control["ev_pv_reserve_first"] = False
+            allocation_preview_control["ev_control_confirmed"] = False
             allocation_preview = self._recommend_global_dispatch(
                 data, now, ev_control=allocation_preview_control
             )
