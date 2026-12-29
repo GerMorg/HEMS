@@ -158,7 +158,10 @@ def _boolean_state(
     stamp = getattr(state, "last_reported", None) or state.last_updated or state.last_changed
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=UTC)
-    age = max(0.0, (now - stamp).total_seconds())
+    age = (now - stamp).total_seconds()
+    if age < -60:
+        return None, age
+    age = max(0.0, age)
     if age > EV_CONNECTION_MAX_AGE_SECONDS:
         return None, age
     return state.state == "on", age
@@ -691,7 +694,15 @@ class HEMSControlAdapter:
         )
         if stamp.tzinfo is None:
             stamp = stamp.replace(tzinfo=now.tzinfo or UTC)
-        age = max(0.0, (now - stamp).total_seconds())
+        age = (now - stamp).total_seconds()
+        if age < -60:
+            return (
+                None,
+                age,
+                "The go-e session energy counter has a future timestamp; "
+                "the session ledger cannot be used for charging authorization.",
+            )
+        age = max(0.0, age)
         if age > GOE_SESSION_ENERGY_MAX_AGE_SECONDS:
             return (
                 None,
