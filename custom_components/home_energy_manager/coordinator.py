@@ -290,11 +290,17 @@ def _read_numeric_state(
         age_seconds = (now - stamp).total_seconds()
         reported_at = stamp.isoformat()
         if age_seconds < -60:
-            return value, state.attributes.get("unit_of_measurement"), age_seconds, "future_timestamp", {
+            return (
+                value,
+                state.attributes.get("unit_of_measurement"),
+                age_seconds,
+                "future_timestamp",
+                {
                 "raw_state": raw_state,
                 "friendly_name": state.attributes.get("friendly_name"),
-                "reported_at": reported_at,
-            }
+                    "reported_at": reported_at,
+                },
+            )
         age_seconds = max(0.0, age_seconds)
         if age_seconds > max_age_seconds:
             return value, state.attributes.get("unit_of_measurement"), age_seconds, "stale", {
@@ -444,7 +450,9 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         self.discovered: dict[str, str] = {}
         self.entity_map: dict[str, str | None] = {}
         self._last_learning_sample = 0.0
-        self._last_mobility_signature: tuple[bool, float | None, str | None, str | None] | None = None
+        self._last_mobility_signature: (
+            tuple[bool, str | None, float | None, str | None] | None
+        ) = None
         self._mobility_learning_cache: dict | None = None
         self._last_mobility_learning_calculation = 0.0
         self._load_forecast_cache: list[dict] | None = None
