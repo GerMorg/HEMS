@@ -4296,7 +4296,7 @@ class HEMSControlAdapter:
     async def async_apply(self, data: dict, now: datetime) -> dict:
         """Serialize device decisions so overlapping refreshes cannot race setpoints."""
         async with self._apply_lock:
-            if self._shutdown_requested:
+            if getattr(self, "_shutdown_requested", False):
                 await self.async_stop()
                 restore = await self.async_restore_originals()
                 return {
