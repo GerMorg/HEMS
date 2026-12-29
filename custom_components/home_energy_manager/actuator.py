@@ -3422,7 +3422,10 @@ class HEMSControlAdapter:
             "restore_failed",
             "release_waiting_for_entity",
             "baseline_recovery_blocked",
-        }:
+        } or (
+            ev_pv_allocation.get("status") == "write_failed"
+            and ev_pv_allocation.get("managed")
+        ):
             return {
                 "status": "force_state_restore_failed",
                 "reason": (
