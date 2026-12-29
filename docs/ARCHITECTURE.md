@@ -27,10 +27,17 @@ HA restart. A pending return trip is closed before its open-trip record is
 replaced when the first newer odometer report arrives at the next unplug
 boundary. Unchanged odometer reports never count as completed trips.
 
+Before an actuator treats a reported value as already applied, a
+native HA state must be timestamped and no older than five minutes. This
+covers idempotent no-op checks as well as native number min/max/step metadata
+and the GO-E 16 A adapter indication. Fronius service writes are successful
+only when the official Modbus refresh returns the requested entity value.
+
 Regression coverage includes future and slightly skewed timestamps, stale
-GO-E session authorization, and a delayed return odometer at the next
-departure. These are software-level checks; sensor-clock behavior and trip
-evidence still require observation on the installed HA instance.
+GO-E capability metadata/session authorization, Fronius post-write readback,
+and delayed trip odometer/connection evidence. These are software-level
+checks; sensor-clock behavior and trip evidence still require observation on
+the installed HA instance.
 
 
 ## v0.9.8 coordinated GO-E / Fronius fail-safe
