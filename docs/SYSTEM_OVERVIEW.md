@@ -1,10 +1,53 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.7  
+**Version:** 0.9.8  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
 Diese Dokumentation beschreibt Datenflüsse, Lernmodule, Optimierer, Steuerpfade, Sicherheitsgrenzen und die Reihenfolge konkurrierender Ziele. Die Diagramme dokumentieren die implementierte Softwarelogik; sie beweisen keine korrekte Anlagenverdrahtung oder Hardwarevalidierung.
 
+
+
+
+## 0.9.8 – Koordinierte GO-E-/Fronius-Fehlerbehandlung
+
+Die Steuerung trennt nun den angeforderten Zustand von der tatsächlich
+bestätigten Geräteübernahme. Der GO-E-Status wird vor dem Fronius-Regelzyklus
+bewertet und explizit übergeben. Schlägt eine GO-E-Teiländerung fehl, werden
+die gespeicherten GO-E-Ausgangswerte gemeinsam wiederhergestellt. Eine
+manuelle Force-State-Einstellung bleibt unangetastet.
+
+Bei unbestätigtem EVSE-Zustand wird die koordinierte Batterieoptimierung
+vorsichtig: Keine erzwungene PV-Ladung und keine erzwungene Peak-Entladung.
+Bei bestätigtem Fahrzeuganschluss und frischer Hauslastmessung darf die
+Reserva höchstens die vom EV getrennte Haushaltsgrundlast decken. Bei
+unbekanntem Anschluss oder fehlender/frischer Messgrundlage gilt 0 kW.
+
+```mermaid
+flowchart TD
+    A[GO-E Sollwerte planen] --> B[GO-E schreiben und Readback prüfen]
+    B --> C{Gesamter Zustand bestätigt?}
+    C -->|Ja| D[Bestätigten EV-Zustand an Fronius übergeben]
+    C -->|Nein| E[GO-E-Baselines wiederherstellen]
+    E --> F{Wiederherstellung bestätigt?}
+    F -->|Nein| G[Baseline Recovery sperrt neue Schreibvorgänge]
+    F -->|Ja| H[EV-Zustand bleibt unbestätigt]
+    H --> I{Globaloptimierer aktiv und Messwerte gültig?}
+    I -->|Ja| J[Entladung nur für EV-getrennte Hauslast]
+    I -->|Nein| K[Keine erzwungene Fronius-Aktion]
+    D --> L[Normale gemeinsame Prioritätsentscheidung]
+```
+
+Bei einer Fronius-Rücknahme bleibt die interne Aktionskennung so lange
+bestehen, bis alle ursprünglichen Sollwerte erfolgreich gelesen und
+wiederhergestellt wurden. Fehler werden als Wiederherstellungsblockade
+ausgewiesen. Die Softwaretests ersetzen keine Prüfung am realen GEN24,
+Reserva und GO-E.
+
+Die wirtschaftliche 24-Stunden-DP verwendet weiterhin konstante konfigurierte
+Import-/Exportpreise. Ein zeitvariabler österreichischer Tarif inklusive
+Netzentgelten und Leistungspreisen benötigt noch eine definierte
+Tarifdatenquelle und Backtests und wird nicht aus einem Pauschalpreis
+vorgetäuscht.
 
 
 ## 0.9.7 – Sichere Freigabe der GO-E-Reserva-Sperre
