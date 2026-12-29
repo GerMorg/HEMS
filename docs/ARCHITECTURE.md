@@ -39,6 +39,14 @@ and delayed trip odometer/connection evidence. These are software-level
 checks; sensor-clock behavior and trip evidence still require observation on
 the installed HA instance.
 
+Integration unload is now gated by actuator recovery. HEMS first disables new
+control ownership and attempts to restore every saved GO-E/Fronius baseline.
+If any restoration fails, the entity platforms remain loaded and the adapter
+stays in a recovery-only state: subsequent coordinator cycles retry the
+persisted baselines but do not issue new charging or battery-dispatch commands.
+This closes the gap where an integration unload could discard its own retry
+path while a device still held a HEMS setpoint.
+
 
 ## v0.9.8 coordinated GO-E / Fronius fail-safe
 
