@@ -128,6 +128,7 @@ class EnergyHistory:
             return (
                 item.get("timestamp"),
                 item.get("ev_connected"),
+                item.get("ev_connected_updated_at"),
                 item.get("ev_odometer_km"),
                 item.get("ev_odometer_updated_at"),
             )
@@ -262,6 +263,7 @@ class EnergyHistory:
         timestamp: datetime,
         *,
         ev_connected: bool | None,
+        ev_connected_updated_at: str | None = None,
         ev_odometer_km: float | None,
         ev_odometer_updated_at: str | None,
     ) -> bool:
@@ -279,17 +281,22 @@ class EnergyHistory:
         sample = {
             "timestamp": timestamp.astimezone(UTC).isoformat(),
             "ev_connected": ev_connected,
+            "ev_connected_updated_at": ev_connected_updated_at,
             "ev_odometer_km": odometer,
             "ev_odometer_updated_at": ev_odometer_updated_at,
         }
         if self.mobility_samples:
             previous = self.mobility_samples[-1]
             signature = (
-                sample["ev_connected"], sample["ev_odometer_km"],
+                sample["ev_connected"],
+                sample["ev_connected_updated_at"],
+                sample["ev_odometer_km"],
                 sample["ev_odometer_updated_at"],
             )
             previous_signature = (
-                previous.get("ev_connected"), previous.get("ev_odometer_km"),
+                previous.get("ev_connected"),
+                previous.get("ev_connected_updated_at"),
+                previous.get("ev_odometer_km"),
                 previous.get("ev_odometer_updated_at"),
             )
             if signature == previous_signature:
