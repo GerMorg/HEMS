@@ -1033,6 +1033,19 @@ class HEMSControlAdapter:
                 self._goe_energy_limit_entity_id = entity_id
             if state is None or state.state in {"unavailable", "none", ""}:
                 return False
+            stamp = (
+                getattr(state, "last_reported", None)
+                or state.last_updated
+                or state.last_changed
+            )
+            state_age = _state_age_seconds(stamp, datetime.now(UTC))
+            if state_age is None or state_age > 300:
+                _LOGGER.warning(
+                    "HEMS refuses to capture %s: the current device state is missing, "
+                    "future-dated or older than 5 minutes.",
+                    entity_id,
+                )
+                return False
             domain = entity_id.split(".", 1)[0]
             if is_energy_limit and state.state == "unknown":
                 # go-e represents a disabled optional DWO value as null/unknown.
