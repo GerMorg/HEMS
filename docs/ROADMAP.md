@@ -8,6 +8,7 @@
 Implemented:
 - Reject future-dated sensor telemetry beyond the 60-second clock-skew allowance across coordinator and live actuator freshness gates.
 - Apply the same gate to Fronius WChaMax and the grid-charge interlock, not only mapped sensor roles.
+- Preserve the GO-E binary sensor's actual `last_changed` time separately from HEMS observation time so delayed polling/restarts do not shift trip boundaries.
 - Preserve a pending completed journey when its return odometer arrives at the next unplug boundary.
 
 Remaining validation outside this code change: real GO-E/GEN24/Reserva operation, sensor timestamp quality on the user's HA instance, and chronological replay of recorded household/EV data. Time-varying Austrian tariffs remain separate roadmap work.
