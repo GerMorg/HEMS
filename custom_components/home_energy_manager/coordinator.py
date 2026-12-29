@@ -296,18 +296,24 @@ def _read_numeric_state(
                 age_seconds,
                 "future_timestamp",
                 {
-                "raw_state": raw_state,
-                "friendly_name": state.attributes.get("friendly_name"),
+                    "raw_state": raw_state,
+                    "friendly_name": state.attributes.get("friendly_name"),
                     "reported_at": reported_at,
                 },
             )
         age_seconds = max(0.0, age_seconds)
         if age_seconds > max_age_seconds:
-            return value, state.attributes.get("unit_of_measurement"), age_seconds, "stale", {
+            return (
+                value,
+                state.attributes.get("unit_of_measurement"),
+                age_seconds,
+                "stale",
+                {
                 "raw_state": raw_state,
                 "friendly_name": state.attributes.get("friendly_name"),
-                "reported_at": reported_at,
-            }
+                    "reported_at": reported_at,
+                },
+            )
     else:
         reported_at = None
 
