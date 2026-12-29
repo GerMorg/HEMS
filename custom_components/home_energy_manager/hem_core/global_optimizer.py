@@ -21,9 +21,6 @@ FORECAST_SLOT_TOLERANCE_SECONDS = 1
 FORECAST_ALIGNMENT_TOLERANCE_SECONDS = 60
 RESERVE_FORECAST_MIN_SLOTS = 96
 RESERVE_FORECAST_MAX_SLOTS = 288
-EV_PV_SURPLUS_ENTRY_MARGIN_KWH = 0.75
-EV_PV_SURPLUS_RELEASE_MARGIN_KWH = 1.25
-
 
 def _finite(value: Any) -> float | None:
     if isinstance(value, bool):
@@ -611,10 +608,12 @@ def recommend_global_dispatch(
         previous_action in {"protect_battery", "force_pv_charge"}
         and soc <= target + 1.0
     )
-    surplus_margin = (
-        EV_PV_SURPLUS_RELEASE_MARGIN_KWH
-        if previous_ev_pv_reserve_first
-        else EV_PV_SURPLUS_ENTRY_MARGIN_KWH
+    # Once the trip and independent EV baseline are covered, keep PV
+    # allocated to the Reserva until its measured SoC reaches the forecast-
+    # derived target. A forecast of sufficient future surplus is not proof
+    # that the battery has actually received that energy.
+    reserve_priority_active = soc < target - 1.0 or (
+        previous_ev_pv_reserve_first and soc <= target + 1.0
     )
     ev_pv_reserve_first = bool(
         not ev_priority
@@ -622,14 +621,7 @@ def recommend_global_dispatch(
         and ev_connected is True
         and ev_has_known_shortfall
         and not ev_needs_energy
-        and battery_protection_active
-        and (
-            not forecast_bands_aligned
-            or pv_low is None
-            or load_high is None
-            or solar_surplus_storable_kwh + 1e-6
-            < reserve_gap_kwh + surplus_margin
-        )
+        and reserve_priority_active
     )
     if ev_priority:
         ev_pv_allocation_action = "manual_trip_priority"
