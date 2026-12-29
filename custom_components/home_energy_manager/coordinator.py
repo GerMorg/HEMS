@@ -657,8 +657,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 self._holiday_calendar_error = str(err)[:300]
                 _LOGGER.warning("HEMS special-day calendar refresh failed: %s", err)
 
-    async def async_shutdown(self) -> None:
-        """Cancel outstanding forecast/calendar requests on config-entry unload."""
+    async def async_shutdown(self) -> dict:
+        """Stop background work, restore actuators and persist state before unload."""
         self._pv_forecast_generation += 1
         self._holiday_calendar_generation += 1
         tasks = [self._pv_forecast_task, self._holiday_calendar_task]
@@ -671,12 +671,23 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                     await task
                 except asyncio.CancelledError:
                     pass
+
         try:
-            await self.control_adapter.async_shutdown()
+            restore = await self.control_adapter.async_shutdown()
+        except Exception as err:  # noqa: BLE001 - an unload must not hide a failed rollback
+            _LOGGER.exception("HEMS actuator shutdown failed")
+            restore = {
+                "restored": [],
+                "failures": [{"reason": str(err)[:250]}],
+            }
+
+        try:
             await self.history.async_save(force=True)
             await self.history.async_save_mobility()
-        except Exception as err:  # noqa: BLE001 - unload must still finish cleanly
+        except Exception as err:  # noqa: BLE001 - preserve actuator result if history I/O fails
             _LOGGER.error("Unable to persist final HEMS history snapshot: %s", err)
+
+        return {"restore": restore}
 
     async def _async_update_data(self) -> dict:
         now = datetime.now(UTC)
