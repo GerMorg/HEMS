@@ -593,7 +593,10 @@ class HEMSControlAdapter:
                     "or options are unavailable or stale. HEMS will not continue "
                     "the EV schedule until the native state can be verified."
                     if saved_hold
-                    else "GO-E Force State does not expose a fresh, valid live Neutral/Off/On select."
+                    else (
+                        "GO-E Force State does not expose a fresh, valid live "
+                        "Neutral/Off/On select."
+                    )
                 ),
             }
 
