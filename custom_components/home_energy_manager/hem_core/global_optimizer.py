@@ -722,8 +722,10 @@ def recommend_global_dispatch(
         min_confidence_pct=40.0,
         slots=load_slots,
     )
+    pv_fell_back_to_eight = False
+    load_fell_back_to_eight = False
     # If only the ninth (look-ahead) point is unavailable, an already complete
-    # eight-slot common window with identical starts remains usable.
+    # eight-slot window is usable only when both sources share the same start.
     if pv_low is None and pv_slots > FORECAST_LOOKAHEAD_SLOTS:
         pv_low = _forecast_band(
             pv_profile,
@@ -733,6 +735,7 @@ def recommend_global_dispatch(
             conservative_high=False,
             slots=FORECAST_LOOKAHEAD_SLOTS,
         )
+        pv_fell_back_to_eight = pv_low is not None
     if load_high is None and load_slots > FORECAST_LOOKAHEAD_SLOTS:
         load_high = _forecast_band(
             load_profile,
@@ -743,11 +746,24 @@ def recommend_global_dispatch(
             min_confidence_pct=40.0,
             slots=FORECAST_LOOKAHEAD_SLOTS,
         )
-    pv_low, load_high = _align_forecast_bands(
-        pv_low,
-        load_high,
-        required_slots=FORECAST_LOOKAHEAD_SLOTS,
+        load_fell_back_to_eight = load_high is not None
+    fallback_start_matches = (
+        not (pv_fell_back_to_eight or load_fell_back_to_eight)
+        or (
+            pv_low is not None
+            and load_high is not None
+            and abs(pv_low[0][0] - load_high[0][0])
+            <= FORECAST_ALIGNMENT_TOLERANCE_SECONDS
+        )
     )
+    if fallback_start_matches:
+        pv_low, load_high = _align_forecast_bands(
+            pv_low,
+            load_high,
+            required_slots=FORECAST_LOOKAHEAD_SLOTS,
+        )
+    else:
+        pv_low, load_high = None, None
     forecast_bands_aligned = _forecast_bands_aligned(pv_low, load_high)
     if not forecast_bands_aligned:
         # Never combine values from different quarter-hours. Battery protection
