@@ -576,7 +576,29 @@ def test_dynamic_reserve_target_reports_timestamp_misalignment():
     assert result["reserve_forecast_status"] == "invalid_or_misaligned"
     assert result["reserve_forecast_valid_slots"] == 20
     assert result["reserve_forecast_horizon_hours"] == 5.0
-    assert result["reserve_forecast_reason"] == "timestamp_mismatch"
+    assert result["reserve_forecast_reason"] == "duplicate_pv_timestamp"
+
+
+def test_dynamic_reserve_target_uses_exact_overlapping_forecast_start():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=288, pv_w=0.0, pv_p10_w=0.0, load_w=200.0, load_p90_w=220.0
+    )
+    for point in reserve_pv:
+        point["datetime"] = (
+            datetime.fromisoformat(point["datetime"]) + timedelta(minutes=15)
+        ).isoformat()
+
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=0.0,
+    )
+
+    assert result["reserve_forecast_status"] == "ready"
+    assert result["reserve_forecast_valid_slots"] == 287
+    assert result["reserve_forecast_horizon_hours"] == 71.8
+    assert result["battery_target_source"] == "forecast"
 
 
 def test_incomplete_storage_forecast_falls_back_to_configured_target():
