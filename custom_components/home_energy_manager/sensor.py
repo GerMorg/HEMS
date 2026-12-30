@@ -1078,6 +1078,13 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "source_age_seconds": diagnostic.get("age_seconds"),
                 "maximum_age_seconds": diagnostic.get("max_age_seconds"),
                 "sign_convention": diagnostic.get("sign_convention"),
+                "standby_state": diagnostic.get("standby_state"),
+                "standby_power_mismatch_w": diagnostic.get(
+                    "standby_power_mismatch_w"
+                ),
+                "standby_power_tolerance_w": diagnostic.get(
+                    "standby_power_tolerance_w"
+                ),
                 "diagnostic_reason": diagnostic.get("reason"),
             }
             if role == ROLE_PV_POWER:
@@ -1234,6 +1241,13 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                         "measurement_status": item.get("measurement_status"),
                         "effective_source": item.get("effective_source"),
                         "effective_value_w": item.get("effective_value_w"),
+                        "standby_state": item.get("standby_state"),
+                        "standby_power_mismatch_w": item.get(
+                            "standby_power_mismatch_w"
+                        ),
+                        "standby_power_tolerance_w": item.get(
+                            "standby_power_tolerance_w"
+                        ),
                         "reason": item.get("reason"),
                     }
                     for role_name, item in diagnostics.items()
