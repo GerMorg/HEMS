@@ -126,7 +126,9 @@ Batterieschutzziel und dem konfigurierten Reserva-Mindestniveau zuzüglich des
 größten kumulierten Energiefehlbetrags aus PV-P10 und Hauslast-P90. Die Profile
 müssen zeitlich ausgerichtet sein und mindestens 24 Stunden abdecken; bis zu
 72 Stunden werden verwendet, sofern beide Modelle diese Auflösung und
-Datenqualität tatsächlich liefern. Ladeleistungsgrenze und Speicherwirkungsgrad
+Datenqualität tatsächlich liefern. Auch das kurzfristige Zwei-Stunden-PV-
+Fenster verwendet einen exakt gemeinsamen Zeitstempel-Überlapp; ein einzelner
+unterschiedlicher Startslot wird nicht mehr als Zeitachsenfehler fehlinterpretiert. Ladeleistungsgrenze und Speicherwirkungsgrad
 werden berücksichtigt, das Ziel bleibt auf 95 % begrenzt. Bei unzureichender,
 veralteter oder nicht ausgerichteter 72-Stunden-Prognose bleibt das konfigurierte
 Ziel maßgeblich.
