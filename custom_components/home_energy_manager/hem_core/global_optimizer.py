@@ -172,17 +172,29 @@ def _align_forecast_bands(
         or required_slots < 1
     ):
         return None, None
-    pv_by_time = {timestamp: value for timestamp, value in pv_band}
-    load_by_time = {timestamp: value for timestamp, value in load_band}
-    start_timestamp = max(pv_band[0][0], load_band[0][0])
+    pv_by_time: dict[int, float] = {}
+    load_by_time: dict[int, float] = {}
+    for band, indexed in ((pv_band, pv_by_time), (load_band, load_by_time)):
+        for timestamp, value in band:
+            slot_epoch = int(round(timestamp / FORECAST_SLOT_SECONDS)) * (
+                FORECAST_SLOT_SECONDS
+            )
+            if (
+                abs(timestamp - slot_epoch) > FORECAST_SLOT_TOLERANCE_SECONDS
+                or slot_epoch in indexed
+            ):
+                return None, None
+            indexed[slot_epoch] = value
+    start_timestamp = max(min(pv_by_time), min(load_by_time))
     aligned_pv: list[tuple[float, float]] = []
     aligned_load: list[tuple[float, float]] = []
     for index in range(required_slots):
-        timestamp = start_timestamp + index * FORECAST_SLOT_SECONDS
-        pv_value = pv_by_time.get(timestamp)
-        load_value = load_by_time.get(timestamp)
+        slot_epoch = start_timestamp + index * FORECAST_SLOT_SECONDS
+        pv_value = pv_by_time.get(slot_epoch)
+        load_value = load_by_time.get(slot_epoch)
         if pv_value is None or load_value is None:
             return None, None
+        timestamp = float(slot_epoch)
         aligned_pv.append((timestamp, pv_value))
         aligned_load.append((timestamp, load_value))
     return aligned_pv, aligned_load
@@ -683,8 +695,16 @@ def recommend_global_dispatch(
 
     # Read one extra slot where available so a one-quarter-hour difference
     # between provider refresh anchors can still yield a full two-hour overlap.
-    pv_slots = min(FORECAST_LOOKAHEAD_SLOTS + 1, len(pv_profile))
-    load_slots = min(FORECAST_LOOKAHEAD_SLOTS + 1, len(load_profile))
+    pv_slots = (
+        min(FORECAST_LOOKAHEAD_SLOTS + 1, len(pv_profile))
+        if isinstance(pv_profile, list)
+        else 0
+    )
+    load_slots = (
+        min(FORECAST_LOOKAHEAD_SLOTS + 1, len(load_profile))
+        if isinstance(load_profile, list)
+        else 0
+    )
     pv_low = _forecast_band(
         pv_profile,
         band_key="p10",
