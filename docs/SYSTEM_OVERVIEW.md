@@ -1,7 +1,21 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.10  
+**Version:** 0.9.11  
 **Geltungsbereich:** `custom_components/home_energy_manager`
+
+## 0.9.11 – Belastbarer dynamischer Reserva-Forecast
+
+Der dynamische Reserva-Zielwert gleicht PV-P10 und Hauslast-P90 anhand ihrer
+absoluten Viertelstunden-Zeitstempel ab. Unterschiedliche Startzeitpunkte
+dürfen einen exakten gemeinsamen Horizont bilden; es werden keine Werte
+verschoben oder interpoliert. Verwendet wird der längste zusammenhängende,
+qualitativ gültige gemeinsame Abschnitt von mindestens 24 und höchstens
+72 Stunden. Schwache Lastprognose-Konfidenz, ungültige Leistungsbänder,
+fehlende Slots und Zeitachsenfehler werden getrennt diagnostiziert. Fällt
+die Qualität vor Ablauf der ersten 24 Stunden ab, bleibt das konfigurierte
+Batterieschutzziel aktiv. Ein späterer Fehler verwirft nicht mehr einen
+zuvor gültigen Abschnitt. Der dynamische Zielwert kann das konfigurierte
+Schutzziel erhöhen, löst aber keine Netzladung aus.
 
 ## 0.9.10 – Frische GO-E-Force-State-Rückmeldung
 
