@@ -346,7 +346,10 @@ def _forecast_reserve_target(
         if (
             abs(pv_timestamp - round(pv_timestamp / FORECAST_SLOT_SECONDS) * FORECAST_SLOT_SECONDS)
             > FORECAST_SLOT_TOLERANCE_SECONDS
-            or abs(load_timestamp - round(load_timestamp / FORECAST_SLOT_SECONDS) * FORECAST_SLOT_SECONDS)
+            or abs(
+                load_timestamp
+                - round(load_timestamp / FORECAST_SLOT_SECONDS) * FORECAST_SLOT_SECONDS
+            )
             > FORECAST_SLOT_TOLERANCE_SECONDS
         ):
             stop_reason = "timestamp_not_on_quarter_hour"
