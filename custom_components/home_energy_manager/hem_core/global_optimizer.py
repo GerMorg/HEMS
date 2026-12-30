@@ -158,6 +158,37 @@ def _forecast_band(
     return values
 
 
+
+def _align_forecast_bands(
+    pv_band: list[tuple[float, float]] | None,
+    load_band: list[tuple[float, float]] | None,
+    *,
+    required_slots: int,
+) -> tuple[list[tuple[float, float]] | None, list[tuple[float, float]] | None]:
+    """Return an exact common quarter-hour window without shifting either source."""
+    if (
+        not pv_band
+        or not load_band
+        or required_slots < 1
+    ):
+        return None, None
+    pv_by_time = {timestamp: value for timestamp, value in pv_band}
+    load_by_time = {timestamp: value for timestamp, value in load_band}
+    start_timestamp = max(pv_band[0][0], load_band[0][0])
+    aligned_pv: list[tuple[float, float]] = []
+    aligned_load: list[tuple[float, float]] = []
+    for index in range(required_slots):
+        timestamp = start_timestamp + index * FORECAST_SLOT_SECONDS
+        pv_value = pv_by_time.get(timestamp)
+        load_value = load_by_time.get(timestamp)
+        if pv_value is None or load_value is None:
+            return None, None
+        aligned_pv.append((timestamp, pv_value))
+        aligned_load.append((timestamp, load_value))
+    return aligned_pv, aligned_load
+
+
+
 def _forecast_bands_aligned(
     pv_band: list[tuple[float, float]] | None,
     load_band: list[tuple[float, float]] | None,
@@ -650,12 +681,17 @@ def recommend_global_dispatch(
     )
     target = float(reserve_target["battery_target_soc_pct"])
 
+    # Read one extra slot where available so a one-quarter-hour difference
+    # between provider refresh anchors can still yield a full two-hour overlap.
+    pv_slots = min(FORECAST_LOOKAHEAD_SLOTS + 1, len(pv_profile))
+    load_slots = min(FORECAST_LOOKAHEAD_SLOTS + 1, len(load_profile))
     pv_low = _forecast_band(
         pv_profile,
         band_key="p10",
         fallback_key="watts",
         fallback_factor=0.85,
         conservative_high=False,
+        slots=pv_slots,
     )
     load_high = _forecast_band(
         load_profile,
@@ -664,6 +700,33 @@ def recommend_global_dispatch(
         fallback_factor=1.10,
         conservative_high=True,
         min_confidence_pct=40.0,
+        slots=load_slots,
+    )
+    # If only the ninth (look-ahead) point is unavailable, an already complete
+    # eight-slot common window with identical starts remains usable.
+    if pv_low is None and pv_slots > FORECAST_LOOKAHEAD_SLOTS:
+        pv_low = _forecast_band(
+            pv_profile,
+            band_key="p10",
+            fallback_key="watts",
+            fallback_factor=0.85,
+            conservative_high=False,
+            slots=FORECAST_LOOKAHEAD_SLOTS,
+        )
+    if load_high is None and load_slots > FORECAST_LOOKAHEAD_SLOTS:
+        load_high = _forecast_band(
+            load_profile,
+            band_key="p90_w",
+            fallback_key="watts",
+            fallback_factor=1.10,
+            conservative_high=True,
+            min_confidence_pct=40.0,
+            slots=FORECAST_LOOKAHEAD_SLOTS,
+        )
+    pv_low, load_high = _align_forecast_bands(
+        pv_low,
+        load_high,
+        required_slots=FORECAST_LOOKAHEAD_SLOTS,
     )
     forecast_bands_aligned = _forecast_bands_aligned(pv_low, load_high)
     if not forecast_bands_aligned:
