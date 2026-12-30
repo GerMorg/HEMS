@@ -291,15 +291,13 @@ def _forecast_reserve_target(
     configured_target_soc_pct: float,
     round_trip_efficiency_pct: float,
 ) -> dict[str, Any]:
-    """Estimate a forecast-based battery target from a trusted common prefix.
+    """Estimate a battery target from the longest trusted common forecast horizon.
 
-    Conservative PV P10 and house-load P90 are integrated over their common,
-    contiguous quarter-hour horizon. A weak or broken sample later in the
-    horizon truncates the forecast instead of invalidating an otherwise useful
-    first day. At least 24 valid hours are still required. PV surplus can
-    replenish the forecast energy buffer, bounded by charge power and
-    one-way efficiency. This is a PV-only target estimate; it never schedules
-    grid charging.
+    PV P10 and house-load P90 are matched by their absolute quarter-hour
+    timestamps. Different forecast start times are acceptable when their
+    exact overlap is contiguous; values are never shifted or interpolated.
+    A later weak/missing sample truncates the horizon instead of invalidating
+    an otherwise useful first day. At least 24 common valid hours are required.
     """
     base = {
         "battery_target_soc_pct": round(configured_target_soc_pct, 1),
@@ -321,53 +319,74 @@ def _forecast_reserve_target(
     candidate_slots = min(
         RESERVE_FORECAST_MAX_SLOTS, len(pv_profile), len(house_load_profile)
     )
+
+    def index_profile(
+        profile: list[dict[str, Any]], *, name: str
+    ) -> tuple[dict[int, dict[str, Any]], str | None]:
+        indexed: dict[int, dict[str, Any]] = {}
+        previous_timestamp: float | None = None
+        for item in profile[:RESERVE_FORECAST_MAX_SLOTS]:
+            if not isinstance(item, dict):
+                return indexed, f"invalid_{name}_profile_item"
+            timestamp = _forecast_timestamp(item.get("datetime"))
+            if timestamp is None:
+                return indexed, f"invalid_{name}_timestamp"
+            quarter_hour_epoch = round(timestamp / FORECAST_SLOT_SECONDS) * (
+                FORECAST_SLOT_SECONDS
+            )
+            if abs(timestamp - quarter_hour_epoch) > FORECAST_SLOT_TOLERANCE_SECONDS:
+                return indexed, f"{name}_timestamp_not_on_quarter_hour"
+            epoch = int(quarter_hour_epoch)
+            if previous_timestamp is not None and timestamp <= previous_timestamp:
+                return indexed, f"non_chronological_{name}_timeline"
+            previous_timestamp = timestamp
+            if epoch in indexed:
+                return indexed, f"duplicate_{name}_timestamp"
+            indexed[epoch] = item
+        return indexed, None
+
+    pv_by_time, pv_index_error = index_profile(pv_profile, name="pv")
+    load_by_time, load_index_error = index_profile(
+        house_load_profile, name="house_load"
+    )
+    if not pv_by_time or not load_by_time:
+        reason = pv_index_error or load_index_error or "empty_forecast_profile"
+        return {
+            **base,
+            "reserve_forecast_status": "invalid_or_misaligned",
+            "reserve_forecast_reason": reason,
+        }
+
+    # Begin at the first possible common forecast instant. A source may have
+    # refreshed a few minutes earlier than the other; only exact matching
+    # quarter-hour values in the overlap are used.
+    common_start_epoch = max(min(pv_by_time), min(load_by_time))
+    if (
+        common_start_epoch not in pv_by_time
+        or common_start_epoch not in load_by_time
+    ):
+        return {
+            **base,
+            "reserve_forecast_status": "invalid_or_misaligned",
+            "reserve_forecast_reason": "no_exact_common_start_timestamp",
+        }
+
     pv_band: list[tuple[float, float]] = []
     load_band: list[tuple[float, float]] = []
-    previous_pv_timestamp: float | None = None
-    previous_load_timestamp: float | None = None
     minimum_confidence: float | None = None
-    stop_reason: str | None = None
+    stop_reason: str | None = pv_index_error or load_index_error
 
     for index in range(candidate_slots):
-        pv_item = pv_profile[index]
-        load_item = house_load_profile[index]
-        if not isinstance(pv_item, dict) or not isinstance(load_item, dict):
-            stop_reason = "missing_profile_slot"
-            break
-
-        pv_timestamp = _forecast_timestamp(pv_item.get("datetime"))
-        load_timestamp = _forecast_timestamp(load_item.get("datetime"))
-        if pv_timestamp is None or load_timestamp is None:
-            stop_reason = "invalid_timestamp"
-            break
-        if abs(pv_timestamp - load_timestamp) > FORECAST_ALIGNMENT_TOLERANCE_SECONDS:
-            stop_reason = "timestamp_mismatch"
-            break
-        if (
-            abs(pv_timestamp - round(pv_timestamp / FORECAST_SLOT_SECONDS) * FORECAST_SLOT_SECONDS)
-            > FORECAST_SLOT_TOLERANCE_SECONDS
-            or abs(
-                load_timestamp
-                - round(load_timestamp / FORECAST_SLOT_SECONDS) * FORECAST_SLOT_SECONDS
+        epoch = common_start_epoch + index * FORECAST_SLOT_SECONDS
+        pv_item = pv_by_time.get(epoch)
+        load_item = load_by_time.get(epoch)
+        if pv_item is None or load_item is None:
+            stop_reason = (
+                "missing_common_forecast_slot"
+                if stop_reason is None
+                else stop_reason
             )
-            > FORECAST_SLOT_TOLERANCE_SECONDS
-        ):
-            stop_reason = "timestamp_not_on_quarter_hour"
             break
-        if previous_pv_timestamp is not None and (
-            abs(pv_timestamp - previous_pv_timestamp - FORECAST_SLOT_SECONDS)
-            > FORECAST_SLOT_TOLERANCE_SECONDS
-        ):
-            stop_reason = "non_contiguous_pv_timeline"
-            break
-        if previous_load_timestamp is not None and (
-            abs(load_timestamp - previous_load_timestamp - FORECAST_SLOT_SECONDS)
-            > FORECAST_SLOT_TOLERANCE_SECONDS
-        ):
-            stop_reason = "non_contiguous_load_timeline"
-            break
-        previous_pv_timestamp = pv_timestamp
-        previous_load_timestamp = load_timestamp
 
         pv_w = _finite(pv_item.get("watts"))
         load_w = _finite(load_item.get("watts"))
@@ -381,27 +400,15 @@ def _forecast_reserve_target(
             break
 
         confidence = _finite(load_item.get("confidence_pct"))
-        if confidence is not None:
-            minimum_confidence = (
-                confidence
-                if minimum_confidence is None
-                else min(minimum_confidence, confidence)
-            )
         if confidence is None or not 40.0 <= confidence <= 100.0:
             stop_reason = "insufficient_load_confidence"
             break
 
         raw_pv_band = pv_item.get("p10")
-        pv_low = (
-            pv_w * 0.85
-            if raw_pv_band is None
-            else _finite(raw_pv_band)
-        )
+        pv_low = pv_w * 0.85 if raw_pv_band is None else _finite(raw_pv_band)
         raw_load_band = load_item.get("p90_w")
         load_high = (
-            load_w * 1.10
-            if raw_load_band is None
-            else _finite(raw_load_band)
+            load_w * 1.10 if raw_load_band is None else _finite(raw_load_band)
         )
         if (
             pv_low is None
@@ -412,31 +419,36 @@ def _forecast_reserve_target(
             stop_reason = "invalid_conservative_forecast_band"
             break
 
-        pv_band.append((pv_timestamp, pv_low))
-        load_band.append((load_timestamp, load_high))
+        pv_band.append((float(epoch), pv_low))
+        load_band.append((float(epoch), load_high))
+        minimum_confidence = (
+            confidence
+            if minimum_confidence is None
+            else min(minimum_confidence, confidence)
+        )
 
     valid_slots = len(pv_band)
     valid_horizon_hours = round(valid_slots * 0.25, 1)
-    confidence_value = (
-        round(minimum_confidence, 1) if minimum_confidence is not None else None
-    )
     diagnostics = {
         "reserve_forecast_horizon_hours": valid_horizon_hours,
         "reserve_forecast_valid_slots": valid_slots,
-        "reserve_forecast_min_load_confidence_pct": confidence_value,
-        "reserve_forecast_truncated_reason": stop_reason,
+        "reserve_forecast_min_load_confidence_pct": (
+            round(minimum_confidence, 1) if minimum_confidence is not None else None
+        ),
+        "reserve_forecast_truncated_reason": (
+            stop_reason if valid_slots > 0 else None
+        ),
     }
 
     if valid_slots < RESERVE_FORECAST_MIN_SLOTS:
         if stop_reason == "insufficient_load_confidence":
             status = "insufficient_confidence"
-        elif stop_reason in {
-            "invalid_timestamp",
-            "timestamp_mismatch",
-            "timestamp_not_on_quarter_hour",
-            "non_contiguous_pv_timeline",
-            "non_contiguous_load_timeline",
-        }:
+        elif stop_reason and (
+            "timestamp" in stop_reason
+            or "timeline" in stop_reason
+            or "common" in stop_reason
+            or "duplicate" in stop_reason
+        ):
             status = "invalid_or_misaligned"
         elif stop_reason == "invalid_conservative_forecast_band":
             status = "invalid_forecast_band"
