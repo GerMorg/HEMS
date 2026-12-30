@@ -291,13 +291,15 @@ def _forecast_reserve_target(
     configured_target_soc_pct: float,
     round_trip_efficiency_pct: float,
 ) -> dict[str, Any]:
-    """Estimate a forecast-based battery target from the maximum energy deficit.
+    """Estimate a forecast-based battery target from a trusted common prefix.
 
-    Conservative PV P10 and house-load P90 are integrated over their common
-    quarter-hour horizon. PV surplus can replenish the forecast energy buffer,
-    bounded by the configured battery charge power and one-way efficiency.
-    The maximum cumulative deficit is added to the configured reserve floor.
-    This is a PV-only target estimate; it never schedules grid charging.
+    Conservative PV P10 and house-load P90 are integrated over their common,
+    contiguous quarter-hour horizon. A weak or broken sample later in the
+    horizon truncates the forecast instead of invalidating an otherwise useful
+    first day. At least 24 valid hours are still required. PV surplus can
+    replenish the forecast energy buffer, bounded by charge power and
+    one-way efficiency. This is a PV-only target estimate; it never schedules
+    grid charging.
     """
     base = {
         "battery_target_soc_pct": round(configured_target_soc_pct, 1),
@@ -306,50 +308,154 @@ def _forecast_reserve_target(
         "reserve_forecast_horizon_hours": 0.0,
         "reserve_forecast_deficit_kwh": None,
         "reserve_forecast_target_was_capped": False,
+        "reserve_forecast_valid_slots": 0,
+        "reserve_forecast_min_load_confidence_pct": None,
+        "reserve_forecast_reason": "forecast_profile_unavailable",
+        "reserve_forecast_truncated_reason": None,
     }
     if not isinstance(pv_profile, list) or not isinstance(house_load_profile, list):
         return base
+    if not pv_profile or not house_load_profile:
+        return base
 
-    maximum_slots = min(
+    candidate_slots = min(
         RESERVE_FORECAST_MAX_SLOTS, len(pv_profile), len(house_load_profile)
     )
-    while maximum_slots > 0:
-        pv_item = pv_profile[maximum_slots - 1]
-        load_item = house_load_profile[maximum_slots - 1]
-        if (
-            isinstance(pv_item, dict)
-            and _finite(pv_item.get("watts")) is not None
-            and isinstance(load_item, dict)
-            and _finite(load_item.get("watts")) is not None
-        ):
-            break
-        maximum_slots -= 1
-    if maximum_slots < RESERVE_FORECAST_MIN_SLOTS:
-        return {**base, "reserve_forecast_status": "insufficient_coverage"}
+    pv_band: list[tuple[float, float]] = []
+    load_band: list[tuple[float, float]] = []
+    previous_pv_timestamp: float | None = None
+    previous_load_timestamp: float | None = None
+    minimum_confidence: float | None = None
+    stop_reason: str | None = None
 
-    pv_band = _forecast_band(
-        pv_profile,
-        band_key="p10",
-        fallback_key="watts",
-        fallback_factor=0.85,
-        conservative_high=False,
-        slots=maximum_slots,
+    for index in range(candidate_slots):
+        pv_item = pv_profile[index]
+        load_item = house_load_profile[index]
+        if not isinstance(pv_item, dict) or not isinstance(load_item, dict):
+            stop_reason = "missing_profile_slot"
+            break
+
+        pv_timestamp = _forecast_timestamp(pv_item.get("datetime"))
+        load_timestamp = _forecast_timestamp(load_item.get("datetime"))
+        if pv_timestamp is None or load_timestamp is None:
+            stop_reason = "invalid_timestamp"
+            break
+        if abs(pv_timestamp - load_timestamp) > FORECAST_ALIGNMENT_TOLERANCE_SECONDS:
+            stop_reason = "timestamp_mismatch"
+            break
+        if (
+            abs(pv_timestamp - round(pv_timestamp / FORECAST_SLOT_SECONDS) * FORECAST_SLOT_SECONDS)
+            > FORECAST_SLOT_TOLERANCE_SECONDS
+            or abs(load_timestamp - round(load_timestamp / FORECAST_SLOT_SECONDS) * FORECAST_SLOT_SECONDS)
+            > FORECAST_SLOT_TOLERANCE_SECONDS
+        ):
+            stop_reason = "timestamp_not_on_quarter_hour"
+            break
+        if previous_pv_timestamp is not None and (
+            abs(pv_timestamp - previous_pv_timestamp - FORECAST_SLOT_SECONDS)
+            > FORECAST_SLOT_TOLERANCE_SECONDS
+        ):
+            stop_reason = "non_contiguous_pv_timeline"
+            break
+        if previous_load_timestamp is not None and (
+            abs(load_timestamp - previous_load_timestamp - FORECAST_SLOT_SECONDS)
+            > FORECAST_SLOT_TOLERANCE_SECONDS
+        ):
+            stop_reason = "non_contiguous_load_timeline"
+            break
+        previous_pv_timestamp = pv_timestamp
+        previous_load_timestamp = load_timestamp
+
+        pv_w = _finite(pv_item.get("watts"))
+        load_w = _finite(load_item.get("watts"))
+        if (
+            pv_w is None
+            or load_w is None
+            or not 0 <= pv_w <= 100_000
+            or not 0 <= load_w <= 100_000
+        ):
+            stop_reason = "invalid_power_sample"
+            break
+
+        confidence = _finite(load_item.get("confidence_pct"))
+        if confidence is not None:
+            minimum_confidence = (
+                confidence
+                if minimum_confidence is None
+                else min(minimum_confidence, confidence)
+            )
+        if confidence is None or not 40.0 <= confidence <= 100.0:
+            stop_reason = "insufficient_load_confidence"
+            break
+
+        raw_pv_band = pv_item.get("p10")
+        pv_low = (
+            pv_w * 0.85
+            if raw_pv_band is None
+            else _finite(raw_pv_band)
+        )
+        raw_load_band = load_item.get("p90_w")
+        load_high = (
+            load_w * 1.10
+            if raw_load_band is None
+            else _finite(raw_load_band)
+        )
+        if (
+            pv_low is None
+            or load_high is None
+            or not 0 <= pv_low <= pv_w
+            or not load_w <= load_high <= 100_000
+        ):
+            stop_reason = "invalid_conservative_forecast_band"
+            break
+
+        pv_band.append((pv_timestamp, pv_low))
+        load_band.append((load_timestamp, load_high))
+
+    valid_slots = len(pv_band)
+    valid_horizon_hours = round(valid_slots * 0.25, 1)
+    confidence_value = (
+        round(minimum_confidence, 1) if minimum_confidence is not None else None
     )
-    load_band = _forecast_band(
-        house_load_profile,
-        band_key="p90_w",
-        fallback_key="watts",
-        fallback_factor=1.10,
-        conservative_high=True,
-        min_confidence_pct=40.0,
-        slots=maximum_slots,
-    )
-    if not _forecast_bands_aligned(pv_band, load_band):
-        return {**base, "reserve_forecast_status": "invalid_or_misaligned"}
+    diagnostics = {
+        "reserve_forecast_horizon_hours": valid_horizon_hours,
+        "reserve_forecast_valid_slots": valid_slots,
+        "reserve_forecast_min_load_confidence_pct": confidence_value,
+        "reserve_forecast_truncated_reason": stop_reason,
+    }
+
+    if valid_slots < RESERVE_FORECAST_MIN_SLOTS:
+        if stop_reason == "insufficient_load_confidence":
+            status = "insufficient_confidence"
+        elif stop_reason in {
+            "invalid_timestamp",
+            "timestamp_mismatch",
+            "timestamp_not_on_quarter_hour",
+            "non_contiguous_pv_timeline",
+            "non_contiguous_load_timeline",
+        }:
+            status = "invalid_or_misaligned"
+        elif stop_reason == "invalid_conservative_forecast_band":
+            status = "invalid_forecast_band"
+        elif stop_reason == "invalid_power_sample":
+            status = "invalid_power_sample"
+        else:
+            status = "insufficient_coverage"
+        return {
+            **base,
+            **diagnostics,
+            "reserve_forecast_status": status,
+            "reserve_forecast_reason": stop_reason or "less_than_24h_coverage",
+        }
 
     round_trip = round_trip_efficiency_pct / 100.0
     if not 0.50 <= round_trip <= 1.0:
-        return {**base, "reserve_forecast_status": "invalid_efficiency"}
+        return {
+            **base,
+            **diagnostics,
+            "reserve_forecast_status": "invalid_efficiency",
+            "reserve_forecast_reason": "round_trip_efficiency_out_of_range",
+        }
     one_way_efficiency = sqrt(round_trip)
     running_deficit_kwh = 0.0
     maximum_deficit_kwh = 0.0
@@ -386,9 +492,10 @@ def _forecast_reserve_target(
         "reserve_forecast_status": (
             "capacity_limited" if target_was_capped else "ready"
         ),
-        "reserve_forecast_horizon_hours": round(maximum_slots * 0.25, 1),
+        **diagnostics,
         "reserve_forecast_deficit_kwh": round(maximum_deficit_kwh, 3),
         "reserve_forecast_target_was_capped": target_was_capped,
+        "reserve_forecast_reason": "valid_common_forecast_horizon",
     }
 
 
