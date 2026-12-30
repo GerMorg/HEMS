@@ -325,7 +325,7 @@ def _forecast_reserve_target(
     ) -> tuple[dict[int, dict[str, Any]], str | None]:
         indexed: dict[int, dict[str, Any]] = {}
         previous_timestamp: float | None = None
-        for item in profile[:RESERVE_FORECAST_MAX_SLOTS]:
+        for item in profile[:candidate_slots]:
             if not isinstance(item, dict):
                 return indexed, f"invalid_{name}_profile_item"
             timestamp = _forecast_timestamp(item.get("datetime"))
