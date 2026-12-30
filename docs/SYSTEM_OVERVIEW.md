@@ -1,7 +1,13 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.11  
+**Version:** 0.9.12  
 **Geltungsbereich:** `custom_components/home_energy_manager`
+
+## 0.9.12 – Fronius-Standby-Plausibilität
+
+- Ein frischer Batterieleistungswert mit mehr als 100 W Betrag wird als Diagnosekonflikt markiert, wenn Fronius gleichzeitig einen frischen Standby-Zustand bestätigt.
+- Der gemessene Leistungswert bleibt unverändert erhalten und wird weiterhin für die Energiebilanz verwendet.
+- Der Konflikt wird im bestehenden Datenqualitätsstatus und in den Diagnoseattributen sichtbar; es entstehen keine zusätzlichen Sensorentitäten oder Konfigurationsoptionen.
 
 ## 0.9.11 – Belastbarer dynamischer Reserva-Forecast
 

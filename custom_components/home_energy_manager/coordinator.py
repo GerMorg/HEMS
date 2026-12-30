@@ -377,6 +377,40 @@ def _battery_flow_required(
     )
 
 
+BATTERY_POWER_LIVE_MAX_AGE_SECONDS = 60.0
+BATTERY_STANDBY_POWER_TOLERANCE_W = 100.0
+
+
+def _battery_standby_power_mismatch_w(
+    measured_power_w: float | None,
+    *,
+    measured_age_seconds: float | None,
+    battery_standby: bool | None,
+    battery_standby_status: str,
+) -> float | None:
+    """Return a significant live power magnitude that conflicts with confirmed standby."""
+    if (
+        battery_standby is not True
+        or battery_standby_status != "ok"
+        or measured_power_w is None
+        or measured_age_seconds is None
+    ):
+        return None
+    try:
+        measured = float(measured_power_w)
+        age = float(measured_age_seconds)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (
+        not isfinite(measured)
+        or not isfinite(age)
+        or not 0 <= age <= BATTERY_POWER_LIVE_MAX_AGE_SECONDS
+        or abs(measured) <= BATTERY_STANDBY_POWER_TOLERANCE_W
+    ):
+        return None
+    return round(abs(measured), 1)
+
+
 def _resolve_battery_power(
     measured_power_w: float | None,
     *,
@@ -386,14 +420,15 @@ def _resolve_battery_power(
 ) -> tuple[float | None, str]:
     """Resolve battery power, replacing old readings only on fresh standby proof."""
     if measured_power_w is not None and (
-        measured_age_seconds is not None and measured_age_seconds <= 60
+        measured_age_seconds is not None
+        and measured_age_seconds <= BATTERY_POWER_LIVE_MAX_AGE_SECONDS
     ):
         return measured_power_w, "measured"
     if battery_standby is True and battery_standby_status == "ok":
         return 0.0, "verified_standby_zero"
     if measured_power_w is not None:
         # Keep the configured long freshness window for household accounting,
-        # but let the actuator reject this value for the tighter 60 s PV feed.
+        # but let the actuator reject this value for the tighter live PV feed.
         return measured_power_w, "measured_stale"
     return None, "unavailable"
 
@@ -863,14 +898,45 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
         include_battery_flow = _battery_flow_required(
             self.entity_map, battery_standby_entity
         )
+        battery_measurement_age_seconds = diagnostics.get(
+            ROLE_BATTERY_POWER, {}
+        ).get("age_seconds")
         battery_power_w, battery_power_mode = _resolve_battery_power(
             measured_battery_power_w,
-            measured_age_seconds=diagnostics.get(ROLE_BATTERY_POWER, {}).get(
-                "age_seconds"
-            ),
+            measured_age_seconds=battery_measurement_age_seconds,
             battery_standby=battery_standby_state,
             battery_standby_status=battery_standby_status,
         )
+        standby_power_mismatch_w = _battery_standby_power_mismatch_w(
+            measured_battery_power_w,
+            measured_age_seconds=battery_measurement_age_seconds,
+            battery_standby=battery_standby_state,
+            battery_standby_status=battery_standby_status,
+        )
+        if standby_power_mismatch_w is not None:
+            battery_diagnostic = diagnostics.get(ROLE_BATTERY_POWER)
+            if battery_diagnostic is not None:
+                battery_diagnostic.update(
+                    {
+                        "measurement_status": battery_diagnostic.get("status"),
+                        "status": "standby_power_mismatch",
+                        "effective_source": "measured",
+                        "effective_value_w": battery_power_w,
+                        "standby_state": "standby",
+                        "standby_power_mismatch_w": standby_power_mismatch_w,
+                        "standby_power_tolerance_w": (
+                            BATTERY_STANDBY_POWER_TOLERANCE_W
+                        ),
+                        "reason": (
+                            "Fronius confirms battery standby, but the fresh battery "
+                            f"power sensor reports {measured_battery_power_w:.1f} W "
+                            f"(absolute flow {standby_power_mismatch_w:.1f} W). "
+                            "HEMS retains this measurement for energy-balance and "
+                            "control calculations; verify the mapped sensor and "
+                            "its sign convention."
+                        ),
+                    }
+                )
         if battery_power_mode == "verified_standby_zero":
             battery_diagnostic = diagnostics.get(ROLE_BATTERY_POWER)
             if battery_diagnostic is not None:

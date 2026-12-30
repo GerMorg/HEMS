@@ -46,8 +46,10 @@ from custom_components.home_energy_manager.const import (
     migrate_operating_mode_options,
 )
 from custom_components.home_energy_manager.coordinator import (
+    BATTERY_STANDBY_POWER_TOLERANCE_W,
     HEMSCoordinator,
     _battery_flow_required,
+    _battery_standby_power_mismatch_w,
     _latest_total_load_sample_age_seconds,
     _max_age_for_role,
     _normalise_value,
@@ -834,6 +836,76 @@ def test_battery_power_zero_requires_fresh_fronius_standby_signal() -> None:
         battery_standby=True,
         battery_standby_status="stale",
     ) == (None, "unavailable")
+
+
+def test_live_battery_power_conflict_with_fresh_standby_is_diagnosed() -> None:
+    mismatch = _battery_standby_power_mismatch_w(
+        -255.69,
+        measured_age_seconds=20.0,
+        battery_standby=True,
+        battery_standby_status="ok",
+    )
+    assert mismatch == 255.7
+    assert mismatch > BATTERY_STANDBY_POWER_TOLERANCE_W
+
+    # Small residuals are treated as measurement tolerance, not a conflict.
+    assert (
+        _battery_standby_power_mismatch_w(
+            100.0,
+            measured_age_seconds=20.0,
+            battery_standby=True,
+            battery_standby_status="ok",
+        )
+        is None
+    )
+    assert (
+        _battery_standby_power_mismatch_w(
+            -99.9,
+            measured_age_seconds=20.0,
+            battery_standby=True,
+            battery_standby_status="ok",
+        )
+        is None
+    )
+
+    # A conflict is only asserted when both the measurement and standby proof
+    # are fresh and the standby state is explicitly on.
+    assert (
+        _battery_standby_power_mismatch_w(
+            500.0,
+            measured_age_seconds=60.1,
+            battery_standby=True,
+            battery_standby_status="ok",
+        )
+        is None
+    )
+    assert (
+        _battery_standby_power_mismatch_w(
+            500.0,
+            measured_age_seconds=20.0,
+            battery_standby=True,
+            battery_standby_status="stale",
+        )
+        is None
+    )
+    assert (
+        _battery_standby_power_mismatch_w(
+            500.0,
+            measured_age_seconds=20.0,
+            battery_standby=False,
+            battery_standby_status="ok",
+        )
+        is None
+    )
+    assert (
+        _battery_standby_power_mismatch_w(
+            None,
+            measured_age_seconds=None,
+            battery_standby=True,
+            battery_standby_status="ok",
+        )
+        is None
+    )
 
 
 def test_battery_standby_mapping_is_preserved_in_normalized_options() -> None:
