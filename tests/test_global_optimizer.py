@@ -532,7 +532,8 @@ def test_dynamic_reserve_target_truncates_after_later_low_confidence_slot():
         ev_charge_shortfall_wh=0.0,
     )
 
-    assert result["reserve_forecast_status"] == "ready"
+    assert result["reserve_forecast_status"] == "capacity_limited"
+    assert result["battery_target_source"] == "forecast"
     assert result["reserve_forecast_valid_slots"] == 200
     assert result["reserve_forecast_horizon_hours"] == 50.0
     assert result["reserve_forecast_truncated_reason"] == "insufficient_load_confidence"
@@ -595,7 +596,8 @@ def test_dynamic_reserve_target_uses_exact_overlapping_forecast_start():
         ev_charge_shortfall_wh=0.0,
     )
 
-    assert result["reserve_forecast_status"] == "ready"
+    assert result["reserve_forecast_status"] == "capacity_limited"
+    assert result["battery_target_source"] == "forecast"
     assert result["reserve_forecast_valid_slots"] == 287
     assert result["reserve_forecast_horizon_hours"] == 71.8
     assert result["battery_target_source"] == "forecast"
