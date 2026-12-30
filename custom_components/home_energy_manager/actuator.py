@@ -3961,6 +3961,26 @@ class HEMSControlAdapter:
                 if isinstance(allocation_preview, dict)
                 else None
             ),
+            "reserve_forecast_valid_slots": (
+                allocation_preview.get("reserve_forecast_valid_slots")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "reserve_forecast_min_load_confidence_pct": (
+                allocation_preview.get("reserve_forecast_min_load_confidence_pct")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "reserve_forecast_reason": (
+                allocation_preview.get("reserve_forecast_reason")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
+            "reserve_forecast_truncated_reason": (
+                allocation_preview.get("reserve_forecast_truncated_reason")
+                if isinstance(allocation_preview, dict)
+                else None
+            ),
             "reserve_forecast_target_was_capped": (
                 allocation_preview.get("reserve_forecast_target_was_capped")
                 if isinstance(allocation_preview, dict)
