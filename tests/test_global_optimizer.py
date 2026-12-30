@@ -210,6 +210,20 @@ def test_missing_forecast_still_protects_connected_ev_battery():
 
 
 
+def test_two_hour_pv_forecast_uses_exact_overlapping_timestamps():
+    pv, load = _profiles(surplus=True)
+    for point in pv:
+        point["datetime"] = (
+            datetime.fromisoformat(point["datetime"]) + timedelta(minutes=15)
+        ).isoformat()
+
+    result = _recommend(pv_profile=pv, load_profile=load)
+
+    assert result["forecast_alignment_status"] == "aligned"
+    assert result["solar_surplus_next_2h_kwh"] > 1.7
+    assert result["action"] == "force_pv_charge"
+
+
 def test_misaligned_pv_and_load_forecasts_block_forced_pv_charge() -> None:
     pv, load = _profiles(surplus=True)
     for point in pv[:8]:
