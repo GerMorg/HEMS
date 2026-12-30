@@ -158,6 +158,49 @@ def _forecast_band(
     return values
 
 
+
+def _align_forecast_bands(
+    pv_band: list[tuple[float, float]] | None,
+    load_band: list[tuple[float, float]] | None,
+    *,
+    required_slots: int,
+) -> tuple[list[tuple[float, float]] | None, list[tuple[float, float]] | None]:
+    """Return an exact common quarter-hour window without shifting either source."""
+    if (
+        not pv_band
+        or not load_band
+        or required_slots < 1
+    ):
+        return None, None
+    pv_by_time: dict[int, float] = {}
+    load_by_time: dict[int, float] = {}
+    for band, indexed in ((pv_band, pv_by_time), (load_band, load_by_time)):
+        for timestamp, value in band:
+            slot_epoch = int(round(timestamp / FORECAST_SLOT_SECONDS)) * (
+                FORECAST_SLOT_SECONDS
+            )
+            if (
+                abs(timestamp - slot_epoch) > FORECAST_SLOT_TOLERANCE_SECONDS
+                or slot_epoch in indexed
+            ):
+                return None, None
+            indexed[slot_epoch] = value
+    start_timestamp = max(min(pv_by_time), min(load_by_time))
+    aligned_pv: list[tuple[float, float]] = []
+    aligned_load: list[tuple[float, float]] = []
+    for index in range(required_slots):
+        slot_epoch = start_timestamp + index * FORECAST_SLOT_SECONDS
+        pv_value = pv_by_time.get(slot_epoch)
+        load_value = load_by_time.get(slot_epoch)
+        if pv_value is None or load_value is None:
+            return None, None
+        timestamp = float(slot_epoch)
+        aligned_pv.append((timestamp, pv_value))
+        aligned_load.append((timestamp, load_value))
+    return aligned_pv, aligned_load
+
+
+
 def _forecast_bands_aligned(
     pv_band: list[tuple[float, float]] | None,
     load_band: list[tuple[float, float]] | None,
@@ -291,13 +334,13 @@ def _forecast_reserve_target(
     configured_target_soc_pct: float,
     round_trip_efficiency_pct: float,
 ) -> dict[str, Any]:
-    """Estimate a forecast-based battery target from the maximum energy deficit.
+    """Estimate a battery target from the longest trusted common forecast horizon.
 
-    Conservative PV P10 and house-load P90 are integrated over their common
-    quarter-hour horizon. PV surplus can replenish the forecast energy buffer,
-    bounded by the configured battery charge power and one-way efficiency.
-    The maximum cumulative deficit is added to the configured reserve floor.
-    This is a PV-only target estimate; it never schedules grid charging.
+    PV P10 and house-load P90 are matched by their absolute quarter-hour
+    timestamps. Different forecast start times are acceptable when their
+    exact overlap is contiguous; values are never shifted or interpolated.
+    A later weak/missing sample truncates the horizon instead of invalidating
+    an otherwise useful first day. At least 24 common valid hours are required.
     """
     base = {
         "battery_target_soc_pct": round(configured_target_soc_pct, 1),
@@ -306,50 +349,171 @@ def _forecast_reserve_target(
         "reserve_forecast_horizon_hours": 0.0,
         "reserve_forecast_deficit_kwh": None,
         "reserve_forecast_target_was_capped": False,
+        "reserve_forecast_valid_slots": 0,
+        "reserve_forecast_min_load_confidence_pct": None,
+        "reserve_forecast_reason": "forecast_profile_unavailable",
+        "reserve_forecast_truncated_reason": None,
     }
     if not isinstance(pv_profile, list) or not isinstance(house_load_profile, list):
         return base
+    if not pv_profile or not house_load_profile:
+        return base
 
-    maximum_slots = min(
+    candidate_slots = min(
         RESERVE_FORECAST_MAX_SLOTS, len(pv_profile), len(house_load_profile)
     )
-    while maximum_slots > 0:
-        pv_item = pv_profile[maximum_slots - 1]
-        load_item = house_load_profile[maximum_slots - 1]
-        if (
-            isinstance(pv_item, dict)
-            and _finite(pv_item.get("watts")) is not None
-            and isinstance(load_item, dict)
-            and _finite(load_item.get("watts")) is not None
-        ):
-            break
-        maximum_slots -= 1
-    if maximum_slots < RESERVE_FORECAST_MIN_SLOTS:
-        return {**base, "reserve_forecast_status": "insufficient_coverage"}
 
-    pv_band = _forecast_band(
-        pv_profile,
-        band_key="p10",
-        fallback_key="watts",
-        fallback_factor=0.85,
-        conservative_high=False,
-        slots=maximum_slots,
+    def index_profile(
+        profile: list[dict[str, Any]], *, name: str
+    ) -> tuple[dict[int, dict[str, Any]], str | None]:
+        indexed: dict[int, dict[str, Any]] = {}
+        previous_timestamp: float | None = None
+        for item in profile[:candidate_slots]:
+            if not isinstance(item, dict):
+                return indexed, f"invalid_{name}_profile_item"
+            timestamp = _forecast_timestamp(item.get("datetime"))
+            if timestamp is None:
+                return indexed, f"invalid_{name}_timestamp"
+            quarter_hour_epoch = round(timestamp / FORECAST_SLOT_SECONDS) * (
+                FORECAST_SLOT_SECONDS
+            )
+            if abs(timestamp - quarter_hour_epoch) > FORECAST_SLOT_TOLERANCE_SECONDS:
+                return indexed, f"{name}_timestamp_not_on_quarter_hour"
+            epoch = int(quarter_hour_epoch)
+            if previous_timestamp is not None and timestamp <= previous_timestamp:
+                return indexed, f"non_chronological_{name}_timeline"
+            previous_timestamp = timestamp
+            if epoch in indexed:
+                return indexed, f"duplicate_{name}_timestamp"
+            indexed[epoch] = item
+        return indexed, None
+
+    pv_by_time, pv_index_error = index_profile(pv_profile, name="pv")
+    load_by_time, load_index_error = index_profile(
+        house_load_profile, name="house_load"
     )
-    load_band = _forecast_band(
-        house_load_profile,
-        band_key="p90_w",
-        fallback_key="watts",
-        fallback_factor=1.10,
-        conservative_high=True,
-        min_confidence_pct=40.0,
-        slots=maximum_slots,
-    )
-    if not _forecast_bands_aligned(pv_band, load_band):
-        return {**base, "reserve_forecast_status": "invalid_or_misaligned"}
+    if not pv_by_time or not load_by_time:
+        reason = pv_index_error or load_index_error or "empty_forecast_profile"
+        return {
+            **base,
+            "reserve_forecast_status": "invalid_or_misaligned",
+            "reserve_forecast_reason": reason,
+        }
+
+    # Begin at the first possible common forecast instant. A source may have
+    # refreshed a few minutes earlier than the other; only exact matching
+    # quarter-hour values in the overlap are used.
+    common_start_epoch = max(min(pv_by_time), min(load_by_time))
+    if (
+        common_start_epoch not in pv_by_time
+        or common_start_epoch not in load_by_time
+    ):
+        return {
+            **base,
+            "reserve_forecast_status": "invalid_or_misaligned",
+            "reserve_forecast_reason": "no_exact_common_start_timestamp",
+        }
+
+    pv_band: list[tuple[float, float]] = []
+    load_band: list[tuple[float, float]] = []
+    minimum_confidence: float | None = None
+    stop_reason: str | None = pv_index_error or load_index_error
+
+    for index in range(candidate_slots):
+        epoch = common_start_epoch + index * FORECAST_SLOT_SECONDS
+        pv_item = pv_by_time.get(epoch)
+        load_item = load_by_time.get(epoch)
+        if pv_item is None or load_item is None:
+            stop_reason = (
+                "missing_common_forecast_slot"
+                if stop_reason is None
+                else stop_reason
+            )
+            break
+
+        pv_w = _finite(pv_item.get("watts"))
+        load_w = _finite(load_item.get("watts"))
+        if (
+            pv_w is None
+            or load_w is None
+            or not 0 <= pv_w <= 100_000
+            or not 0 <= load_w <= 100_000
+        ):
+            stop_reason = "invalid_power_sample"
+            break
+
+        confidence = _finite(load_item.get("confidence_pct"))
+        if confidence is None or not 40.0 <= confidence <= 100.0:
+            stop_reason = "insufficient_load_confidence"
+            break
+
+        raw_pv_band = pv_item.get("p10")
+        pv_low = pv_w * 0.85 if raw_pv_band is None else _finite(raw_pv_band)
+        raw_load_band = load_item.get("p90_w")
+        load_high = (
+            load_w * 1.10 if raw_load_band is None else _finite(raw_load_band)
+        )
+        if (
+            pv_low is None
+            or load_high is None
+            or not 0 <= pv_low <= pv_w
+            or not load_w <= load_high <= 100_000
+        ):
+            stop_reason = "invalid_conservative_forecast_band"
+            break
+
+        pv_band.append((float(epoch), pv_low))
+        load_band.append((float(epoch), load_high))
+        minimum_confidence = (
+            confidence
+            if minimum_confidence is None
+            else min(minimum_confidence, confidence)
+        )
+
+    valid_slots = len(pv_band)
+    valid_horizon_hours = round(valid_slots * 0.25, 1)
+    diagnostics = {
+        "reserve_forecast_horizon_hours": valid_horizon_hours,
+        "reserve_forecast_valid_slots": valid_slots,
+        "reserve_forecast_min_load_confidence_pct": (
+            round(minimum_confidence, 1) if minimum_confidence is not None else None
+        ),
+        "reserve_forecast_truncated_reason": (
+            stop_reason if valid_slots > 0 else None
+        ),
+    }
+
+    if valid_slots < RESERVE_FORECAST_MIN_SLOTS:
+        if stop_reason == "insufficient_load_confidence":
+            status = "insufficient_confidence"
+        elif stop_reason and (
+            "timestamp" in stop_reason
+            or "timeline" in stop_reason
+            or "common" in stop_reason
+            or "duplicate" in stop_reason
+        ):
+            status = "invalid_or_misaligned"
+        elif stop_reason == "invalid_conservative_forecast_band":
+            status = "invalid_forecast_band"
+        elif stop_reason == "invalid_power_sample":
+            status = "invalid_power_sample"
+        else:
+            status = "insufficient_coverage"
+        return {
+            **base,
+            **diagnostics,
+            "reserve_forecast_status": status,
+            "reserve_forecast_reason": stop_reason or "less_than_24h_coverage",
+        }
 
     round_trip = round_trip_efficiency_pct / 100.0
     if not 0.50 <= round_trip <= 1.0:
-        return {**base, "reserve_forecast_status": "invalid_efficiency"}
+        return {
+            **base,
+            **diagnostics,
+            "reserve_forecast_status": "invalid_efficiency",
+            "reserve_forecast_reason": "round_trip_efficiency_out_of_range",
+        }
     one_way_efficiency = sqrt(round_trip)
     running_deficit_kwh = 0.0
     maximum_deficit_kwh = 0.0
@@ -386,9 +550,10 @@ def _forecast_reserve_target(
         "reserve_forecast_status": (
             "capacity_limited" if target_was_capped else "ready"
         ),
-        "reserve_forecast_horizon_hours": round(maximum_slots * 0.25, 1),
+        **diagnostics,
         "reserve_forecast_deficit_kwh": round(maximum_deficit_kwh, 3),
         "reserve_forecast_target_was_capped": target_was_capped,
+        "reserve_forecast_reason": "valid_common_forecast_horizon",
     }
 
 
@@ -528,12 +693,25 @@ def recommend_global_dispatch(
     )
     target = float(reserve_target["battery_target_soc_pct"])
 
+    # Read one extra slot where available so a one-quarter-hour difference
+    # between provider refresh anchors can still yield a full two-hour overlap.
+    pv_slots = (
+        min(FORECAST_LOOKAHEAD_SLOTS + 1, len(pv_profile))
+        if isinstance(pv_profile, list)
+        else 0
+    )
+    load_slots = (
+        min(FORECAST_LOOKAHEAD_SLOTS + 1, len(load_profile))
+        if isinstance(load_profile, list)
+        else 0
+    )
     pv_low = _forecast_band(
         pv_profile,
         band_key="p10",
         fallback_key="watts",
         fallback_factor=0.85,
         conservative_high=False,
+        slots=pv_slots,
     )
     load_high = _forecast_band(
         load_profile,
@@ -542,7 +720,50 @@ def recommend_global_dispatch(
         fallback_factor=1.10,
         conservative_high=True,
         min_confidence_pct=40.0,
+        slots=load_slots,
     )
+    pv_fell_back_to_eight = False
+    load_fell_back_to_eight = False
+    # If only the ninth (look-ahead) point is unavailable, an already complete
+    # eight-slot window is usable only when both sources share the same start.
+    if pv_low is None and pv_slots > FORECAST_LOOKAHEAD_SLOTS:
+        pv_low = _forecast_band(
+            pv_profile,
+            band_key="p10",
+            fallback_key="watts",
+            fallback_factor=0.85,
+            conservative_high=False,
+            slots=FORECAST_LOOKAHEAD_SLOTS,
+        )
+        pv_fell_back_to_eight = pv_low is not None
+    if load_high is None and load_slots > FORECAST_LOOKAHEAD_SLOTS:
+        load_high = _forecast_band(
+            load_profile,
+            band_key="p90_w",
+            fallback_key="watts",
+            fallback_factor=1.10,
+            conservative_high=True,
+            min_confidence_pct=40.0,
+            slots=FORECAST_LOOKAHEAD_SLOTS,
+        )
+        load_fell_back_to_eight = load_high is not None
+    fallback_start_matches = (
+        not (pv_fell_back_to_eight or load_fell_back_to_eight)
+        or (
+            pv_low is not None
+            and load_high is not None
+            and abs(pv_low[0][0] - load_high[0][0])
+            <= FORECAST_ALIGNMENT_TOLERANCE_SECONDS
+        )
+    )
+    if fallback_start_matches:
+        pv_low, load_high = _align_forecast_bands(
+            pv_low,
+            load_high,
+            required_slots=FORECAST_LOOKAHEAD_SLOTS,
+        )
+    else:
+        pv_low, load_high = None, None
     forecast_bands_aligned = _forecast_bands_aligned(pv_low, load_high)
     if not forecast_bands_aligned:
         # Never combine values from different quarter-hours. Battery protection
