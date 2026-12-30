@@ -589,6 +589,26 @@ def _model_runtime_status(coordinator: HEMSCoordinator) -> dict:
                 if fronius_control.get("reserve_forecast_deficit_kwh") is not None
                 else ev_control.get("reserve_forecast_deficit_kwh")
             ),
+            "reserve_forecast_valid_slots": (
+                fronius_control.get("reserve_forecast_valid_slots")
+                if fronius_control.get("reserve_forecast_valid_slots") is not None
+                else ev_control.get("reserve_forecast_valid_slots")
+            ),
+            "reserve_forecast_min_load_confidence_pct": (
+                fronius_control.get("reserve_forecast_min_load_confidence_pct")
+                if fronius_control.get("reserve_forecast_min_load_confidence_pct") is not None
+                else ev_control.get("reserve_forecast_min_load_confidence_pct")
+            ),
+            "reserve_forecast_reason": (
+                fronius_control.get("reserve_forecast_reason")
+                if fronius_control.get("reserve_forecast_reason") is not None
+                else ev_control.get("reserve_forecast_reason")
+            ),
+            "reserve_forecast_truncated_reason": (
+                fronius_control.get("reserve_forecast_truncated_reason")
+                if fronius_control.get("reserve_forecast_truncated_reason") is not None
+                else ev_control.get("reserve_forecast_truncated_reason")
+            ),
             "reserve_forecast_target_was_capped": (
                 fronius_control.get("reserve_forecast_target_was_capped")
                 if fronius_control.get("reserve_forecast_target_was_capped") is not None
@@ -1161,6 +1181,14 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
 
         if key == "data_quality_status":
             diagnostics = data.get("role_diagnostics", {})
+            control_status = data.get("control_status") or {}
+            fronius_control = control_status.get("fronius") or {}
+            ev_control = control_status.get("ev") or {}
+            reserve_forecast = (
+                fronius_control
+                if fronius_control.get("reserve_forecast_status") is not None
+                else ev_control
+            )
             return {
                 "setup_status": data.get("setup_status"),
                 "operating_mode": data.get("mode"),
@@ -1174,6 +1202,23 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "global_optimizer_reason": (
                     (data.get("control_status") or {}).get("fronius", {}).get("reason")
                 ),
+                "reserve_forecast": {
+                    "status": reserve_forecast.get("reserve_forecast_status"),
+                    "horizon_hours": reserve_forecast.get(
+                        "reserve_forecast_horizon_hours"
+                    ),
+                    "valid_slots": reserve_forecast.get("reserve_forecast_valid_slots"),
+                    "min_load_confidence_pct": reserve_forecast.get(
+                        "reserve_forecast_min_load_confidence_pct"
+                    ),
+                    "reason": reserve_forecast.get("reserve_forecast_reason"),
+                    "truncated_reason": reserve_forecast.get(
+                        "reserve_forecast_truncated_reason"
+                    ),
+                    "deficit_kwh": reserve_forecast.get(
+                        "reserve_forecast_deficit_kwh"
+                    ),
+                },
                 "optimizer_status": data.get("optimizer_status"),
                 "recommendation": data.get("shadow_recommendation"),
                 "mapped_source_count": data.get("mapped_sensor_count"),
