@@ -576,7 +576,7 @@ def test_dynamic_reserve_target_reports_timestamp_misalignment():
     assert result["reserve_forecast_status"] == "invalid_or_misaligned"
     assert result["reserve_forecast_valid_slots"] == 20
     assert result["reserve_forecast_horizon_hours"] == 5.0
-    assert result["reserve_forecast_reason"] == "duplicate_pv_timestamp"
+    assert result["reserve_forecast_reason"] == "non_chronological_pv_timeline"
 
 
 def test_dynamic_reserve_target_uses_exact_overlapping_forecast_start():
