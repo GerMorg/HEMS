@@ -519,6 +519,66 @@ def test_dynamic_reserve_target_uses_up_to_72_hours_of_aligned_forecast():
     assert result["battery_target_soc_pct"] < 95.0
 
 
+def test_dynamic_reserve_target_truncates_after_later_low_confidence_slot():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=288, pv_w=0.0, pv_p10_w=0.0, load_w=200.0, load_p90_w=220.0
+    )
+    reserve_load[200]["confidence_pct"] = 20.0
+
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=0.0,
+    )
+
+    assert result["reserve_forecast_status"] == "ready"
+    assert result["reserve_forecast_valid_slots"] == 200
+    assert result["reserve_forecast_horizon_hours"] == 50.0
+    assert result["reserve_forecast_truncated_reason"] == "insufficient_load_confidence"
+
+
+def test_dynamic_reserve_target_reports_low_confidence_in_initial_window():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=288, pv_w=0.0, pv_p10_w=0.0, load_w=200.0, load_p90_w=220.0
+    )
+    reserve_load[40]["confidence_pct"] = 20.0
+
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=0.0,
+    )
+
+    assert result["reserve_forecast_status"] == "insufficient_confidence"
+    assert result["reserve_forecast_valid_slots"] == 40
+    assert result["reserve_forecast_horizon_hours"] == 10.0
+    assert result["reserve_forecast_reason"] == "insufficient_load_confidence"
+    assert result["battery_target_soc_pct"] == 55.0
+
+
+def test_dynamic_reserve_target_reports_timestamp_misalignment():
+    reserve_pv, reserve_load = _reserve_profiles(
+        slots=288, pv_w=0.0, pv_p10_w=0.0, load_w=200.0, load_p90_w=220.0
+    )
+    reserve_pv[20]["datetime"] = (
+        datetime.fromisoformat(reserve_pv[20]["datetime"]) + timedelta(minutes=15)
+    ).isoformat()
+
+    result = _recommend(
+        reserve_pv_profile=reserve_pv,
+        reserve_house_load_profile=reserve_load,
+        battery_soc_pct=35.0,
+        ev_charge_shortfall_wh=0.0,
+    )
+
+    assert result["reserve_forecast_status"] == "invalid_or_misaligned"
+    assert result["reserve_forecast_valid_slots"] == 20
+    assert result["reserve_forecast_horizon_hours"] == 5.0
+    assert result["reserve_forecast_reason"] == "timestamp_mismatch"
+
+
 def test_incomplete_storage_forecast_falls_back_to_configured_target():
     reserve_pv, reserve_load = _reserve_profiles(
         slots=48, pv_w=0.0, pv_p10_w=0.0
