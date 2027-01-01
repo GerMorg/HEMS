@@ -1734,7 +1734,7 @@ class HEMSControlAdapter:
         *,
         ev_control: dict | None,
     ) -> dict | None:
-        """Apply the optimizer's guarded Reserva decision; None means it is disabled."""
+        """Apply the optimizer's guarded Reserva decision; None delegates to legacy policy."""
         if not self._option(
             CONF_GLOBAL_OPTIMIZER_ENABLED,
             DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],

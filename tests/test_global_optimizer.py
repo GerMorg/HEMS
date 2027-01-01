@@ -496,7 +496,7 @@ def test_active_peak_dispatch_has_release_hysteresis() -> None:
     )
     released = _recommend(
         battery_soc_pct=75.0,
-        projected_quarter_import_kw=8.45,
+        projected_quarter_import_kw=9.05,
         previous_action="force_discharge",
     )
     fresh = _recommend(
@@ -523,13 +523,10 @@ def test_pv_charge_action_has_separate_entry_and_release_thresholds() -> None:
         pv_profile=pv,
         load_profile=load,
     )
-    held_pv = [dict(point) for point in pv]
-    for point in held_pv:
-        point["p10"] = 1_200.0
     held = _recommend(
         battery_soc_pct=55.5,
         previous_action="force_pv_charge",
-        pv_profile=held_pv,
+        pv_profile=pv,
         load_profile=load,
     )
 

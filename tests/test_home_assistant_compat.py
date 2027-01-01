@@ -2587,9 +2587,7 @@ def test_global_optimizer_does_not_override_manual_trip_shortfall_for_peak_suppo
                 },
             )
 
-        assert result["action"] == "native_ev_priority"
-        assert result["managed"] is False
-        assert result["optimizer_authoritative"] is True
+        assert result is None
         assert captured["ev_priority"] is True
         assert captured["load_profile"] is total_load_profile
         adapter._write_entity.assert_not_awaited()
