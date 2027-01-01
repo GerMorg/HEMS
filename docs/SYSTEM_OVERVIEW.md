@@ -12,7 +12,7 @@
 - Das native Fronius-BatteryStandby-Signal wird nur diagnostisch ausgewertet. Es darf einen fehlenden oder veralteten Batterieleistungswert niemals durch 0 W ersetzen. Bei veralteter/fehlender Leistung bleibt der Wert unbekannt und die Live-GO-E-Telemetrie wird aus Sicherheitsgründen blockiert.
 - Ein Widerspruch zwischen Standby-Flag und frischer Batterieleistung wird als Hinweis am Batterieleistungs-Diagnoseeintrag ausgewiesen, ohne den gültigen Leistungsmesswert als fehlerhafte Quelle zu klassifizieren.
 
-## 0.9.13 – Fronius-Standby-Plausibilität (historisch)
+## 0.9.12 – Fronius-Standby-Plausibilität (historisch)
 
 - Ein frischer Batterieleistungswert mit mehr als 100 W Betrag wird als Diagnosekonflikt markiert, wenn Fronius gleichzeitig einen frischen Standby-Zustand bestätigt.
 - Der gemessene Leistungswert bleibt unverändert erhalten und wird weiterhin für die Energiebilanz verwendet.
