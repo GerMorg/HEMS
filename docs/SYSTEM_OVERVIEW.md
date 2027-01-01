@@ -1,16 +1,18 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.13  
+**Version:** 0.9.14  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
-## 0.9.13 – Stabile Speichersteuerung und WChaMax-Diagnose
+## 0.9.14 – Fronius-Standby nur noch Diagnose
 
 - Der Global Optimizer ist alleinige Steuerinstanz, solange er aktiviert ist. Seine Rückgabe an die native Fronius-Eigenverbrauchsregelung darf nicht durch den Legacy-Regler überschrieben werden.
 - Die Entladegrenze nutzt eine Ein-/Ausschalthysterese. Bei weiter bestehendem Bedarf wird die Rücknahme der erzwungenen Entladeleistung begrenzt; im Erholungsband bleibt nur eine geringe Restfreigabe, bevor native Regelung übernimmt.
 - Der Legacy-Regler besitzt eine eigene SoC-/Prognose-Hysterese und gibt Speicherentladeleistung stufenweise frei. Beim Wechsel zum Global Optimizer werden aktive Legacy-Grenzwerte vor der Übernahme zurückgesetzt.
 - WChaMax wird automatisch am gleichen Fronius-Wechselrichter erkannt. Die bestehende Datenqualitätsdiagnose zeigt Status, Entity-ID, Referenzleistung, Alter und Fehlergrund ohne zusätzliche Konfigurationsfelder oder Sensoren.
+- Das native Fronius-BatteryStandby-Signal wird nur diagnostisch ausgewertet. Es darf einen fehlenden oder veralteten Batterieleistungswert niemals durch 0 W ersetzen. Bei veralteter/fehlender Leistung bleibt der Wert unbekannt und die Live-GO-E-Telemetrie wird aus Sicherheitsgründen blockiert.
+- Ein Widerspruch zwischen Standby-Flag und frischer Batterieleistung wird als Hinweis am Batterieleistungs-Diagnoseeintrag ausgewiesen, ohne den gültigen Leistungsmesswert als fehlerhafte Quelle zu klassifizieren.
 
-## 0.9.12 – Fronius-Standby-Plausibilität
+## 0.9.13 – Fronius-Standby-Plausibilität (historisch)
 
 - Ein frischer Batterieleistungswert mit mehr als 100 W Betrag wird als Diagnosekonflikt markiert, wenn Fronius gleichzeitig einen frischen Standby-Zustand bestätigt.
 - Der gemessene Leistungswert bleibt unverändert erhalten und wird weiterhin für die Energiebilanz verwendet.
