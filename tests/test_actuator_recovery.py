@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 from custom_components.home_energy_manager.actuator import (
     HEMSControlAdapter,
 )
+from custom_components.home_energy_manager.const import CONF_GLOBAL_OPTIMIZER_ENABLED
 
 
 def test_fronius_release_clears_dispatch_state_only_after_full_restore():
@@ -170,5 +171,84 @@ def test_shutdown_waits_for_in_flight_actuation_before_restoring_baselines():
             "baselines_restored",
         ]
         assert adapter._shutdown_requested is True
+
+    asyncio.run(exercise())
+
+
+
+def test_global_native_decision_is_authoritative_and_skips_legacy_policy():
+    async def exercise() -> None:
+        adapter = object.__new__(HEMSControlAdapter)
+        adapter.hass = type(
+            "FakeHass",
+            (),
+            {"states": type("States", (), {"get": staticmethod(lambda _entity: None)})()},
+        )()
+        adapter._option = lambda _key, default=None: default
+        adapter._fronius_watchdog_ready = lambda: True
+        adapter._global_dispatch_action = None
+        native_decision = {
+            "status": "ready",
+            "action": "native_self_consumption",
+            "managed": False,
+            "optimizer_authoritative": True,
+        }
+        adapter._apply_global_battery_dispatch = AsyncMock(
+            return_value=native_decision
+        )
+
+        result = await adapter._apply_fronius(
+            {
+                "sensor_age_seconds": {"battery_soc": 10},
+                "battery_soc_pct": 70.0,
+            },
+            datetime.now(UTC),
+            ev_control=None,
+        )
+
+        assert result["optimizer_authoritative"] is True
+        assert result["action"] == "native_self_consumption"
+        adapter._apply_global_battery_dispatch.assert_awaited_once()
+
+    asyncio.run(exercise())
+
+
+
+def test_global_optimizer_restores_legacy_discharge_cap_before_taking_control():
+    async def exercise() -> None:
+        adapter = object.__new__(HEMSControlAdapter)
+        adapter.hass = type(
+            "FakeHass",
+            (),
+            {"states": type("States", (), {"get": staticmethod(lambda _entity: None)})()},
+        )()
+        adapter._option = lambda key, default=None: (
+            True if key == CONF_GLOBAL_OPTIMIZER_ENABLED else default
+        )
+        adapter._legacy_discharge_status = "preserve_battery"
+        adapter._legacy_discharge_limit_pct = 30.0
+        adapter._global_dispatch_action = None
+        adapter.async_restore_originals = AsyncMock(
+            return_value={"restored": [], "failures": []}
+        )
+        adapter._recommend_global_dispatch = lambda *_args, **_kwargs: {
+            "status": "ready",
+            "action": "native_self_consumption",
+        }
+        adapter._fronius_global_entities_ready = lambda _now: (True, None, 10_000.0)
+
+        result = await adapter._apply_global_battery_dispatch(
+            {}, datetime.now(UTC), ev_control=None
+        )
+
+        adapter.async_restore_originals.assert_awaited_once_with(
+            roles={
+                "fronius_discharge_limit",
+                "fronius_discharge_limit_switch",
+            }
+        )
+        assert adapter._legacy_discharge_status == "normal"
+        assert adapter._legacy_discharge_limit_pct == 100.0
+        assert result["optimizer_authoritative"] is True
 
     asyncio.run(exercise())

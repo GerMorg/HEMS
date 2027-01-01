@@ -223,6 +223,16 @@ class HEMSControlAdapter:
         self._goe_baseline_restore_pending = False
         self._baseline_recovery_blocked = False
         self._global_dispatch_action: str | None = None
+        self._global_dispatch_requested_power_kw: float | None = None
+        self._legacy_discharge_status: str | None = None
+        self._legacy_discharge_limit_pct: float | None = None
+        self._fronius_reference_diagnostics: dict[str, Any] = {
+            "status": "not_checked",
+            "entity_id": None,
+            "reference_power_w": None,
+            "age_seconds": None,
+            "reason": "Global battery dispatch has not checked the native WChaMax sensor yet.",
+        }
 
     @property
     def baseline_recovery_blocked(self) -> bool:
@@ -476,6 +486,9 @@ class HEMSControlAdapter:
             ev_charge_shortfall_wh=ev_shortfall,
             ev_priority=ev_priority,
             previous_action=self._global_dispatch_action,
+            previous_requested_power_kw=getattr(
+                self, "_global_dispatch_requested_power_kw", None
+            ),
             battery_round_trip_efficiency_pct=float(
                 self._option(
                     CONF_BATTERY_ROUND_TRIP_EFFICIENCY,
@@ -1456,6 +1469,7 @@ class HEMSControlAdapter:
         )
         if not restore.get("failures"):
             self._global_dispatch_action = None
+            self._global_dispatch_requested_power_kw = None
         return restore
 
     async def _restore_fronius_or_error(self, reason: str) -> dict[str, Any] | None:
@@ -1472,7 +1486,26 @@ class HEMSControlAdapter:
     def _fronius_global_entities_ready(
         self, now: datetime
     ) -> tuple[bool, str | None, float | None]:
-        """Validate Fronius controls and read the Modbus battery power reference."""
+        """Validate native Fronius actuators and diagnose the WChaMax scaling source."""
+
+        def blocked(
+            status: str,
+            reason: str,
+            *,
+            entity_id: str | None = None,
+            age_seconds: float | None = None,
+        ) -> tuple[bool, str, None]:
+            self._fronius_reference_diagnostics = {
+                "status": status,
+                "entity_id": entity_id,
+                "reference_power_w": None,
+                "age_seconds": (
+                    round(age_seconds, 1) if age_seconds is not None else None
+                ),
+                "reason": reason,
+            }
+            return False, reason, None
+
         entity_ids = (
             self._option(CONF_FRONIUS_CHARGE_LIMIT_ENTITY),
             self._option(CONF_FRONIUS_CHARGE_LIMIT_SWITCH_ENTITY),
@@ -1481,10 +1514,11 @@ class HEMSControlAdapter:
             self._option(CONF_FRONIUS_GRID_CHARGING_SWITCH_ENTITY),
         )
         if not all(entity_ids):
-            return False, (
-                "Map Fronius battery charge limit, charge-limit switch, discharge limit, "
-                "discharge-limit switch and grid-charging status before enabling global dispatch."
-            ), None
+            return blocked(
+                "actuator_mapping_incomplete",
+                "Map native Fronius charge/discharge limits, their switches and "
+                "the grid-charging status.",
+            )
         registry = er.async_get(self.hass)
         entries = [registry.async_get(entity_id) for entity_id in entity_ids]
         if any(
@@ -1494,19 +1528,21 @@ class HEMSControlAdapter:
             or not entry.config_entry_id
             for entry in entries
         ):
-            return False, (
-                "All mapped battery controls must be native Fronius entities with a device "
-                "and config entry; template helpers are not accepted as actuators."
-            ), None
+            return blocked(
+                "actuator_mapping_invalid",
+                "All mapped battery controls must be native Fronius entities "
+                "with a device and config entry.",
+            )
         reference = entries[0]
         if any(
             entry.device_id != reference.device_id
             or entry.config_entry_id != reference.config_entry_id
             for entry in entries[1:]
         ):
-            return False, (
-                "Mapped Fronius battery controls do not all belong to the same inverter."
-            ), None
+            return blocked(
+                "actuators_not_same_inverter",
+                "Mapped Fronius battery controls do not all belong to the same inverter.",
+            )
         config_entry = self.hass.config_entries.async_get_entry(
             reference.config_entry_id
         )
@@ -1515,13 +1551,13 @@ class HEMSControlAdapter:
             and config_entry.domain == "fronius"
             and config_entry.data.get("auto_revert_power_limit") is True
         ):
-            return False, (
-                "Fronius automatic power-limit fallback must be enabled before global dispatch."
-            ), None
+            return blocked(
+                "auto_revert_not_enabled",
+                "Fronius automatic power-limit fallback must be enabled before global dispatch.",
+            )
 
-        # Fronius uses WChaMax (battery_power_limit_reference) as the base
-        # for BOTH signed charge/discharge percentage setpoints. Never assume
-        # the configured kW limit equals this Modbus percentage reference.
+        # WChaMax is the inverter's signed power-limit reference. It is not
+        # inferred from configured kW caps or from the nominal inverter size.
         reference_entity = next(
             (
                 entry.entity_id
@@ -1534,12 +1570,19 @@ class HEMSControlAdapter:
             ),
             None,
         )
-        state = self.hass.states.get(reference_entity) if reference_entity else None
-        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
-            return False, (
+        if reference_entity is None:
+            return blocked(
+                "wchamax_sensor_not_found",
                 "Enable the native Fronius sensor 'Battery power limit reference' "
-                "(Modbus WChaMax); it is required to scale signed power limits safely."
-            ), None
+                "(Modbus WChaMax).",
+            )
+        state = self.hass.states.get(reference_entity)
+        if state is None or state.state in {"unknown", "unavailable", "none", ""}:
+            return blocked(
+                "wchamax_sensor_unavailable",
+                "The native Fronius WChaMax sensor has no usable state.",
+                entity_id=reference_entity,
+            )
         stamp = (
             getattr(state, "last_reported", None)
             or state.last_updated
@@ -1547,25 +1590,50 @@ class HEMSControlAdapter:
         )
         age = _state_age_seconds(stamp, now)
         if age is None or age > 900:
-            return False, (
-                "Fronius Battery power limit reference has a missing, future or stale "
-                "timestamp; forced dispatch is blocked."
-            ), None
+            return blocked(
+                "wchamax_sensor_stale",
+                "Fronius WChaMax has a missing, future or stale timestamp; "
+                "forced dispatch is blocked.",
+                entity_id=reference_entity,
+                age_seconds=age,
+            )
         try:
             reference_w = float(state.state)
         except (TypeError, ValueError, OverflowError):
-            return False, "Fronius Battery power limit reference is not numeric.", None
+            return blocked(
+                "wchamax_invalid_value",
+                "Fronius WChaMax is not numeric.",
+                entity_id=reference_entity,
+                age_seconds=age,
+            )
         unit = (state.attributes.get("unit_of_measurement") or "W").lower()
         if unit == "kw":
             reference_w *= 1000
         elif unit not in {"w", "watt", "watts"}:
-            return False, (
-                f"Unsupported Fronius Battery power limit reference unit: {unit}."
-            ), None
+            return blocked(
+                "wchamax_unsupported_unit",
+                f"Unsupported Fronius WChaMax unit: {unit}.",
+                entity_id=reference_entity,
+                age_seconds=age,
+            )
         if not isfinite(reference_w) or not 100 <= reference_w <= 100_000:
-            return False, (
-                "Fronius Battery power limit reference is outside its valid range."
-            ), None
+            return blocked(
+                "wchamax_out_of_range",
+                "Fronius WChaMax is outside the valid 100–100000 W range.",
+                entity_id=reference_entity,
+                age_seconds=age,
+            )
+        self._fronius_reference_diagnostics = {
+            "status": "ready",
+            "entity_id": reference_entity,
+            "reference_power_w": round(reference_w, 1),
+            "age_seconds": round(age, 1),
+            "unit": "W",
+            "reported_value": state.state,
+            "reported_unit": unit,
+            "updated_at": stamp.isoformat() if stamp is not None else None,
+            "reason": None,
+        }
         return True, None, reference_w
 
     def _fresh_house_base_load_power_w(
@@ -1666,7 +1734,7 @@ class HEMSControlAdapter:
         *,
         ev_control: dict | None,
     ) -> dict | None:
-        """Apply the optimizer's guarded Reserva decision; None delegates to legacy policy."""
+        """Apply the optimizer's guarded Reserva decision; None means it is disabled."""
         if not self._option(
             CONF_GLOBAL_OPTIMIZER_ENABLED,
             DEFAULTS[CONF_GLOBAL_OPTIMIZER_ENABLED],
@@ -1683,6 +1751,29 @@ class HEMSControlAdapter:
                         "restore": restore,
                     }
             return None
+
+        if (
+            getattr(self, "_legacy_discharge_limit_pct", None) is not None
+            and self._legacy_discharge_limit_pct < 100.0
+        ):
+            legacy_restore = await self.async_restore_originals(
+                roles={
+                    "fronius_discharge_limit",
+                    "fronius_discharge_limit_switch",
+                }
+            )
+            if legacy_restore.get("failures"):
+                return {
+                    "status": "baseline_restore_failed",
+                    "optimizer_authoritative": True,
+                    "reason": (
+                        "The previous legacy discharge cap could not be restored "
+                        "before the global optimizer took control."
+                    ),
+                    "restore": legacy_restore,
+                }
+            self._legacy_discharge_status = "normal"
+            self._legacy_discharge_limit_pct = 100.0
 
         ages = data.get("sensor_age_seconds", {})
         connection_entity = self._option(CONF_EV_CONNECTED_ENTITY)
@@ -1725,7 +1816,19 @@ class HEMSControlAdapter:
             data, now, ev_control=ev_control
         )
         if decision is None:
-            return None
+            return {
+                "status": "not_ready",
+                "action": "none",
+                "managed": False,
+                "optimizer_authoritative": True,
+                "reason": (
+                    "The global optimizer did not return a battery decision; "
+                    "legacy control is suppressed."
+                ),
+                "fronius_reference_diagnostics": getattr(
+                    self, "_fronius_reference_diagnostics", {}
+                ),
+            }
         effective_target_soc = float(
             decision.get("battery_target_soc_pct", target_soc)
         )
@@ -1782,6 +1885,12 @@ class HEMSControlAdapter:
 
         action = decision.get("action")
         managed_actions = {"protect_battery", "force_pv_charge", "force_discharge"}
+        global_entities_ready, readiness_reason, reference_power_w = (
+            self._fronius_global_entities_ready(now)
+        )
+        reference_diagnostics = getattr(
+            self, "_fronius_reference_diagnostics", {}
+        )
         if action not in managed_actions:
             if self._global_dispatch_action is not None:
                 restore = await self.async_restore_originals(
@@ -1796,6 +1905,8 @@ class HEMSControlAdapter:
                     return {
                         **decision,
                         "status": "baseline_restore_failed",
+                        "optimizer_authoritative": True,
+                        "fronius_reference_diagnostics": reference_diagnostics,
                         "reason": (
                             "The optimizer returned to native self-consumption, but one or "
                             "more previous Fronius setpoints could not be restored."
@@ -1803,7 +1914,13 @@ class HEMSControlAdapter:
                         "restore": restore,
                     }
                 self._global_dispatch_action = None
-            return None
+                self._global_dispatch_requested_power_kw = None
+            return {
+                **decision,
+                "managed": False,
+                "optimizer_authoritative": True,
+                "fronius_reference_diagnostics": reference_diagnostics,
+            }
 
         # A forced charge must never become an unnoticed grid charge. The
         # inverter's separate grid-charging switch is read as a hard interlock;
@@ -1847,9 +1964,6 @@ class HEMSControlAdapter:
                 }
                 action = "protect_battery"
 
-        global_entities_ready, readiness_reason, reference_power_w = (
-            self._fronius_global_entities_ready(now)
-        )
         if action in managed_actions and not global_entities_ready:
             if self._global_dispatch_action is not None:
                 restore = await self.async_restore_originals(
@@ -1864,6 +1978,8 @@ class HEMSControlAdapter:
                     return {
                         **decision,
                         "status": "baseline_restore_failed",
+                        "optimizer_authoritative": True,
+                        "fronius_reference_diagnostics": reference_diagnostics,
                         "reason": (
                             "A previous forced Fronius action could not be restored "
                             "after native battery-reference data became unavailable."
@@ -1871,9 +1987,12 @@ class HEMSControlAdapter:
                         "restore": restore,
                     }
                 self._global_dispatch_action = None
+                self._global_dispatch_requested_power_kw = None
             return {
                 **decision,
                 "status": "not_ready",
+                "optimizer_authoritative": True,
+                "fronius_reference_diagnostics": reference_diagnostics,
                 "reason": readiness_reason,
             }
 
@@ -1935,6 +2054,8 @@ class HEMSControlAdapter:
             return {
                 **decision,
                 "status": "not_ready",
+                "optimizer_authoritative": True,
+                "fronius_reference_diagnostics": reference_diagnostics,
                 "reason": (
                     "The configured battery power cap is below the smallest supported "
                     "Fronius WChaMax percentage. No forced battery action was applied."
@@ -2041,6 +2162,8 @@ class HEMSControlAdapter:
                 "status": (
                     "baseline_restore_failed" if restore.get("failures") else "write_failed"
                 ),
+                "optimizer_authoritative": True,
+                "fronius_reference_diagnostics": reference_diagnostics,
                 "reason": (
                     "Fronius rejected or did not confirm a global battery-dispatch "
                     "setpoint."
@@ -2049,10 +2172,17 @@ class HEMSControlAdapter:
             }
 
         self._global_dispatch_action = action
+        self._global_dispatch_requested_power_kw = (
+            float(decision["requested_power_kw"])
+            if action == "force_discharge"
+            else None
+        )
         return {
             **decision,
             "status": "active",
             "managed": True,
+            "optimizer_authoritative": True,
+            "fronius_reference_diagnostics": reference_diagnostics,
             "fronius_action": action,
             "target_soc_pct": decision.get(
                 "battery_target_soc_pct",
@@ -2115,6 +2245,7 @@ class HEMSControlAdapter:
             )
             if global_dispatch is not None and (
                 global_dispatch.get("managed")
+                or global_dispatch.get("optimizer_authoritative")
                 or global_dispatch.get("status")
                 in {"write_failed", "baseline_restore_failed"}
             ):
@@ -2222,6 +2353,7 @@ class HEMSControlAdapter:
         )
         if global_dispatch is not None and (
             global_dispatch.get("managed")
+            or global_dispatch.get("optimizer_authoritative")
             or global_dispatch.get("status")
             in {"write_failed", "baseline_restore_failed"}
         ):
@@ -2289,6 +2421,8 @@ class HEMSControlAdapter:
                     DEFAULTS[CONF_BATTERY_SAVER_DISCHARGE_PCT],
                 )
             ),
+            previous_status=getattr(self, "_legacy_discharge_status", None),
+            previous_limit_pct=getattr(self, "_legacy_discharge_limit_pct", None),
         )
         if plan.get("limit_pct") is None:
             restore_error = await self._restore_fronius_or_error(
@@ -2296,17 +2430,21 @@ class HEMSControlAdapter:
             )
             if restore_error:
                 return {**restore_error, "decision": plan}
+            self._legacy_discharge_status = "normal"
+            self._legacy_discharge_limit_pct = 100.0
             return plan
         if float(plan["limit_pct"]) >= 100.0:
-            # Normal operation needs no active Fronius cap. Do not enable a
-            # redundant 100% limiter or claim ownership without a real adjustment.
+            # Peak support is deliberately immediate; normal reserve recovery
+            # reaches this branch only after the bounded 10-point release ramp.
             restore_error = await self._restore_fronius_or_error(
                 "Native Fronius control should resume, but "
                 "previous battery limits could not be restored."
             )
             if restore_error:
                 return {**restore_error, "decision": plan}
-            return plan
+            self._legacy_discharge_status = plan.get("status")
+            self._legacy_discharge_limit_pct = 100.0
+            return {**plan, "legacy_controller": True}
 
         number_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_ENTITY)
         switch_id = self._option(CONF_FRONIUS_DISCHARGE_LIMIT_SWITCH_ENTITY)
@@ -2341,7 +2479,9 @@ class HEMSControlAdapter:
                 "reason": "The Fronius control entities did not accept the requested value.",
                 "restore": restore,
             }
-        return plan
+        self._legacy_discharge_status = plan.get("status")
+        self._legacy_discharge_limit_pct = float(plan["limit_pct"])
+        return {**plan, "legacy_controller": True}
 
     async def _departure_target(
         self,

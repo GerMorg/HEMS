@@ -612,6 +612,7 @@ def recommend_global_dispatch(
     ev_charge_shortfall_wh: float | None,
     ev_priority: bool = False,
     previous_action: str | None = None,
+    previous_requested_power_kw: float | None = None,
     reserve_pv_profile: list[dict[str, Any]] | None = None,
     reserve_house_load_profile: list[dict[str, Any]] | None = None,
     battery_round_trip_efficiency_pct: float = 90.0,
@@ -919,18 +920,43 @@ def recommend_global_dispatch(
         if base_grid_without_battery_kw is not None
         else 0.0
     )
-    # Add hysteresis around the peak trigger. Once the inverter is already
-    # supporting a peak, keep the action through small 0.10–0.25 kW projection
-    # fluctuations instead of releasing and re-applying the Fronius limits.
-    peak_release_threshold_kw = 0.10 if previous_action == "force_discharge" else 0.25
+    # Separate entry and release bands prevent noisy quarter-hour projections
+    # from toggling the Fronius discharge command. While a peak action is active,
+    # keep a small bounded support until there is clear grid headroom again.
+    peak_enter_threshold_kw = 0.35
+    peak_release_threshold_kw = 0.50
+    peak_triggered = (
+        required_discharge_kw > -peak_release_threshold_kw
+        if previous_action == "force_discharge"
+        else required_discharge_kw > peak_enter_threshold_kw
+    )
     if (
         quarter_import_status == "ready"
         and battery_power_fresh
         and projected is not None
-        and required_discharge_kw > peak_release_threshold_kw
+        and peak_triggered
         and soc > max(reserve, target + 2.0)
     ):
-        desired_kw = min(discharge_limit, required_discharge_kw)
+        previous_request = _finite(previous_requested_power_kw)
+        if required_discharge_kw > 0:
+            desired_kw = min(discharge_limit, required_discharge_kw)
+            if (
+                previous_action == "force_discharge"
+                and previous_request is not None
+                and desired_kw < previous_request
+            ):
+                # Reduce an already active request by at most 1 kW per update.
+                desired_kw = min(
+                    discharge_limit,
+                    max(desired_kw, previous_request - 1.0),
+                )
+        else:
+            # The release band is intentionally narrow in actual power. Keep
+            # only a 0.1–0.2 kW tail while waiting for clear recovery.
+            desired_kw = min(
+                discharge_limit,
+                min(max(previous_request or 0.1, 0.1), 0.2),
+            )
         percent = min(100, max(1, ceil(desired_kw / discharge_limit * 100.0)))
         return {
             "status": "ready",
@@ -938,6 +964,9 @@ def recommend_global_dispatch(
             "limit_pct": -percent,
             "requested_power_kw": round(desired_kw, 3),
             "required_discharge_kw": round(required_discharge_kw, 3),
+            "peak_enter_threshold_kw": peak_enter_threshold_kw,
+            "peak_release_threshold_kw": peak_release_threshold_kw,
+            "previous_requested_power_kw": previous_request,
             "power_limited": desired_kw + 1e-6 < required_discharge_kw,
             "battery_soc_pct": round(soc, 1),
             "safe_grid_import_kw": round(safe_grid_kw, 3),
@@ -954,7 +983,7 @@ def recommend_global_dispatch(
         # Battery protection does not depend on a working forecast. This is
         # the cloud-gap safety gate for a connected EV and a low Reserva.
         solar_surplus_release_threshold = (
-            0.10 if previous_action == "force_pv_charge" else 0.20
+            0.20 if previous_action == "force_pv_charge" else 0.40
         )
         if solar_surplus_kwh >= solar_surplus_release_threshold and not ev_needs_energy:
             average_surplus_kw = solar_surplus_kwh / 2.0

@@ -37,6 +37,54 @@ def test_battery_discharge_limit_releases_power_for_grid_peak() -> None:
     assert plan["status"] == "peak_support"
     assert plan["limit_pct"] == 100
 
+def test_battery_discharge_peak_support_has_separate_release_threshold() -> None:
+    held = recommend_battery_discharge_limit(
+        projected_quarter_import_kw=8.7,
+        grid_limit_kw=10.0,
+        safety_margin_pct=10.0,
+        battery_soc_pct=60.0,
+        pv_next_24h_kwh=20.0,
+        load_next_24h_kwh=15.0,
+        protect_soc_pct=30.0,
+        saver_discharge_pct=20.0,
+        previous_status="peak_support",
+        previous_limit_pct=100.0,
+    )
+    assert held["status"] == "peak_support"
+    assert held["peak_release_threshold_kw"] == 8.5
+
+    released = recommend_battery_discharge_limit(
+        projected_quarter_import_kw=8.4,
+        grid_limit_kw=10.0,
+        safety_margin_pct=10.0,
+        battery_soc_pct=60.0,
+        pv_next_24h_kwh=20.0,
+        load_next_24h_kwh=15.0,
+        protect_soc_pct=30.0,
+        saver_discharge_pct=20.0,
+        previous_status="peak_support",
+        previous_limit_pct=100.0,
+    )
+    assert released["status"] == "normal"
+
+
+def test_battery_discharge_reserve_release_is_ramped_in_ten_point_steps() -> None:
+    plan = recommend_battery_discharge_limit(
+        projected_quarter_import_kw=5.0,
+        grid_limit_kw=10.0,
+        safety_margin_pct=10.0,
+        battery_soc_pct=32.0,
+        pv_next_24h_kwh=20.0,
+        load_next_24h_kwh=15.0,
+        protect_soc_pct=30.0,
+        saver_discharge_pct=20.0,
+        previous_status="preserve_battery",
+        previous_limit_pct=25.0,
+    )
+    assert plan["status"] == "release_ramp"
+    assert plan["limit_pct"] == 35
+
+
 def _phase_plan_args(now: datetime, departure_hours: float, **overrides):
     args = {
         "connected": True,

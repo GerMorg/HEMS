@@ -1256,6 +1256,24 @@ class HEMSSensor(CoordinatorEntity[HEMSCoordinator], SensorEntity):
                 "goe_pv_telemetry": data.get("control_status", {}).get(
                     "goe_pv_telemetry", {}
                 ),
+                "fronius_reference": fronius_control.get(
+                    "fronius_reference_diagnostics"
+                ),
+                "battery_discharge_policy": {
+                    "status": fronius_control.get("status"),
+                    "action": fronius_control.get("action"),
+                    "limit_pct": fronius_control.get("limit_pct"),
+                    "legacy_controller": fronius_control.get("legacy_controller"),
+                    "previous_status": fronius_control.get("previous_status"),
+                    "previous_limit_pct": fronius_control.get("previous_limit_pct"),
+                    "peak_enter_threshold_kw": fronius_control.get(
+                        "peak_enter_threshold_kw"
+                    ),
+                    "peak_release_threshold_kw": fronius_control.get(
+                        "peak_release_threshold_kw"
+                    ),
+                    "reason": fronius_control.get("reason"),
+                },
                 "battery_power_resolution": {
                     "mode": data.get("battery_power_mode"),
                     "effective_power_w": data.get("battery_power_w"),

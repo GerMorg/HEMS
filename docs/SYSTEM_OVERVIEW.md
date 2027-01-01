@@ -1,9 +1,9 @@
 # HEMS – Systemübersicht, Entscheidungslogik und Prioritäten
 
-**Version:** 0.9.12  
+**Version:** 0.9.13  
 **Geltungsbereich:** `custom_components/home_energy_manager`
 
-## 0.9.12 – Fronius-Standby-Plausibilität
+## 0.9.13 – Fronius-Standby-Plausibilität
 
 - Ein frischer Batterieleistungswert mit mehr als 100 W Betrag wird als Diagnosekonflikt markiert, wenn Fronius gleichzeitig einen frischen Standby-Zustand bestätigt.
 - Der gemessene Leistungswert bleibt unverändert erhalten und wird weiterhin für die Energiebilanz verwendet.
@@ -724,8 +724,27 @@ flowchart TD
   Power-Limit-Rückstellung muss aktiviert sein.
 - Der native Sensor **Battery power limit reference (WChaMax)** wird am
   selben Wechselrichter gesucht und muss frisch (maximal 15 Minuten) sein.
-  HEMS skaliert alle Leistungsgrenzen anhand dieses Referenzwerts statt eine
-  Nennleistung des Wechselrichters zu unterstellen.
+  HEMS skaliert die positiven/negativen Fronius-Leistungsgrenzen anhand dieses
+  Referenzwerts statt eine Nennleistung des Wechselrichters zu unterstellen.
+  Der vorhandene Data-Quality-Sensor zeigt Status, Entity-ID, Messwert, Alter
+  und Fehlergrund der WChaMax-Erkennung an; ein eigener Konfigurationswert ist
+  nicht notwendig.
+- Ist der globale Optimierer aktiv, ist seine Entscheidung einschließlich
+  **native self-consumption** verbindlich. Der Legacy-Regler darf danach nicht
+  nochmals dieselben Fronius-Grenzen überschreiben. Beim Wechsel aus einer
+  aktiven Legacy-Entladebegrenzung restauriert HEMS zuerst die gesicherten
+  Fronius-Ausgangswerte, bevor der Global Optimizer die Steuerung übernimmt.
+  Der Legacy-Regler läuft ausschließlich, wenn der globale Optimierer deaktiviert ist.
+- Die Spitzenentladung nutzt eine Ein-/Ausschalthysterese (0,35 kW
+  Einschaltüberschreitung und 0,50 kW Rückkehrabstand). Während einer aktiven
+  Spitzenentladung werden Reduktionen der Sollleistung bei weiter bestehendem
+  Entladebedarf auf höchstens 1 kW je Regelzyklus begrenzt. Im Erholungsband
+  verbleibt höchstens 0,2 kW Restunterstützung; bei klarer Erholung wird sie
+  freigegeben. Unmittelbar notwendige Schutzaktionen bleiben davon ausgenommen.
+- Im Legacy-Modus bleibt aktive Speichererhaltung über getrennte SoC- und
+  Prognose-Hysteresen erhalten. Die Freigabe zur normalen Fronius-Regelung
+  erfolgt stufenweise in 10-Prozentpunkten pro Zyklus; eine echte Netzspitze
+  darf weiterhin sofort volle native Entladefähigkeit anfordern.
 - Beim Wechsel einer erzwungenen Aktion deaktiviert HEMS beide
   Begrenzungsschalter, schreibt zuerst die gültigen positiven Obergrenzen und
   danach den erforderlichen negativen Mindestwert, aktiviert beide Schalter
