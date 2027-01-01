@@ -1516,7 +1516,8 @@ class HEMSControlAdapter:
         if not all(entity_ids):
             return blocked(
                 "actuator_mapping_incomplete",
-                "Map native Fronius charge/discharge limits, their switches and the grid-charging status.",
+                "Map native Fronius charge/discharge limits, their switches and "
+                "the grid-charging status.",
             )
         registry = er.async_get(self.hass)
         entries = [registry.async_get(entity_id) for entity_id in entity_ids]
@@ -1529,7 +1530,8 @@ class HEMSControlAdapter:
         ):
             return blocked(
                 "actuator_mapping_invalid",
-                "All mapped battery controls must be native Fronius entities with a device and config entry.",
+                "All mapped battery controls must be native Fronius entities "
+                "with a device and config entry.",
             )
         reference = entries[0]
         if any(
@@ -1571,7 +1573,8 @@ class HEMSControlAdapter:
         if reference_entity is None:
             return blocked(
                 "wchamax_sensor_not_found",
-                "Enable the native Fronius sensor 'Battery power limit reference' (Modbus WChaMax).",
+                "Enable the native Fronius sensor 'Battery power limit reference' "
+                "(Modbus WChaMax).",
             )
         state = self.hass.states.get(reference_entity)
         if state is None or state.state in {"unknown", "unavailable", "none", ""}:
@@ -1589,7 +1592,8 @@ class HEMSControlAdapter:
         if age is None or age > 900:
             return blocked(
                 "wchamax_sensor_stale",
-                "Fronius WChaMax has a missing, future or stale timestamp; forced dispatch is blocked.",
+                "Fronius WChaMax has a missing, future or stale timestamp; "
+                "forced dispatch is blocked.",
                 entity_id=reference_entity,
                 age_seconds=age,
             )
@@ -1748,6 +1752,29 @@ class HEMSControlAdapter:
                     }
             return None
 
+        if (
+            getattr(self, "_legacy_discharge_limit_pct", None) is not None
+            and self._legacy_discharge_limit_pct < 100.0
+        ):
+            legacy_restore = await self.async_restore_originals(
+                roles={
+                    "fronius_discharge_limit",
+                    "fronius_discharge_limit_switch",
+                }
+            )
+            if legacy_restore.get("failures"):
+                return {
+                    "status": "baseline_restore_failed",
+                    "optimizer_authoritative": True,
+                    "reason": (
+                        "The previous legacy discharge cap could not be restored "
+                        "before the global optimizer took control."
+                    ),
+                    "restore": legacy_restore,
+                }
+            self._legacy_discharge_status = "normal"
+            self._legacy_discharge_limit_pct = 100.0
+
         ages = data.get("sensor_age_seconds", {})
         connection_entity = self._option(CONF_EV_CONNECTED_ENTITY)
         connected, _connection_age = _boolean_state(
@@ -1794,7 +1821,10 @@ class HEMSControlAdapter:
                 "action": "none",
                 "managed": False,
                 "optimizer_authoritative": True,
-                "reason": "The global optimizer did not return a battery decision; legacy control is suppressed.",
+                "reason": (
+                    "The global optimizer did not return a battery decision; "
+                    "legacy control is suppressed."
+                ),
                 "fronius_reference_diagnostics": getattr(
                     self, "_fronius_reference_diagnostics", {}
                 ),
@@ -2323,8 +2353,8 @@ class HEMSControlAdapter:
         )
         if global_dispatch is not None and (
             global_dispatch.get("managed")
-                or global_dispatch.get("optimizer_authoritative")
-                or global_dispatch.get("status")
+            or global_dispatch.get("optimizer_authoritative")
+            or global_dispatch.get("status")
             in {"write_failed", "baseline_restore_failed"}
         ):
             return global_dispatch

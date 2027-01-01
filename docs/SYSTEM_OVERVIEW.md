@@ -731,13 +731,16 @@ flowchart TD
   nicht notwendig.
 - Ist der globale Optimierer aktiv, ist seine Entscheidung einschließlich
   **native self-consumption** verbindlich. Der Legacy-Regler darf danach nicht
-  nochmals dieselben Fronius-Grenzen überschreiben. Der Legacy-Regler läuft
-  ausschließlich, wenn der globale Optimierer deaktiviert ist.
+  nochmals dieselben Fronius-Grenzen überschreiben. Beim Wechsel aus einer
+  aktiven Legacy-Entladebegrenzung restauriert HEMS zuerst die gesicherten
+  Fronius-Ausgangswerte, bevor der Global Optimizer die Steuerung übernimmt.
+  Der Legacy-Regler läuft ausschließlich, wenn der globale Optimierer deaktiviert ist.
 - Die Spitzenentladung nutzt eine Ein-/Ausschalthysterese (0,35 kW
   Einschaltüberschreitung und 0,50 kW Rückkehrabstand). Während einer aktiven
-  Spitzenentladung werden Reduktionen der Sollleistung auf höchstens 1 kW je
-  Regelzyklus begrenzt; unmittelbar notwendige Schutzaktionen bleiben davon
-  ausgenommen.
+  Spitzenentladung werden Reduktionen der Sollleistung bei weiter bestehendem
+  Entladebedarf auf höchstens 1 kW je Regelzyklus begrenzt. Im Erholungsband
+  verbleibt höchstens 0,2 kW Restunterstützung; bei klarer Erholung wird sie
+  freigegeben. Unmittelbar notwendige Schutzaktionen bleiben davon ausgenommen.
 - Im Legacy-Modus bleibt aktive Speichererhaltung über getrennte SoC- und
   Prognose-Hysteresen erhalten. Die Freigabe zur normalen Fronius-Regelung
   erfolgt stufenweise in 10-Prozentpunkten pro Zyklus; eine echte Netzspitze

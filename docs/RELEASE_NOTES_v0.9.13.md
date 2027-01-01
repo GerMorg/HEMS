@@ -8,8 +8,10 @@
   auszuführen.
 - Die Spitzenentladung verwendet getrennte Ein- und Austrittsschwellen. Eine
   aktive Entladeanforderung bleibt durch kurzfristige Schwankungen der
-  15-Minuten-Prognose bestehen; die Rücknahme wird auf höchstens 1 kW pro
-  Regelzyklus begrenzt. Sicherheits- und Reserveaktionen behalten Vorrang.
+  15-Minuten-Prognose bestehen; solange noch Entladebedarf besteht, wird die
+  Rücknahme auf höchstens 1 kW pro Regelzyklus begrenzt. Im Erholungsband bleibt
+  höchstens 0,2 kW Restunterstützung bestehen und wird bei klarer Erholung
+  freigegeben. Sicherheits- und Reserveaktionen behalten Vorrang.
 - Auch der Legacy-Regler erhält eine SoC-/Prognose-Hysterese und gibt
   Speicherentladeleistung nach Ende einer Schutzphase stufenweise frei.
 - WChaMax wird weiterhin automatisch auf demselben Fronius-Wechselrichter
