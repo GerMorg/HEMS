@@ -16,7 +16,6 @@ from homeassistant.helpers.event import (
 )
 
 from .const import (
-    BATTERY_STANDBY_MAX_AGE_SECONDS,
     CONF_BATTERY_CAPACITY,
     CONF_BATTERY_MAX_CHARGE,
     CONF_BATTERY_MAX_DISCHARGE,
@@ -329,21 +328,7 @@ class HEMSControlAdapter:
         )
         if battery_configured:
             battery_age = ages.get("battery_power")
-            battery_mode = data.get("battery_power_mode", "measured")
-            if battery_mode == "verified_standby_zero":
-                standby_age = data.get("battery_standby_age_seconds")
-                if (
-                    not self._option(CONF_BATTERY_STANDBY_ENTITY)
-                    or data.get("battery_standby") is not True
-                    or standby_age is None
-                    or standby_age > BATTERY_STANDBY_MAX_AGE_SECONDS
-                    or data.get("battery_power_w") != 0
-                ):
-                    return (
-                        "The 0 W battery fallback is not backed by a fresh "
-                        "Fronius battery-standby signal."
-                    )
-            elif (
+            if (
                 not self._option("battery_power_entity")
                 or data.get("battery_power_w") is None
                 or battery_age is None
@@ -351,7 +336,7 @@ class HEMSControlAdapter:
             ):
                 return (
                     "A battery is configured but its live power measurement is missing "
-                    "or older than 60 seconds, and standby is not freshly confirmed."
+                    "or older than 60 seconds."
                 )
         return None
 

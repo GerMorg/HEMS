@@ -2037,39 +2037,33 @@ def test_goe_pv_data_is_withheld_when_battery_power_is_stale() -> None:
     assert "battery is configured" in adapter._pv_telemetry_issue(data).lower()
 
 
-def test_goe_standby_zero_payload_sends_zero_battery_power() -> None:
-    async def exercise() -> None:
-        now = datetime.now(UTC)
-        async_call = AsyncMock(return_value={"success": "true"})
-        hass = SimpleNamespace(
-            services=SimpleNamespace(async_call=async_call),
-            async_create_task=asyncio.create_task,
-        )
-        options = {
-            "pv_power_entity": "sensor.pv_generation",
-            CONF_BATTERY_STANDBY_ENTITY: "binary_sensor.fronius_battery_standby",
-        }
-        adapter = HEMSControlAdapter(
-            hass, SimpleNamespace(options=options, history=SimpleNamespace())
-        )
-        adapter._goe_config_entry_id = "goe-config-entry"
-        data = {
-            "grid_power_w": 1000.0,
-            "grid_power_source": "signed_grid_sensor",
-            "sensor_age_seconds": {"grid_power": 1.0, "pv_power": 1.0, "battery_power": 869.0},
-            "pv_power_w": 2400.0,
-            "battery_power_w": 0.0,
-            "battery_power_mode": "verified_standby_zero",
-            "battery_standby": True,
-            "battery_standby_age_seconds": 10.0,
-        }
+def test_goe_standby_flag_cannot_bypass_stale_battery_power() -> None:
+    options = {
+        "pv_power_entity": "sensor.pv_generation",
+        "battery_soc_entity": "sensor.battery_soc",
+        "battery_power_entity": "sensor.battery_power",
+        CONF_BATTERY_STANDBY_ENTITY: "binary_sensor.fronius_battery_standby",
+    }
+    adapter = HEMSControlAdapter(
+        SimpleNamespace(),
+        SimpleNamespace(options=options, history=SimpleNamespace()),
+    )
+    data = {
+        "sensor_age_seconds": {
+            "pv_power": 1.0,
+            "battery_power": 869.0,
+        },
+        "pv_power_w": 2400.0,
+        "battery_power_w": 0.0,
+        # Legacy values must never re-enable the removed standby-zero fallback.
+        "battery_power_mode": "verified_standby_zero",
+        "battery_standby": True,
+        "battery_standby_age_seconds": 10.0,
+    }
 
-        adapter._schedule_pv_data(data, now)
-        await adapter._pv_task
-        sent = async_call.await_args.args[2]
-        assert sent["pakku"] == 0.0
-
-    asyncio.run(exercise())
+    issue = adapter._pv_telemetry_issue(data)
+    assert issue is not None
+    assert "older than 60 seconds" in issue
 
 
 def test_goe_pv_feed_requires_and_records_explicit_acknowledgement() -> None:
