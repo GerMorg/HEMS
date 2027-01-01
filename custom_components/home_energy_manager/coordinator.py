@@ -926,13 +926,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                         "standby_power_tolerance_w": (
                             BATTERY_STANDBY_POWER_TOLERANCE_W
                         ),
-                        "reason": (
-                            The Fronius BatteryStandby flag is ON while the fresh battery "
+                         "reason": (
+                            "The Fronius BatteryStandby flag is ON while the fresh battery "
                             f"power sensor reports {measured_battery_power_w:.1f} W "
                             f"(absolute flow {standby_power_mismatch_w:.1f} W). "
-                            The standby flag is diagnostic-only; the measured value remains authoritative. "
-                            "control calculations; verify the mapped sensor and "
-                            "its sign convention."
+                            "The standby flag is diagnostic-only; the measured value "
+                            "remains authoritative."
                         ),
                     }
                 )
