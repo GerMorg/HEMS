@@ -66,12 +66,17 @@ def recommend_battery_discharge_limit(
     load_next_24h_kwh: float | None,
     protect_soc_pct: float,
     saver_discharge_pct: float,
+    previous_status: str | None = None,
+    previous_limit_pct: float | None = None,
 ) -> dict[str, Any]:
-    """Conserve battery energy in a forecast deficit, but release it for grid peaks.
+    """Select a bounded discharge cap with hysteresis and a gentle release ramp.
 
-    This only selects the Fronius battery discharge power cap. The native
-    minimum reserve, backup reserve, battery charge policy and AC power limit
-    are deliberately outside this controller.
+    Grid-peak support is an emergency override and may enter immediately.
+    It is released only after the projected import has recovered below the
+    normal trigger by a separate margin. Reserve protection enters below the
+    SoC target and remains active through a small SoC/forecast deadband. When
+    the reserve is safe again, the discharge cap is raised in 10-point steps.
+    The native Fronius reserve and backup reserve are never changed here.
     """
     required = (
         projected_quarter_import_kw,
@@ -94,55 +99,126 @@ def recommend_battery_discharge_limit(
         margin = float(safety_margin_pct)
         protect = float(protect_soc_pct)
         saver = float(saver_discharge_pct)
+        previous_limit = (
+            float(previous_limit_pct)
+            if previous_limit_pct is not None
+            else None
+        )
     except (TypeError, ValueError, OverflowError):
         return {
             "status": "invalid_input",
             "limit_pct": None,
             "reason": "A control input is not numeric.",
         }
-    if not all(
-        isfinite(value)
-        for value in (projected, soc, pv, load, limit, margin, protect, saver)
-    ):
+    numeric_values = (projected, soc, pv, load, limit, margin, protect, saver)
+    if previous_limit is not None:
+        numeric_values = (*numeric_values, previous_limit)
+    if not all(isfinite(value) for value in numeric_values):
         return {
             "status": "invalid_input",
             "limit_pct": None,
             "reason": "A control input is not finite.",
         }
-    if projected < 0 or not 1 <= limit <= 100 or not 0 <= soc <= 100:
+    if (
+        projected < 0
+        or not 1 <= limit <= 100
+        or not 0 <= soc <= 100
+        or pv < 0
+        or load < 0
+        or not 0 <= protect <= 100
+        or not 0 <= saver <= 100
+        or (previous_limit is not None and not 0 <= previous_limit <= 100)
+    ):
         return {
             "status": "invalid_input",
             "limit_pct": None,
-            "reason": "Grid or battery values are outside valid ranges.",
+            "reason": "Grid, forecast or battery values are outside valid ranges.",
         }
 
-    peak_threshold_kw = limit * (1 - max(0.0, min(50.0, margin)) / 100)
-    if projected >= peak_threshold_kw:
+    peak_threshold_kw = limit * (
+        1 - max(0.0, min(50.0, margin)) / 100
+    )
+    peak_release_hysteresis_kw = max(0.5, limit * 0.05)
+    was_peak_support = previous_status == "peak_support"
+    peak_active = (
+        projected >= peak_threshold_kw - peak_release_hysteresis_kw
+        if was_peak_support
+        else projected >= peak_threshold_kw
+    )
+    if peak_active:
         return {
             "status": "peak_support",
             "limit_pct": 100,
+            "peak_enter_threshold_kw": round(peak_threshold_kw, 3),
+            "peak_release_threshold_kw": round(
+                peak_threshold_kw - peak_release_hysteresis_kw, 3
+            ),
+            "previous_status": previous_status,
+            "previous_limit_pct": previous_limit,
             "reason": (
-                "The projected 15-minute grid import is within the safety margin; "
-                "full native battery discharge capability is released."
+                "The projected 15-minute grid import is at the peak threshold; "
+                "full native battery discharge capability is released. Once active, "
+                "peak support remains until the projection clears a wider release band."
             ),
         }
 
-    energy_deficit = pv < load
-    if energy_deficit and soc < max(20.0, min(90.0, protect)):
+    energy_gap_kwh = load - pv
+    was_preserving = (
+        previous_status in {"preserve_battery", "release_ramp"}
+        and previous_limit is not None
+        and previous_limit < 100
+    )
+    energy_deficit = (
+        energy_gap_kwh > -0.5 if was_preserving else energy_gap_kwh > 0.5
+    )
+    reserve_is_low = (
+        soc <= protect + 1.0 if was_preserving else soc < protect - 1.0
+    )
+    if energy_deficit and reserve_is_low:
         return {
             "status": "preserve_battery",
             "limit_pct": int(max(0.0, min(100.0, saver))),
+            "energy_gap_kwh": round(energy_gap_kwh, 3),
+            "previous_status": previous_status,
+            "previous_limit_pct": previous_limit,
             "reason": (
-                "The next-24-hour PV forecast is below household demand and "
-                "battery SoC is below its protection target."
+                "The 24-hour PV outlook indicates a material energy deficit and "
+                "the battery is below its protection band. The configured saver "
+                "discharge limit remains active through the hysteresis band."
             ),
         }
+
+    if (
+        previous_status in {"preserve_battery", "release_ramp"}
+        and previous_limit is not None
+        and previous_limit < 100
+    ):
+        next_limit = min(100.0, previous_limit + 10.0)
+        return {
+            "status": "release_ramp" if next_limit < 100 else "normal",
+            "limit_pct": int(round(next_limit)),
+            "energy_gap_kwh": round(energy_gap_kwh, 3),
+            "previous_status": previous_status,
+            "previous_limit_pct": previous_limit,
+            "release_step_pct": 10,
+            "reason": (
+                "Reserve protection is no longer required. The discharge limit "
+                "is being returned to native Fronius control in bounded 10-point steps."
+            ),
+        }
+
     return {
         "status": "normal",
         "limit_pct": 100,
+        "energy_gap_kwh": round(energy_gap_kwh, 3),
+        "peak_enter_threshold_kw": round(peak_threshold_kw, 3),
+        "peak_release_threshold_kw": round(
+            peak_threshold_kw - peak_release_hysteresis_kw, 3
+        ),
+        "previous_status": previous_status,
+        "previous_limit_pct": previous_limit,
         "reason": "The PV outlook and battery state do not require a discharge cap.",
     }
-
 
 def plan_ev_baseline_recovery(
     *,

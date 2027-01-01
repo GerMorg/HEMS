@@ -172,3 +172,41 @@ def test_shutdown_waits_for_in_flight_actuation_before_restoring_baselines():
         assert adapter._shutdown_requested is True
 
     asyncio.run(exercise())
+
+
+
+def test_global_native_decision_is_authoritative_and_skips_legacy_policy():
+    async def exercise() -> None:
+        adapter = object.__new__(HEMSControlAdapter)
+        adapter.hass = type(
+            "FakeHass",
+            (),
+            {"states": type("States", (), {"get": staticmethod(lambda _entity: None)})()},
+        )()
+        adapter._option = lambda _key, default=None: default
+        adapter._fronius_watchdog_ready = lambda: True
+        adapter._global_dispatch_action = None
+        native_decision = {
+            "status": "ready",
+            "action": "native_self_consumption",
+            "managed": False,
+            "optimizer_authoritative": True,
+        }
+        adapter._apply_global_battery_dispatch = AsyncMock(
+            return_value=native_decision
+        )
+
+        result = await adapter._apply_fronius(
+            {
+                "sensor_age_seconds": {"battery_soc": 10},
+                "battery_soc_pct": 70.0,
+            },
+            datetime.now(UTC),
+            ev_control=None,
+        )
+
+        assert result["optimizer_authoritative"] is True
+        assert result["action"] == "native_self_consumption"
+        adapter._apply_global_battery_dispatch.assert_awaited_once()
+
+    asyncio.run(exercise())

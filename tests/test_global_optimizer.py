@@ -167,6 +167,44 @@ def test_grid_peak_can_force_discharge_only_above_target_soc():
     assert result["limit_pct"] < 0
 
 
+def test_grid_peak_requires_clear_entry_and_holds_with_wider_release_band():
+    not_yet = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_import_kw=9.2,
+        battery_power_w=0.0,
+    )
+    assert not_yet["action"] == "native_self_consumption"
+
+    entered = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_import_kw=9.5,
+        battery_power_w=0.0,
+    )
+    assert entered["action"] == "force_discharge"
+
+    held = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_import_kw=8.7,
+        battery_power_w=0.0,
+        previous_action="force_discharge",
+        previous_requested_power_kw=1.5,
+    )
+    assert held["action"] == "force_discharge"
+    assert held["requested_power_kw"] <= 0.2
+
+
+def test_peak_discharge_request_reduces_in_bounded_steps():
+    result = _recommend(
+        battery_soc_pct=75.0,
+        projected_quarter_import_kw=9.5,
+        battery_power_w=0.0,
+        previous_action="force_discharge",
+        previous_requested_power_kw=3.0,
+    )
+    assert result["action"] == "force_discharge"
+    assert result["requested_power_kw"] == 2.0
+
+
 def test_no_forced_discharge_below_target_soc():
     result = _recommend(
         battery_soc_pct=53.0,
