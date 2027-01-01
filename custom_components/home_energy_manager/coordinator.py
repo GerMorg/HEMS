@@ -418,14 +418,12 @@ def _resolve_battery_power(
     battery_standby: bool | None,
     battery_standby_status: str,
 ) -> tuple[float | None, str]:
-    """Resolve battery power, replacing old readings only on fresh standby proof."""
+    """Resolve battery power; Fronius standby is diagnostic-only, never zero proof."""
     if measured_power_w is not None and (
         measured_age_seconds is not None
         and measured_age_seconds <= BATTERY_POWER_LIVE_MAX_AGE_SECONDS
     ):
         return measured_power_w, "measured"
-    if battery_standby is True and battery_standby_status == "ok":
-        return 0.0, "verified_standby_zero"
     if measured_power_w is not None:
         # Keep the configured long freshness window for household accounting,
         # but let the actuator reject this value for the tighter live PV feed.
@@ -919,7 +917,8 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                 battery_diagnostic.update(
                     {
                         "measurement_status": battery_diagnostic.get("status"),
-                        "status": "standby_power_mismatch",
+                        "status": battery_diagnostic.get("measurement_status", "ok"),
+                        "standby_signal_status": "conflict",
                         "effective_source": "measured",
                         "effective_value_w": battery_power_w,
                         "standby_state": "standby",
@@ -927,13 +926,12 @@ class HEMSCoordinator(DataUpdateCoordinator[dict]):
                         "standby_power_tolerance_w": (
                             BATTERY_STANDBY_POWER_TOLERANCE_W
                         ),
-                        "reason": (
-                            "Fronius confirms battery standby, but the fresh battery "
+                         "reason": (
+                            "The Fronius BatteryStandby flag is ON while the fresh battery "
                             f"power sensor reports {measured_battery_power_w:.1f} W "
                             f"(absolute flow {standby_power_mismatch_w:.1f} W). "
-                            "HEMS retains this measurement for energy-balance and "
-                            "control calculations; verify the mapped sensor and "
-                            "its sign convention."
+                            "The standby flag is diagnostic-only; the measured value "
+                            "remains authoritative."
                         ),
                     }
                 )

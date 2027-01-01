@@ -811,13 +811,13 @@ def test_household_balance_requires_battery_power_when_battery_is_mapped() -> No
     assert not _battery_flow_required({})
 
 
-def test_battery_power_zero_requires_fresh_fronius_standby_signal() -> None:
+def test_battery_power_never_uses_fronius_standby_as_zero_proof() -> None:
     assert _resolve_battery_power(
         800.0,
         measured_age_seconds=869.0,
         battery_standby=True,
         battery_standby_status="ok",
-    ) == (0.0, "verified_standby_zero")
+    ) == (800.0, "measured_stale")
     assert _resolve_battery_power(
         800.0,
         measured_age_seconds=20.0,
@@ -2035,32 +2035,6 @@ def test_goe_pv_data_is_withheld_when_battery_power_is_stale() -> None:
         "sensor_age_seconds": {"pv_power": 1, "battery_power": 61},
     }
     assert "battery is configured" in adapter._pv_telemetry_issue(data).lower()
-
-
-def test_goe_allows_verified_standby_zero_when_battery_power_is_stale() -> None:
-    coordinator = SimpleNamespace(
-        options={
-            "pv_power_entity": "sensor.pv_generation",
-            "battery_soc_entity": "sensor.battery_soc",
-            "battery_power_entity": "sensor.battery_power_helper",
-            CONF_BATTERY_STANDBY_ENTITY: "binary_sensor.fronius_battery_standby",
-        },
-        history=SimpleNamespace(),
-    )
-    adapter = HEMSControlAdapter(SimpleNamespace(), coordinator)
-    data = {
-        "pv_power_w": 1000.0,
-        "battery_power_w": 0.0,
-        "battery_power_mode": "verified_standby_zero",
-        "battery_standby": True,
-        "battery_standby_age_seconds": 10.0,
-        "sensor_age_seconds": {"pv_power": 1.0, "battery_power": 869.0},
-    }
-
-    assert adapter._pv_telemetry_issue(data) is None
-
-    data["battery_standby_age_seconds"] = 61.0
-    assert "standby signal" in adapter._pv_telemetry_issue(data).lower()
 
 
 def test_goe_standby_zero_payload_sends_zero_battery_power() -> None:
